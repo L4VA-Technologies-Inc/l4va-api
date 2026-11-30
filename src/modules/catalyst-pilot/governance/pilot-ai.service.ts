@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 
 import { VaultView } from '../vault/pilot-vault.service';
 
-import { MAX_FEE_BPS } from './pilot-admin-tx.service';
+import { MAX_FEE_BPS, isPaused } from './pilot-admin-tx.service';
 import { PilotAction, PilotStrategy } from './pilot-governance.entities';
 
 import { OpenAiClient } from '@/modules/ai/openai.client';
@@ -55,7 +55,7 @@ export class PilotAiService {
               limits: strategy.limits,
             },
             vault: {
-              paused: vault.state.paused,
+              paused: isPaused(vault.state),
               fee_bps: Number(vault.state.feeBps),
               nav_usd: vault.navUsd,
               silver_usd_per_oz: vault.xagUsd,
@@ -83,8 +83,9 @@ export function validateDecision(
   if (!type || type === 'none') return none();
   if (!strategy.permitted_actions.includes(type as PilotAction['type'])) return none(`action ${type} not permitted`);
 
-  if (type === 'pause') return vault.state.paused ? none('already paused') : { action: { type: 'pause' }, rationale };
-  if (type === 'unpause') return vault.state.paused ? { action: { type: 'unpause' }, rationale } : none('not paused');
+  const paused = isPaused(vault.state);
+  if (type === 'pause') return paused ? none('already paused') : { action: { type: 'pause' }, rationale };
+  if (type === 'unpause') return paused ? { action: { type: 'unpause' }, rationale } : none('not paused');
 
   const fee = Number(raw.fee_bps);
   const max = Math.min(strategy.limits.maxFeeBps, MAX_FEE_BPS);

@@ -6,7 +6,7 @@ import { LessThanOrEqual, Repository } from 'typeorm';
 import { PilotConfigService } from '../pilot-config.service';
 import { PilotVaultService, VaultView } from '../vault/pilot-vault.service';
 
-import { MAX_FEE_BPS, PilotAdminTxService } from './pilot-admin-tx.service';
+import { MAX_FEE_BPS, MIN_FEE_BPS, PilotAdminTxService } from './pilot-admin-tx.service';
 import { PilotAiService } from './pilot-ai.service';
 import {
   PilotAction,
@@ -77,8 +77,8 @@ export class PilotGovernanceService {
     if (!input.permitted_actions?.length || input.permitted_actions.some(a => !ALL_ACTIONS.includes(a))) {
       throw new BadRequestException(`permitted_actions must be a subset of ${ALL_ACTIONS.join(', ')}`);
     }
-    if (!(l && l.minFeeBps >= 0 && l.maxFeeBps >= l.minFeeBps && l.maxFeeBps <= MAX_FEE_BPS)) {
-      throw new BadRequestException(`fee limits must satisfy 0 <= min <= max <= ${MAX_FEE_BPS}`);
+    if (!(l && l.minFeeBps >= MIN_FEE_BPS && l.maxFeeBps >= l.minFeeBps && l.maxFeeBps <= MAX_FEE_BPS)) {
+      throw new BadRequestException(`fee limits must satisfy ${MIN_FEE_BPS} <= min <= max <= ${MAX_FEE_BPS}`);
     }
     const existing = await this.getStrategy();
     return this.strategies.save({
@@ -214,7 +214,7 @@ export class PilotGovernanceService {
         xagUsd: view.xagUsd,
         usdcxHeld: view.usdcxHeld,
         feeBps: Number(view.state.feeBps),
-        paused: view.state.paused,
+        pausedUntil: view.state.pausedUntil.toString(),
         marketSession: view.marketSession,
         priceTimestampMs: view.priceTimestampMs,
       },

@@ -45,7 +45,8 @@ export interface VaultState {
   rules: PriceRules;
   feeBps: bigint;
   feeAddress: PlutusAddress;
-  paused: boolean;
+  /** POSIX ms; trading is paused until then (0 = open). */
+  pausedUntil: bigint;
 }
 
 export type SpendAction = 'Buy' | 'Redeem' | 'Admin';
@@ -85,7 +86,7 @@ export function encodeVaultState(s: VaultState): PD {
     ]),
     int(s.feeBps),
     address(s.feeAddress),
-    bool(s.paused),
+    int(s.pausedUntil),
   ]);
 }
 
@@ -181,7 +182,7 @@ export function decodeVaultState(pd: PD): VaultState {
     },
     feeBps: asInt(f[10]),
     feeAddress: asAddress(f[11]),
-    paused: asBool(f[12]),
+    pausedUntil: asInt(f[12]),
   };
 }
 

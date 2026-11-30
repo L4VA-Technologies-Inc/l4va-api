@@ -9,11 +9,21 @@ import {
   fromCborHex,
   toCborHex,
 } from './liquid-vault.codec';
-import { floor, frac, navUsd, pythPrice, quoteBuy, quoteRedeem, redeemGross, vtForDeposit } from './liquid-vault.math';
+import {
+  floor,
+  frac,
+  navUsd,
+  priceBand,
+  pythPrice,
+  quoteBuy,
+  quoteRedeem,
+  redeemGross,
+  vtForDeposit,
+} from './liquid-vault.math';
 
 // Golden vectors produced by vault-contract/pilot/validators/golden.test.ak (cbor.serialise).
 const GOLDEN_STATE =
-  'D8799F581CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4654534C56524C1A01AB3F00581C8D9CD65C4555E4224ED276AF47BE7785AE8056B4436AAC4EF69EF6690101581C1F3AEC8BFE7EA4FE14C5F121E2A92E301AFE414147860D557CAC7E34455553444378190159D8799F581CC935C937D0DEDA8975142C7B77AEEF8F8CD48791E89A8CA7A0EDC1541A0001D4C01A000493E0D87A80FF1864D8799FD8799F581CBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBFFD8799FD8799FD8799F581CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCFFFFFFFFD87980FF';
+  'D8799F581CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4654534C56524C1A01AB3F00581C8D9CD65C4555E4224ED276AF47BE7785AE8056B4436AAC4EF69EF6690101581C1F3AEC8BFE7EA4FE14C5F121E2A92E301AFE414147860D557CAC7E34455553444378190159D8799F581CC935C937D0DEDA8975142C7B77AEEF8F8CD48791E89A8CA7A0EDC1541A0001D4C01A000493E0D87A80FF1864D8799FD8799F581CBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBFFD8799FD8799FD8799F581CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCFFFFFFFF00FF';
 
 const golden: VaultState = {
   admin: 'aa'.repeat(28),
@@ -33,7 +43,7 @@ const golden: VaultState = {
   },
   feeBps: 100n,
   feeAddress: { payment: { type: 'key', hash: 'bb'.repeat(28) }, stake: { type: 'key', hash: 'cc'.repeat(28) } },
-  paused: false,
+  pausedUntil: 0n,
 };
 
 describe('liquid vault codec', () => {
@@ -103,5 +113,16 @@ describe('liquid vault math (mirrors Aiken tests)', () => {
     const vt = vtForDeposit(100_000_000n, nav, 1_000_000_000n);
     // 100 / 139517.4006186 * 1e9
     expect(vt).toBe(716_756n);
+  });
+
+  it('band: buys at price + conf, redeems at price - conf', () => {
+    const b = priceBand(3_125_000n, 31_250n, -5);
+    expect(b.mid).toEqual(frac(125n, 4n));
+    expect(b.high).toEqual(frac(3_156_250n, 100_000n));
+    expect(b.low).toEqual(frac(3_093_750n, 100_000n));
+  });
+
+  it('band: refuses a confidence wider than 2%', () => {
+    expect(() => priceBand(3_125_000n, 93_750n, -5)).toThrow();
   });
 });

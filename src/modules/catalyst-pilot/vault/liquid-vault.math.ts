@@ -38,6 +38,23 @@ export function pythPrice(raw: bigint, exponent: number): Frac {
   return exponent >= 0 ? frac(raw * 10n ** BigInt(exponent)) : frac(raw, 10n ** BigInt(-exponent));
 }
 
+export const fracAdd = add;
+export const fracSub = (a: Frac, b: Frac): Frac => frac(a.n * b.d - b.n * a.d, a.d * b.d);
+
+/** Max confidence relative to price accepted on chain (pyth_price.ak max_conf_bps). */
+export const MAX_CONF_BPS = 200n;
+
+/** Price band like the validator: buys use price + conf, redeems price - conf. */
+export function priceBand(raw: bigint, conf: bigint, exponent: number): { mid: Frac; high: Frac; low: Frac } {
+  const c = conf < 0n ? -conf : conf;
+  if (c * 10_000n > raw * MAX_CONF_BPS) throw new Error('price confidence too wide; trading is suspended');
+  const mid = pythPrice(raw, exponent);
+  const cf = pythPrice(c, exponent);
+  const low = fracSub(mid, cf);
+  if (low.n <= 0n) throw new Error('price band below zero');
+  return { mid, high: add(mid, cf), low };
+}
+
 export interface NavInput {
   silverUnits: bigint;
   ozNum: bigint;

@@ -1,7 +1,7 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
 
 /** Actions the pilot vault admin path can execute on chain (liquid_vault.ak `Admin`). */
-export type PilotAction = { type: 'pause' } | { type: 'unpause' } | { type: 'set_fee'; feeBps: number };
+export type PilotAction = { type: 'pause'; hours?: number } | { type: 'unpause' } | { type: 'set_fee'; feeBps: number };
 
 export type PilotActionType = PilotAction['type'];
 

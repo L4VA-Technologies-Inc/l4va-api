@@ -13,7 +13,8 @@ const strategy = {
   permitted_actions: ['pause', 'unpause', 'set_fee'],
 } as PilotStrategy;
 
-const state = (over: Partial<VaultState> = {}): VaultState => ({ feeBps: 100n, paused: false, ...over }) as VaultState;
+const state = (over: Partial<VaultState> = {}): VaultState =>
+  ({ feeBps: 100n, pausedUntil: 0n, ...over }) as VaultState;
 
 describe('pilot governance', () => {
   describe('validateDecision', () => {
@@ -39,7 +40,11 @@ describe('pilot governance', () => {
 
     it('drops no-op actions', () => {
       expect(
-        validateDecision(strategy, { action: 'pause', rationale: 'r' }, { state: state({ paused: true }) }).action
+        validateDecision(
+          strategy,
+          { action: 'pause', rationale: 'r' },
+          { state: state({ pausedUntil: BigInt(Date.now() + 3_600_000) }) }
+        ).action
       ).toBeNull();
       expect(
         validateDecision(strategy, { action: 'set_fee', fee_bps: 100, rationale: 'r' }, { state: state() }).action
@@ -62,14 +67,27 @@ describe('pilot governance', () => {
   });
 
   describe('applyAction', () => {
-    it('changes only the targeted field', () => {
-      expect(applyAction(state(), { type: 'pause' })).toEqual(state({ paused: true }));
-      expect(applyAction(state({ paused: true }), { type: 'unpause' })).toEqual(state());
-      expect(applyAction(state(), { type: 'set_fee', feeBps: 250 })).toEqual(state({ feeBps: 250n }));
+    const now = 1_800_000_000_000n;
+    const upper = now + 180_000n;
+    const day = 86_400_000n;
+
+    it('pauses for the default 72 h and unpauses', () => {
+      expect(applyAction(state(), { type: 'pause' }, now, upper).pausedUntil).toBe(now + 72n * 3_600_000n);
+      expect(applyAction(state({ pausedUntil: now + day }), { type: 'unpause' }, now, upper).pausedUntil).toBe(now);
+      expect(() => applyAction(state(), { type: 'unpause' }, now, upper)).toThrow();
     });
 
-    it('refuses a fee above the contract cap', () => {
-      expect(() => applyAction(state(), { type: 'set_fee', feeBps: 501 })).toThrow();
+    it('caps a pause at 7 days and enforces the 24 h cooldown', () => {
+      expect(() => applyAction(state(), { type: 'pause', hours: 24 * 8 }, now, upper)).toThrow();
+      expect(() => applyAction(state({ pausedUntil: now - 3_600_000n }), { type: 'pause' }, now, upper)).toThrow();
+      expect(applyAction(state({ pausedUntil: now - day }), { type: 'pause', hours: 1 }, now, upper).pausedUntil).toBe(
+        now + 3_600_000n
+      );
+    });
+
+    it('sets the fee within the cap', () => {
+      expect(applyAction(state(), { type: 'set_fee', feeBps: 250 }, now, upper)).toEqual(state({ feeBps: 250n }));
+      expect(() => applyAction(state(), { type: 'set_fee', feeBps: 501 }, now, upper)).toThrow();
     });
   });
 });

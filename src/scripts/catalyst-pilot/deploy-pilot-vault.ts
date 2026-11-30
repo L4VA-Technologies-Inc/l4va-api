@@ -209,7 +209,7 @@ async function main(): Promise<void> {
         payment: { type: 'key', hash: feeAddr.paymentCredential!.hash },
         stake: feeAddr.stakeCredential ? { type: 'key', hash: feeAddr.stakeCredential.hash } : undefined,
       },
-      paused: false,
+      pausedUntil: 0n,
     };
 
     await useAdmin();

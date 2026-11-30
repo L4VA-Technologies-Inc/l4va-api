@@ -14,18 +14,44 @@ import {
 
 import { PilotAction } from './pilot-governance.entities';
 
-/** Contract cap (liquid_vault.ak max_fee_bps). */
+/** Contract fee bounds (liquid_vault.ak min_fee_bps / max_fee_bps). */
 export const MAX_FEE_BPS = 500;
+export const MIN_FEE_BPS = 10;
 
-/** Applies a governance-approved action to the vault datum (pure). */
-export function applyAction(state: VaultState, action: PilotAction): VaultState {
+/** Contract limits on pauses (liquid_vault.ak). */
+export const MAX_PAUSE_MS = 7n * 86_400_000n;
+export const PAUSE_COOLDOWN_MS = 86_400_000n;
+/** Default pause length when an action does not say. */
+export const DEFAULT_PAUSE_HOURS = 72;
+
+export const isPaused = (state: Pick<VaultState, 'pausedUntil'>, nowMs = Date.now()): boolean =>
+  state.pausedUntil > BigInt(nowMs);
+
+/**
+ * Applies a governance-approved action to the vault datum (pure). `nowMs` is the
+ * lower bound of the tx validity window; `upperMs` its upper bound.
+ */
+export function applyAction(state: VaultState, action: PilotAction, nowMs: bigint, upperMs: bigint): VaultState {
   switch (action.type) {
-    case 'pause':
-      return { ...state, paused: true };
+    case 'pause': {
+      if (isPaused(state, Number(nowMs))) throw new Error('already paused');
+      if (nowMs < state.pausedUntil + PAUSE_COOLDOWN_MS) {
+        throw new Error('a new pause needs 24 hours after the previous one ended');
+      }
+      const hours = BigInt(action.hours ?? DEFAULT_PAUSE_HOURS);
+      const until = nowMs + hours * 3_600_000n;
+      if (hours <= 0n || until <= upperMs || until > upperMs + MAX_PAUSE_MS) {
+        throw new Error('pause must end after the tx window and within 7 days');
+      }
+      return { ...state, pausedUntil: until };
+    }
     case 'unpause':
-      return { ...state, paused: false };
+      // Records when the pause ended (= tx lower bound); 0 would erase the
+      // cooldown and the contract refuses it.
+      if (!isPaused(state, Number(nowMs))) throw new Error('not paused');
+      return { ...state, pausedUntil: nowMs };
     case 'set_fee':
-      if (!Number.isInteger(action.feeBps) || action.feeBps < 0 || action.feeBps > MAX_FEE_BPS) {
+      if (!Number.isInteger(action.feeBps) || action.feeBps < MIN_FEE_BPS || action.feeBps > MAX_FEE_BPS) {
         throw new Error(`fee out of range: ${action.feeBps}`);
       }
       return { ...state, feeBps: BigInt(action.feeBps) };
@@ -56,7 +82,13 @@ export class PilotAdminTxService {
     const treasury = await lucid.utxoByUnit(hash + fromText('state'));
     if (!treasury.datum) throw new Error('Treasury has no inline datum');
     const state = decodeVaultState(fromCborHex(treasury.datum));
-    const next = applyAction(state, action);
+    // Validity window: the contract reads it for pause limits.
+    // Whole seconds: validity bounds become slots (1 s) in the script context,
+    // and the contract compares the recorded pause end with them exactly.
+    const nowS = BigInt(Math.floor(Date.now() / 1000)) * 1000n;
+    const from = nowS - 60_000n;
+    const to = nowS + 180_000n;
+    const next = applyAction(state, action, from, to);
 
     const [txHash, index] = this.cfg.vaultRefScript.split('#');
     const [ref] = await lucid.utxosByOutRef([{ txHash, outputIndex: Number(index) }]);
@@ -69,6 +101,8 @@ export class PilotAdminTxService {
       .readFrom([ref])
       .pay.ToContract(treasury.address, { kind: 'inline', value: toCborHex(encodeVaultState(next)) }, treasury.assets)
       .addSigner(admin)
+      .validFrom(Number(from))
+      .validTo(Number(to))
       .attachMetadata(tag.label, { msg: [`${tag.value} governance ${action.type}`] })
       .complete();
     const submitted = await (await tx.sign.withPrivateKey(sKey).complete()).submit();

@@ -9,6 +9,7 @@ export interface ParsedFeed {
   priceFeedId: number;
   price?: string;
   exponent?: number;
+  confidence?: string | number;
   marketSession?: string;
 }
 
@@ -65,7 +66,9 @@ export class PythPriceService {
     feedIds.forEach(id => qs.append('priceFeedIds', String(id)));
     // Only what the validator reads, to keep the update (and tx cost) small.
     // The validator requires marketSession and feedUpdateTimestamp.
-    ['price', 'exponent', 'marketSession', 'feedUpdateTimestamp'].forEach(p => qs.append('properties', p));
+    ['price', 'exponent', 'confidence', 'marketSession', 'feedUpdateTimestamp'].forEach(p =>
+      qs.append('properties', p)
+    );
     qs.append('formats', 'solana');
     qs.set('jsonBinaryEncoding', 'hex');
     qs.set('parsed', 'true');

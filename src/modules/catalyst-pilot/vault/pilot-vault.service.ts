@@ -17,7 +17,7 @@ import {
   fromCborHex,
   toCborHex,
 } from './liquid-vault.codec';
-import { BuyQuote, Frac, RedeemQuote, navUsd, pythPrice, quoteBuy, quoteRedeem } from './liquid-vault.math';
+import { BuyQuote, Frac, RedeemQuote, navUsd, priceBand, pythPrice, quoteBuy, quoteRedeem } from './liquid-vault.math';
 
 // Evolution is ESM-only; the attribute lets this CommonJS file import its types.
 // prettier-ignore
@@ -58,7 +58,11 @@ interface Snapshot {
   silverUnits: bigint;
   usdcxHeld: bigint;
   xag: Frac;
+  /** NAV at mid price (display), at price + conf (buys), at price - conf (redeems). */
   nav: Frac;
+  navBuy: Frac;
+  navRedeem: Frac;
+  bandError?: string;
   priceTsMs: bigint;
   marketSession?: string;
   signedUpdateHex: string;
@@ -100,7 +104,7 @@ export class PilotVaultService {
   async buildBuy(userAddress: string, depositUnits: bigint): Promise<BuiltTx<BuyQuote>> {
     if (depositUnits <= 0n) throw new BadRequestException('deposit must be positive');
     const s = await this.tradableSnapshot();
-    const quote = asBadRequest(() => quoteBuy(depositUnits, s.nav, s.state.vtSupply, s.state.feeBps));
+    const quote = asBadRequest(() => quoteBuy(depositUnits, s.navBuy, s.state.vtSupply, s.state.feeBps));
     if (quote.vtOut <= 0n) throw new BadRequestException('deposit too small for 1 VT unit');
 
     const next: VaultState = { ...s.state, vtSupply: s.state.vtSupply + quote.vtOut };
@@ -118,7 +122,7 @@ export class PilotVaultService {
   async buildRedeem(userAddress: string, vtIn: bigint): Promise<BuiltTx<RedeemQuote>> {
     if (vtIn <= 0n) throw new BadRequestException('amount must be positive');
     const s = await this.tradableSnapshot();
-    const quote = asBadRequest(() => quoteRedeem(vtIn, s.nav, s.state.vtSupply, s.state.feeBps, s.usdcxHeld));
+    const quote = asBadRequest(() => quoteRedeem(vtIn, s.navRedeem, s.state.vtSupply, s.state.feeBps, s.usdcxHeld));
 
     const next: VaultState = { ...s.state, vtSupply: s.state.vtSupply - vtIn };
     const treasuryAssets = this.addUsdcx(s.ev, s.treasury.assets, s.state, -quote.gross);
@@ -236,7 +240,10 @@ export class PilotVaultService {
   /** Snapshot for building a trade: refuses while paused or the silver market is closed. */
   private async tradableSnapshot(): Promise<Snapshot> {
     const s = await this.snapshot();
-    if (s.state.paused) throw new BadRequestException('The vault is paused');
+    if (s.state.pausedUntil > BigInt(Date.now()) - 60_000n) {
+      throw new BadRequestException(`The vault is paused until ${new Date(Number(s.state.pausedUntil)).toISOString()}`);
+    }
+    if (s.bandError) throw new ServiceUnavailableException(s.bandError);
     const session = s.marketSession?.toLowerCase();
     if (s.state.rules.rejectClosedMarket && (!session || session === 'closed')) {
       throw new ServiceUnavailableException('The silver market is closed; buy and redeem reopen with the market');
@@ -265,8 +272,20 @@ export class PilotVaultService {
       .filter(u => u.startsWith(state.silverPolicy))
       .reduce((acc, u) => acc + ev.Assets.getByUnit(treasury.assets, u), 0n);
     const usdcxHeld = ev.Assets.getByUnit(treasury.assets, state.usdcxPolicy + state.usdcxName);
-    const xag = pythPrice(BigInt(feed.price), feed.exponent);
-    const nav = navUsd({ silverUnits, ozNum: state.ozNum, ozDen: state.ozDen, xagUsd: xag, usdcxHeld });
+    const raw = BigInt(feed.price);
+    const conf = feed.confidence === undefined ? undefined : BigInt(feed.confidence);
+    const navWith = (px: Frac): Frac =>
+      navUsd({ silverUnits, ozNum: state.ozNum, ozDen: state.ozDen, xagUsd: px, usdcxHeld });
+    const xag = pythPrice(raw, feed.exponent);
+    let band = { mid: xag, high: xag, low: xag };
+    let bandError: string | undefined;
+    try {
+      if (conf === undefined) throw new Error('Pyth update has no confidence');
+      band = priceBand(raw, conf, feed.exponent);
+    } catch (err) {
+      bandError = err instanceof Error ? err.message : String(err);
+    }
+    const nav = navWith(xag);
 
     return {
       ev,
@@ -276,6 +295,9 @@ export class PilotVaultService {
       usdcxHeld,
       xag,
       nav,
+      navBuy: navWith(band.high),
+      navRedeem: navWith(band.low),
+      bandError,
       priceTsMs: latest.timestampUs / 1000n,
       marketSession: feed.marketSession,
       signedUpdateHex: latest.signedUpdateHex,
