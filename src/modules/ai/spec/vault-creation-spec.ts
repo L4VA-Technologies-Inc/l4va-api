@@ -48,6 +48,7 @@ export const VAULT_TAGS = [
   'Protocol',
   'LP Token',
   'Wrapped',
+  'AI',
 ] as const;
 
 /**
