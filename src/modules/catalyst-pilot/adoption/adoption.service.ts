@@ -1,0 +1,115 @@
+import { Injectable, Logger } from '@nestjs/common';
+
+import { PilotConfigService } from '../pilot-config.service';
+import { PILOT_TARGETS } from '../pilot.constants';
+
+import { IntegrationReport, PilotTx, buildReport, combinedFraction } from './adoption.calc';
+import { Footprint, KoiosTxInfo, toPilotTx } from './koios-mapping';
+
+export interface AdoptionReport {
+  network: string;
+  generatedAt: string;
+  windowEpochs: number[];
+  oracle: IntegrationReport;
+  stablecoin: IntegrationReport;
+  /** §8 fraction across both integrations, weighted by declared targets. */
+  combinedFraction: number;
+  /** Combined counted fees (a tx counting for both is counted once), for the kicker. */
+  combinedFeesAda: number;
+}
+
+const TX_INFO_BATCH = 50;
+
+/** Reads footprint txs from Koios and applies the Catalyst counting rules. */
+@Injectable()
+export class AdoptionService {
+  private readonly logger = new Logger(AdoptionService.name);
+
+  constructor(private readonly cfg: PilotConfigService) {}
+
+  async report(): Promise<AdoptionReport> {
+    const txs = await this.loadFootprintTxs();
+    const start = this.cfg.windowStartEpoch;
+    const end = this.cfg.windowEndEpoch;
+    const windowEpochs = start ? range(start, end) : [];
+    const own = new Set(this.cfg.ownStakeKeys);
+
+    const oracle = buildReport({
+      txs,
+      integration: 'oracle',
+      ownWallets: own,
+      target: PILOT_TARGETS.oracle,
+      windowEpochs,
+    });
+    const stablecoin = buildReport({
+      txs,
+      integration: 'stablecoin',
+      ownWallets: own,
+      target: PILOT_TARGETS.stablecoin,
+      windowEpochs,
+    });
+
+    const combinedFeesAda =
+      txs
+        .filter(t => t.runsDeclaredScript && (t.consumesPyth || t.movesUsdcx))
+        .filter(t => t.payers.length > 0 && !t.payers.some(p => own.has(p)))
+        .reduce((a, t) => a + t.feeLovelace, 0) / 1_000_000;
+
+    return {
+      network: this.cfg.network,
+      generatedAt: new Date().toISOString(),
+      windowEpochs,
+      oracle,
+      stablecoin,
+      combinedFraction: combinedFraction([
+        { fraction: oracle.fraction, target: PILOT_TARGETS.oracle.target },
+        { fraction: stablecoin.fraction, target: PILOT_TARGETS.stablecoin.target },
+      ]),
+      combinedFeesAda,
+    };
+  }
+
+  async loadFootprintTxs(): Promise<PilotTx[]> {
+    const addresses = this.cfg.footprintAddresses;
+    if (addresses.length === 0) return [];
+    const list = await this.koios<{ tx_hash: string }[]>('/address_txs', { _addresses: addresses });
+    const hashes = [...new Set(list.map(t => t.tx_hash))];
+
+    const fp: Footprint = {
+      scriptHashes: new Set(this.cfg.footprintScriptHashes),
+      pythStatePolicy: this.cfg.assets.pythStatePolicy,
+      usdcxPolicy: this.cfg.assets.usdcxPolicy,
+      usdcxAssetName: this.cfg.assets.usdcxAssetName,
+    };
+
+    const out: PilotTx[] = [];
+    for (let i = 0; i < hashes.length; i += TX_INFO_BATCH) {
+      const info = await this.koios<KoiosTxInfo[]>('/tx_info', {
+        _tx_hashes: hashes.slice(i, i + TX_INFO_BATCH),
+        _inputs: true,
+        _metadata: false,
+        _assets: true,
+        _withdrawals: true,
+        _certs: false,
+        _scripts: true,
+        _bytecode: false,
+      });
+      out.push(...info.map(t => toPilotTx(t, fp)));
+    }
+    this.logger.log(`Loaded ${out.length} footprint txs`);
+    return out;
+  }
+
+  private async koios<T>(path: string, body: unknown): Promise<T> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
+    const token = this.cfg.koiosToken;
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(this.cfg.koiosUrl + path, { method: 'POST', headers, body: JSON.stringify(body) });
+    if (!res.ok) throw new Error(`Koios ${path} failed: ${res.status} ${await res.text()}`);
+    return (await res.json()) as T;
+  }
+}
+
+function range(a: number, b: number): number[] {
+  return a > b ? [] : [...Array(b - a + 1)].map((_, i) => a + i);
+}
