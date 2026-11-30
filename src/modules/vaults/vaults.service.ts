@@ -59,6 +59,7 @@ import { valuation_sc_type, vault_sc_privacy } from './processing-tx/onchain/typ
 import { getAddressFromHash } from './processing-tx/onchain/utils/lib';
 import { VaultManagingService } from './processing-tx/onchain/vault-managing.service';
 import { EvmVaultOnchainStatus, VAULT_ABI } from './processing-tx/onchain/vault.abi';
+import { findTickerImpersonation } from './utils/ticker-impersonation';
 import { snapshotHasUser, userVaultMembership } from './utils/user-vault-membership';
 
 import { buildEvmTransport, robinhoodChain } from '@/common/evm/evm-transport';
@@ -75,6 +76,7 @@ import { FileEntity } from '@/database/file.entity';
 import { LinkEntity } from '@/database/link.entity';
 import { Proposal } from '@/database/proposal.entity';
 import { Snapshot } from '@/database/snapshot.entity';
+import { SupportedTokenRow } from '@/database/supported-token.entity';
 import { TagEntity } from '@/database/tag.entity';
 import { TokenVerification, VerificationPlatform } from '@/database/token-verification.entity';
 import { Transaction } from '@/database/transaction.entity';
@@ -490,6 +492,18 @@ export class VaultsService {
           },
         });
         if (existingVaultWithTicker) throw new BadRequestException('Ticker is already in use by another active vault');
+      }
+
+      // Robinhood: block tickers/names that copy a stock token or a known token (Uniswap flags them as impersonators).
+      if (data.chainType === ChainType.robinhood) {
+        const supported = await this.vaultsRepository.manager.find(SupportedTokenRow, { select: ['symbol', 'name'] });
+        const reason = findTickerImpersonation(
+          data.vaultTokenTicker,
+          data.name,
+          supported.map(s => s.symbol),
+          supported.map(s => s.name)
+        );
+        if (reason) throw new BadRequestException(reason);
       }
 
       // ========================================================================
@@ -3970,6 +3984,16 @@ export class VaultsService {
 
     if (existingVaultWithTicker) {
       throw new BadRequestException('Ticker is already in use by another active vault');
+    }
+
+    if (vault.chain_type === ChainType.robinhood && data.vaultTokenTicker !== vault.vault_token_ticker) {
+      const supported = await this.vaultsRepository.manager.find(SupportedTokenRow, { select: ['symbol', 'name'] });
+      const reason = findTickerImpersonation(
+        data.vaultTokenTicker,
+        null,
+        supported.map(s => s.symbol)
+      );
+      if (reason) throw new BadRequestException(reason);
     }
 
     const fieldMapping: Partial<Record<keyof Vault, any>> = {
