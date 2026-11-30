@@ -1,7 +1,7 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
-export class AddCatalystPilotGovernance1795900000000 implements MigrationInterface {
-  name = 'AddCatalystPilotGovernance1795900000000';
+export class AddCatalystPilotGovernance1796054196776 implements MigrationInterface {
+  name = 'AddCatalystPilotGovernance1796054196776';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
