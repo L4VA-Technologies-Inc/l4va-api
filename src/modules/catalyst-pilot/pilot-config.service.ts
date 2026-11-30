@@ -58,6 +58,21 @@ export class PilotConfigService {
     return Number(this.config.get<string>('CATALYST_WINDOW_END_EPOCH') ?? 687);
   }
 
+  /** Pilot liquid vault script hash (= VT policy id). */
+  get vaultScriptHash(): string {
+    return this.config.get<string>('CATALYST_VAULT_SCRIPT_HASH') ?? '';
+  }
+
+  /** UTxO holding the vault validator as reference script, "txHash#index". */
+  get vaultRefScript(): string {
+    return this.config.get<string>('CATALYST_VAULT_REF_SCRIPT') ?? '';
+  }
+
+  /** Bech32 of the fee address stored in the vault datum. */
+  get vaultFeeAddress(): string {
+    return this.config.get<string>('CATALYST_VAULT_FEE_ADDRESS') ?? '';
+  }
+
   /** Metadata label + project name for the Catalyst message tag (spec pending). */
   get messageTag(): { label: number; value: string } {
     return {

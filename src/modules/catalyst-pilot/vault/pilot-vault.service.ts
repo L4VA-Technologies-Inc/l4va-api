@@ -1,0 +1,272 @@
+import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+
+import { PilotConfigService } from '../pilot-config.service';
+import { PythPriceService } from '../pyth/pyth-price.service';
+
+import {
+  PD,
+  VaultState,
+  decodePythWithdrawScript,
+  decodeVaultState,
+  encodeMintAction,
+  encodePythRedeemer,
+  encodeSpendAction,
+  encodeVaultState,
+  fromCborHex,
+  toCborHex,
+} from './liquid-vault.codec';
+import { BuyQuote, Frac, RedeemQuote, navUsd, pythPrice, quoteBuy, quoteRedeem } from './liquid-vault.math';
+
+// Evolution is ESM-only; the attribute lets this CommonJS file import its types.
+// prettier-ignore
+type Evolution = typeof import('@evolution-sdk/evolution', { with: { 'resolution-mode': 'import' } });
+type UTxO = InstanceType<Evolution['UTxO']['UTxO']>;
+
+const STATE_NAME_HEX = Buffer.from('state').toString('hex');
+const PYTH_STATE_NAME_HEX = Buffer.from('Pyth State').toString('hex');
+/** Keep the tx window inside the validator caps with some slack. */
+const VALIDITY_BACK_MS = 30_000n;
+const VALIDITY_FORWARD_MS = 60_000n;
+const SAFETY_MS = 5_000n;
+const FEE_OUTPUT_LOVELACE = 1_500_000n;
+
+export interface VaultView {
+  scriptHash: string;
+  state: VaultState;
+  silverUnits: string;
+  usdcxHeld: string;
+  xagUsd: number;
+  navUsd: number;
+  vtPriceUsd: number;
+  marketSession?: string;
+  priceTimestampMs: number;
+}
+
+export interface BuiltTx<Q> {
+  /** Unsigned tx CBOR for the wallet (CIP-30 signTx, partial = false). */
+  txCbor: string;
+  quote: Q;
+  priceTimestampMs: number;
+}
+
+interface Snapshot {
+  ev: Evolution;
+  treasury: UTxO;
+  state: VaultState;
+  silverUnits: bigint;
+  usdcxHeld: bigint;
+  xag: Frac;
+  nav: Frac;
+  priceTsMs: bigint;
+  marketSession?: string;
+  signedUpdateHex: string;
+  pythState: UTxO;
+  pythWithdrawHash: string;
+}
+
+/**
+ * Pilot liquid vault (vault-contract/pilot/validators/liquid_vault.ak):
+ * reads the treasury, quotes with the Pyth price and builds user-signed buy / redeem txs.
+ */
+@Injectable()
+export class PilotVaultService {
+  private readonly logger = new Logger(PilotVaultService.name);
+  private evolution?: Promise<Evolution>;
+
+  constructor(
+    private readonly cfg: PilotConfigService,
+    private readonly pyth: PythPriceService
+  ) {}
+
+  async view(): Promise<VaultView> {
+    const s = await this.snapshot();
+    const supply = Number(s.state.vtSupply);
+    const nav = toNumber(s.nav);
+    return {
+      scriptHash: this.cfg.vaultScriptHash,
+      state: s.state,
+      silverUnits: s.silverUnits.toString(),
+      usdcxHeld: s.usdcxHeld.toString(),
+      xagUsd: toNumber(s.xag),
+      navUsd: nav,
+      vtPriceUsd: supply > 0 ? nav / supply : 0,
+      marketSession: s.marketSession,
+      priceTimestampMs: Number(s.priceTsMs),
+    };
+  }
+
+  async buildBuy(userAddress: string, depositUnits: bigint): Promise<BuiltTx<BuyQuote>> {
+    if (depositUnits <= 0n) throw new BadRequestException('deposit must be positive');
+    const s = await this.snapshot();
+    const quote = quoteBuy(depositUnits, s.nav, s.state.vtSupply, s.state.feeBps);
+    if (quote.vtOut <= 0n) throw new BadRequestException('deposit too small for 1 VT unit');
+
+    const next: VaultState = { ...s.state, vtSupply: s.state.vtSupply + quote.vtOut };
+    const treasuryAssets = this.addUsdcx(s.ev, s.treasury.assets, s.state, depositUnits);
+    const txCbor = await this.build(s, userAddress, {
+      action: 'Buy',
+      next,
+      treasuryAssets,
+      vtDelta: quote.vtOut,
+      fee: quote.fee,
+    });
+    return { txCbor, quote, priceTimestampMs: Number(s.priceTsMs) };
+  }
+
+  async buildRedeem(userAddress: string, vtIn: bigint): Promise<BuiltTx<RedeemQuote>> {
+    if (vtIn <= 0n) throw new BadRequestException('amount must be positive');
+    const s = await this.snapshot();
+    const quote = quoteRedeem(vtIn, s.nav, s.state.vtSupply, s.state.feeBps, s.usdcxHeld);
+
+    const next: VaultState = { ...s.state, vtSupply: s.state.vtSupply - vtIn };
+    const treasuryAssets = this.addUsdcx(s.ev, s.treasury.assets, s.state, -quote.gross);
+    const txCbor = await this.build(s, userAddress, {
+      action: 'Redeem',
+      next,
+      treasuryAssets,
+      vtDelta: -vtIn,
+      fee: quote.fee,
+    });
+    return { txCbor, quote, priceTimestampMs: Number(s.priceTsMs) };
+  }
+
+  // -------------------------------------------------------------------------
+
+  private async build(
+    s: Snapshot,
+    userAddress: string,
+    p: { action: 'Buy' | 'Redeem'; next: VaultState; treasuryAssets: unknown; vtDelta: bigint; fee: bigint }
+  ): Promise<string> {
+    const { ev } = s;
+    const data = (pd: PD): ReturnType<Evolution['Data']['fromCBORHex']> => ev.Data.fromCBORHex(toCborHex(pd));
+    const hash = this.cfg.vaultScriptHash;
+    const refScript = await this.refScriptUtxo(ev);
+
+    // Validity: upper bound must stay within max_age of the price and the
+    // window within max_validity (checked on chain).
+    const now = BigInt(Date.now());
+    const to = min(now + VALIDITY_FORWARD_MS, s.priceTsMs + s.state.rules.maxAgeMs - SAFETY_MS);
+    const from = max(now - VALIDITY_BACK_MS, to - s.state.rules.maxValidityMs + SAFETY_MS);
+    if (to <= now) throw new ServiceUnavailableException('Pyth price too old to build a tx, retry');
+
+    const tag = this.cfg.messageTag;
+    let tx = this.readClient(ev)
+      .withAddress(userAddress)
+      .newTx()
+      .collectFrom({ inputs: [s.treasury], redeemer: data(encodeSpendAction(p.action)) })
+      .mintAssets({
+        assets: ev.Assets.fromRecord({ [hash + s.state.vtName]: p.vtDelta }),
+        redeemer: data(encodeMintAction({ type: 'Trade' })),
+      })
+      .payToAddress({
+        address: s.treasury.address,
+        assets: p.treasuryAssets as never,
+        datum: new ev.InlineDatum.InlineDatum({ data: data(encodeVaultState(p.next)) }),
+      })
+      .readFrom({ referenceInputs: [s.pythState, refScript] })
+      .withdraw({
+        stakeCredential: ev.ScriptHash.fromHex(s.pythWithdrawHash),
+        amount: 0n,
+        redeemer: data(encodePythRedeemer([s.signedUpdateHex])),
+      })
+      .setValidity({ from: from as never, to: to as never })
+      .attachMetadata({
+        label: BigInt(tag.label) as never,
+        metadata: new Map([['msg', [tag.value]]]) as never,
+      });
+
+    if (p.fee > 0n) {
+      tx = tx.payToAddress({
+        address: ev.Address.fromBech32(this.cfg.vaultFeeAddress),
+        assets: ev.Assets.fromRecord({
+          lovelace: FEE_OUTPUT_LOVELACE,
+          [s.state.usdcxPolicy + s.state.usdcxName]: p.fee,
+        }),
+      });
+    }
+
+    const built = await tx.build();
+    const unsigned = await built.toTransaction();
+    return ev.Transaction.toCBORHex(unsigned);
+  }
+
+  private async snapshot(): Promise<Snapshot> {
+    const ev = await this.ev();
+    const client = this.readClient(ev);
+    const hash = this.cfg.vaultScriptHash;
+
+    const [treasury, pythState] = await Promise.all([
+      client.getUtxoByUnit(hash + STATE_NAME_HEX),
+      client.getUtxoByUnit(this.cfg.assets.pythStatePolicy + PYTH_STATE_NAME_HEX),
+    ]);
+    const state = decodeVaultState(this.inlineDatum(ev, treasury));
+    const pythWithdrawHash = decodePythWithdrawScript(this.inlineDatum(ev, pythState));
+
+    const latest = await this.pyth.getLatest([Number(state.xagFeed)]);
+    const feed = latest.feeds.find(f => f.priceFeedId === Number(state.xagFeed));
+    if (!feed?.price || feed.exponent === undefined) throw new ServiceUnavailableException('No silver price from Pyth');
+    if (state.rules.rejectClosedMarket && feed.marketSession?.toLowerCase() === 'closed') {
+      throw new ServiceUnavailableException('The silver market is closed; buy and redeem reopen with the market');
+    }
+
+    const units = ev.Assets.getUnits(treasury.assets);
+    const silverUnits = units
+      .filter(u => u.startsWith(state.silverPolicy))
+      .reduce((acc, u) => acc + ev.Assets.getByUnit(treasury.assets, u), 0n);
+    const usdcxHeld = ev.Assets.getByUnit(treasury.assets, state.usdcxPolicy + state.usdcxName);
+    const xag = pythPrice(BigInt(feed.price), feed.exponent);
+    const nav = navUsd({ silverUnits, ozNum: state.ozNum, ozDen: state.ozDen, xagUsd: xag, usdcxHeld });
+
+    return {
+      ev,
+      treasury,
+      state,
+      silverUnits,
+      usdcxHeld,
+      xag,
+      nav,
+      priceTsMs: latest.timestampUs / 1000n,
+      marketSession: feed.marketSession,
+      signedUpdateHex: latest.signedUpdateHex,
+      pythState,
+      pythWithdrawHash,
+    };
+  }
+
+  private addUsdcx(ev: Evolution, assets: UTxO['assets'], state: VaultState, delta: bigint): unknown {
+    return ev.Assets.merge(assets, ev.Assets.fromRecord({ [state.usdcxPolicy + state.usdcxName]: delta }));
+  }
+
+  private inlineDatum(ev: Evolution, utxo: UTxO): PD {
+    const d = utxo.datumOption;
+    if (!d || !ev.DatumOption.isInlineDatum(d)) throw new Error('UTxO has no inline datum');
+    return fromCborHex(ev.Data.toCBORHex(d.data));
+  }
+
+  private async refScriptUtxo(ev: Evolution): Promise<UTxO> {
+    const [txHash, index] = this.cfg.vaultRefScript.split('#');
+    const [utxo] = await this.readClient(ev).getUtxosByOutRef([
+      new ev.TransactionInput.TransactionInput({
+        transactionId: ev.TransactionHash.fromHex(txHash),
+        index: BigInt(index),
+      }),
+    ]);
+    if (!utxo?.scriptRef) throw new Error('Vault reference script UTxO not found');
+    return utxo;
+  }
+
+  private readClient(ev: Evolution): ReturnType<ReturnType<Evolution['Client']['make']>['withKoios']> {
+    const chain = this.cfg.network === 'mainnet' ? ev.mainnet : ev.preprod;
+    return ev.Client.make(chain).withKoios({ baseUrl: this.cfg.koiosUrl, token: this.cfg.koiosToken });
+  }
+
+  /** Evolution is ESM-only; load it lazily from this CommonJS app. */
+  private ev(): Promise<Evolution> {
+    this.evolution ??= import('@evolution-sdk/evolution');
+    return this.evolution;
+  }
+}
+
+const min = (a: bigint, b: bigint): bigint => (a < b ? a : b);
+const max = (a: bigint, b: bigint): bigint => (a > b ? a : b);
+const toNumber = (f: Frac): number => Number(f.n) / Number(f.d);
