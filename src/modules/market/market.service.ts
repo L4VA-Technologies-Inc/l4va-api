@@ -123,7 +123,7 @@ export class MarketService implements OnModuleInit {
   /**
    * Holders per vault from its latest snapshot — the same count the vault page shows
    * (`tokenHolders`): addresses with a positive VT balance. EVM snapshots exclude the vault and
-   * pool, so LP-held VT is not counted as a holder. Vaults without a snapshot are left out.
+   * pool; Uniswap position owners (`lp_balances`) count, like `countSnapshotRecipients`. Vaults without a snapshot are left out.
    */
   private async holderCountsByVault(vaultIds: string[]): Promise<Map<string, number>> {
     const ids = [...new Set(vaultIds.filter(Boolean))];
@@ -131,8 +131,11 @@ export class MarketService implements OnModuleInit {
     try {
       const rows: Array<{ vault_id: string; holders: string }> = await this.marketRepository.query(
         `SELECT DISTINCT ON (s.vault_id) s.vault_id,
-                (SELECT COUNT(*) FROM jsonb_each_text(s.address_balances) b
-                  WHERE b.value ~ '^[0-9]+(\\.[0-9]+)?$' AND b.value::numeric > 0) AS holders
+                (SELECT COUNT(DISTINCT lower(trim(b.key)))
+                   FROM (SELECT * FROM jsonb_each_text(s.address_balances)
+                         UNION ALL
+                         SELECT * FROM jsonb_each_text(COALESCE(s.lp_balances, '{}'::jsonb))) b
+                  WHERE trim(b.key) <> '' AND b.value ~ '^[0-9]+(\\.[0-9]+)?$' AND b.value::numeric > 0) AS holders
            FROM snapshot s
           WHERE s.vault_id = ANY($1::uuid[])
           ORDER BY s.vault_id, s.created_at DESC`,
