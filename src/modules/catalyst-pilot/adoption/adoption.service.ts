@@ -19,6 +19,7 @@ export interface AdoptionReport {
 }
 
 const TX_INFO_BATCH = 50;
+const KOIOS_PAGE = 1000;
 
 /** Reads footprint txs from Koios and applies the Catalyst counting rules. */
 @Injectable()
@@ -72,7 +73,15 @@ export class AdoptionService {
   async loadFootprintTxs(): Promise<PilotTx[]> {
     const addresses = this.cfg.footprintAddresses;
     if (addresses.length === 0) return [];
-    const list = await this.koios<{ tx_hash: string }[]>('/address_txs', { _addresses: addresses });
+    // Koios (PostgREST) returns at most 1000 rows per call: page through.
+    const list: { tx_hash: string }[] = [];
+    for (let offset = 0; ; offset += KOIOS_PAGE) {
+      const page = await this.koios<{ tx_hash: string }[]>(`/address_txs?offset=${offset}&limit=${KOIOS_PAGE}`, {
+        _addresses: addresses,
+      });
+      list.push(...page);
+      if (page.length < KOIOS_PAGE) break;
+    }
     const hashes = [...new Set(list.map(t => t.tx_hash))];
 
     const fp: Footprint = {

@@ -46,8 +46,9 @@ export class PilotAdminTxService {
   ) {}
 
   async execute(action: PilotAction): Promise<string> {
-    const sKey = this.config.get<string>('CATALYST_ADMIN_S_KEY') || this.config.get<string>('ADMIN_S_KEY');
-    const admin = this.config.get<string>('CATALYST_ADMIN_ADDRESS') || this.config.get<string>('ADMIN_ADDRESS');
+    // Dedicated key only: no fallback to the platform admin key.
+    const sKey = this.config.get<string>('CATALYST_ADMIN_S_KEY');
+    const admin = this.config.get<string>('CATALYST_ADMIN_ADDRESS');
     if (!sKey || !admin) throw new Error('CATALYST_ADMIN_S_KEY / CATALYST_ADMIN_ADDRESS not configured');
 
     const lucid = await this.lucid();

@@ -1,5 +1,6 @@
 import { BadRequestException, Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 
 import { AdoptionReport, AdoptionService } from './adoption/adoption.service';
 import { DisplayPrice, PythPriceService } from './pyth/pyth-price.service';
@@ -25,30 +26,35 @@ export class CatalystPilotController {
   }
 
   @Get('prices')
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @ApiOperation({ summary: 'Pyth Pro prices used by the pilot vault (XAG/USD, ADA/USD)' })
   getPrices(): Promise<DisplayPrice[]> {
     return this.pyth.getDisplayPrices();
   }
 
   @Get('vault')
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @ApiOperation({ summary: 'Pilot liquid vault: treasury, NAV from Pyth, VT price' })
   async getVault(): Promise<Jsonify<VaultView>> {
     return jsonSafe(await this.vault.view());
   }
 
   @Post('vault/buy')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiOperation({ summary: 'Build an unsigned buy tx (USDCx -> VT) for the user wallet' })
   async buy(@Body() body: TradeBody): Promise<Jsonify<BuiltTx<BuyQuote>>> {
     return jsonSafe(await this.vault.buildBuy(body.address, parseAmount(body.amount)));
   }
 
   @Post('vault/redeem')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiOperation({ summary: 'Build an unsigned redeem tx (VT -> USDCx) for the user wallet' })
   async redeem(@Body() body: TradeBody): Promise<Jsonify<BuiltTx<RedeemQuote>>> {
     return jsonSafe(await this.vault.buildRedeem(body.address, parseAmount(body.amount)));
   }
 
   @Post('vault/submit')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiOperation({ summary: 'Attach the wallet signature and submit a pilot vault tx' })
   submit(@Body() body: SubmitBody): Promise<{ txHash: string }> {
     return this.vault.submit(body.txCbor, body.witness);

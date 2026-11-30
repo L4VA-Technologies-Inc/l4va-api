@@ -122,29 +122,32 @@ async function main(): Promise<void> {
   const m: Manifest = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { network, admin };
   console.log(`Network ${network}, admin ${admin}`);
 
-  // 1. Mock silver + USDCx (preprod only)
+  // 1. Mock silver + mock USDCx (preprod only), under two DIFFERENT admin native
+  //    policies: the validator counts every unit of silver_policy as silver.
   if (network !== 'Mainnet' && !m.mockPolicy) {
-    const policy = scriptFromNative({ type: 'all', scripts: [{ type: 'sig', keyHash: adminKeyHash }] });
-    const policyId = mintingPolicyToId(policy);
+    const silverPolicy = scriptFromNative({ type: 'all', scripts: [{ type: 'sig', keyHash: adminKeyHash }] });
+    const usdcxPolicy = scriptFromNative({ type: 'any', scripts: [{ type: 'sig', keyHash: adminKeyHash }] });
+    const silverId = mintingPolicyToId(silverPolicy);
+    const usdcxId = mintingPolicyToId(usdcxPolicy);
+    if (silverId === usdcxId) throw new Error('mock policies must differ');
     await useAdmin();
     const tx = await lucid
       .newTx()
-      .mintAssets({
-        [policyId + fromText('PilotSilver')]: silverUnits,
-        [policyId + fromText('USDCx')]: MOCK_USDCX_SUPPLY,
-      })
-      .attach.MintingPolicy(policy)
+      .mintAssets({ [silverId + fromText('PilotSilver')]: silverUnits })
+      .attach.MintingPolicy(silverPolicy)
+      .mintAssets({ [usdcxId + fromText('USDCx')]: MOCK_USDCX_SUPPLY })
+      .attach.MintingPolicy(usdcxPolicy)
       .addSigner(admin)
       .complete();
     const hash = await sign(tx);
     Object.assign(m, {
-      mockPolicy: { policyId, script: policy.script },
-      silverPolicy: policyId,
-      usdcxPolicy: policyId,
+      mockPolicy: { policyId: silverId, script: silverPolicy.script },
+      silverPolicy: silverId,
+      usdcxPolicy: usdcxId,
       usdcxName: fromText('USDCx'),
     });
     save(m);
-    console.log(`1. mock silver/USDCx minted, policy ${policyId}`);
+    console.log(`1. mock silver ${silverId}, mock USDCx ${usdcxId}`);
     await waitFor(lucid, hash);
   }
   if (network === 'Mainnet') {
@@ -200,7 +203,7 @@ async function main(): Promise<void> {
       usdcxPolicy: m.usdcxPolicy!,
       usdcxName: m.usdcxName!,
       xagFeed: 345n,
-      rules: { pythId: assets.pythStatePolicy, maxAgeMs: 120_000n, maxValidityMs: 300_000n, rejectClosedMarket: true },
+      rules: { pythId: assets.pythStatePolicy, maxAgeMs: 45_000n, maxValidityMs: 300_000n, rejectClosedMarket: true },
       feeBps,
       feeAddress: {
         payment: { type: 'key', hash: feeAddr.paymentCredential!.hash },

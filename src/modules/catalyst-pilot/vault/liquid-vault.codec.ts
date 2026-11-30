@@ -1,4 +1,12 @@
-import { PlutusData, PlutusDatumSchema } from '@emurgo/cardano-serialization-lib-nodejs';
+import {
+  BaseAddress,
+  Credential as CslCredential,
+  EnterpriseAddress,
+  Ed25519KeyHash,
+  PlutusData,
+  PlutusDatumSchema,
+  ScriptHash,
+} from '@emurgo/cardano-serialization-lib-nodejs';
 
 /**
  * Off-chain mirror of vault-contract/pilot/validators/liquid_vault.ak types.
@@ -180,4 +188,19 @@ export function decodeVaultState(pd: PD): VaultState {
 /** Pyth State datum: withdraw_script is the 4th field. */
 export function decodePythWithdrawScript(pd: PD): string {
   return asBytes(asConstr(pd, 4).fields[3]);
+}
+
+function cslCredential(c: Credential): CslCredential {
+  return c.type === 'key'
+    ? CslCredential.from_keyhash(Ed25519KeyHash.from_hex(c.hash))
+    : CslCredential.from_scripthash(ScriptHash.from_hex(c.hash));
+}
+
+/** Plutus Address (from a datum) -> bech32 (base or enterprise). */
+export function plutusAddressToBech32(a: PlutusAddress, mainnet: boolean): string {
+  const net = mainnet ? 1 : 0;
+  const addr = a.stake
+    ? BaseAddress.new(net, cslCredential(a.payment), cslCredential(a.stake)).to_address()
+    : EnterpriseAddress.new(net, cslCredential(a.payment)).to_address();
+  return addr.to_bech32(mainnet ? 'addr' : 'addr_test');
 }

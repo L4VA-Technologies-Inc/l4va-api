@@ -9,6 +9,7 @@ import {
   VaultState,
   decodePythWithdrawScript,
   decodeVaultState,
+  plutusAddressToBech32,
   encodeMintAction,
   encodePythRedeemer,
   encodeSpendAction,
@@ -98,8 +99,8 @@ export class PilotVaultService {
 
   async buildBuy(userAddress: string, depositUnits: bigint): Promise<BuiltTx<BuyQuote>> {
     if (depositUnits <= 0n) throw new BadRequestException('deposit must be positive');
-    const s = await this.snapshot();
-    const quote = quoteBuy(depositUnits, s.nav, s.state.vtSupply, s.state.feeBps);
+    const s = await this.tradableSnapshot();
+    const quote = asBadRequest(() => quoteBuy(depositUnits, s.nav, s.state.vtSupply, s.state.feeBps));
     if (quote.vtOut <= 0n) throw new BadRequestException('deposit too small for 1 VT unit');
 
     const next: VaultState = { ...s.state, vtSupply: s.state.vtSupply + quote.vtOut };
@@ -116,8 +117,8 @@ export class PilotVaultService {
 
   async buildRedeem(userAddress: string, vtIn: bigint): Promise<BuiltTx<RedeemQuote>> {
     if (vtIn <= 0n) throw new BadRequestException('amount must be positive');
-    const s = await this.snapshot();
-    const quote = quoteRedeem(vtIn, s.nav, s.state.vtSupply, s.state.feeBps, s.usdcxHeld);
+    const s = await this.tradableSnapshot();
+    const quote = asBadRequest(() => quoteRedeem(vtIn, s.nav, s.state.vtSupply, s.state.feeBps, s.usdcxHeld));
 
     const next: VaultState = { ...s.state, vtSupply: s.state.vtSupply - vtIn };
     const treasuryAssets = this.addUsdcx(s.ev, s.treasury.assets, s.state, -quote.gross);
@@ -137,14 +138,14 @@ export class PilotVaultService {
    * Only pilot vault txs are accepted (they must mint or burn our VT).
    */
   async submit(txCbor: string, witnessHex: string): Promise<{ txHash: string }> {
-    const tx = FixedTransaction.from_hex(txCbor);
+    const tx = asBadRequest(() => FixedTransaction.from_hex(txCbor));
     const mint = tx.body().mint();
     const ours =
       mint?.keys().len() &&
       [...Array(mint.keys().len()).keys()].some(i => mint.keys().get(i).to_hex() === this.cfg.vaultScriptHash);
     if (!ours) throw new BadRequestException('Not a pilot vault transaction');
 
-    const vkeys = TransactionWitnessSet.from_hex(witnessHex).vkeys();
+    const vkeys = asBadRequest(() => TransactionWitnessSet.from_hex(witnessHex)).vkeys();
     if (!vkeys || vkeys.len() === 0) throw new BadRequestException('Missing wallet signature');
     for (let i = 0; i < vkeys.len(); i++) tx.add_vkey_witness(vkeys.get(i));
 
@@ -212,7 +213,7 @@ export class PilotVaultService {
 
     if (p.fee > 0n) {
       tx = tx.payToAddress({
-        address: ev.Address.fromBech32(this.cfg.vaultFeeAddress),
+        address: ev.Address.fromBech32(plutusAddressToBech32(s.state.feeAddress, this.cfg.network === 'mainnet')),
         assets: ev.Assets.fromRecord({
           lovelace: FEE_OUTPUT_LOVELACE,
           [s.state.usdcxPolicy + s.state.usdcxName]: p.fee,
@@ -223,6 +224,24 @@ export class PilotVaultService {
     const built = await tx.build();
     const unsigned = await built.toTransaction();
     return ev.Transaction.toCBORHex(unsigned);
+  }
+
+  /** Treasury datum only (no price): for governance, which must work at weekends too. */
+  async readState(): Promise<VaultState> {
+    const ev = await this.ev();
+    const treasury = await this.readClient(ev).getUtxoByUnit(this.cfg.vaultScriptHash + STATE_NAME_HEX);
+    return decodeVaultState(this.inlineDatum(ev, treasury));
+  }
+
+  /** Snapshot for building a trade: refuses while paused or the silver market is closed. */
+  private async tradableSnapshot(): Promise<Snapshot> {
+    const s = await this.snapshot();
+    if (s.state.paused) throw new BadRequestException('The vault is paused');
+    const session = s.marketSession?.toLowerCase();
+    if (s.state.rules.rejectClosedMarket && (!session || session === 'closed')) {
+      throw new ServiceUnavailableException('The silver market is closed; buy and redeem reopen with the market');
+    }
+    return s;
   }
 
   private async snapshot(): Promise<Snapshot> {
@@ -240,9 +259,6 @@ export class PilotVaultService {
     const latest = await this.pyth.getLatest([Number(state.xagFeed)]);
     const feed = latest.feeds.find(f => f.priceFeedId === Number(state.xagFeed));
     if (!feed?.price || feed.exponent === undefined) throw new ServiceUnavailableException('No silver price from Pyth');
-    if (state.rules.rejectClosedMarket && feed.marketSession?.toLowerCase() === 'closed') {
-      throw new ServiceUnavailableException('The silver market is closed; buy and redeem reopen with the market');
-    }
 
     const units = ev.Assets.getUnits(treasury.assets);
     const silverUnits = units
@@ -305,3 +321,13 @@ export class PilotVaultService {
 const min = (a: bigint, b: bigint): bigint => (a < b ? a : b);
 const max = (a: bigint, b: bigint): bigint => (a > b ? a : b);
 const toNumber = (f: Frac): number => Number(f.n) / Number(f.d);
+
+/** Plain Errors from maths / CBOR parsing are client errors here. */
+function asBadRequest<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (err) {
+    if (err instanceof BadRequestException || err instanceof ServiceUnavailableException) throw err;
+    throw new BadRequestException(err instanceof Error ? err.message : String(err));
+  }
+}

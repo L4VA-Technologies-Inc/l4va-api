@@ -117,7 +117,9 @@ export class PilotGovernanceService {
     const strategy = await this.requireStrategy();
     if (!strategy.permitted_actions.includes(action.type))
       throw new BadRequestException('action not permitted by the mandate');
-    return this.open(action, rationale, 'admin', await this.vault.view(), strategy);
+    // Must work without a price (weekends, Pyth outage): e.g. an emergency pause.
+    const view = await this.vault.view().catch(async () => null);
+    return this.open(action, rationale, 'admin', view ?? (await this.stateOnlyView()), strategy);
   }
 
   list(): Promise<PilotProposal[]> {
@@ -169,7 +171,8 @@ export class PilotGovernanceService {
           vault_script_hash: this.cfg.vaultScriptHash,
         },
       });
-      for (const p of due) {
+      for (const due_p of due) {
+        const p = await this.recount(due_p);
         const { passed } = tally(p, Number(strategy?.quorum_pct ?? 10));
         if (!passed) {
           await this.proposals.update(p.id, { status: 'rejected' });
@@ -221,6 +224,39 @@ export class PilotGovernanceService {
     });
   }
 
+  private async stateOnlyView(): Promise<VaultView> {
+    const state = await this.vault.readState();
+    return {
+      scriptHash: this.cfg.vaultScriptHash,
+      state,
+      silverUnits: '',
+      usdcxHeld: '',
+      xagUsd: 0,
+      navUsd: 0,
+      vtPriceUsd: 0,
+      priceTimestampMs: 0,
+    };
+  }
+
+  /**
+   * Counts each vote at min(weight when cast, balance now): VT moved to another wallet
+   * after voting stops counting for the first wallet (no double voting by transfer).
+   */
+  private async recount(p: PilotProposal): Promise<PilotProposal> {
+    const cast = await this.votes.find({ where: { proposal_id: p.id } });
+    let yes = 0n;
+    let no = 0n;
+    for (const v of cast) {
+      const now = await this.vtBalance(v.stake_address);
+      const w = BigInt(v.weight) < now ? BigInt(v.weight) : now;
+      if (w.toString() !== v.weight) await this.votes.update(v.id, { weight: w.toString() });
+      if (v.support) yes += w;
+      else no += w;
+    }
+    await this.proposals.update(p.id, { yes_weight: yes.toString(), no_weight: no.toString() });
+    return { ...p, yes_weight: yes.toString(), no_weight: no.toString() };
+  }
+
   private async requireStrategy(): Promise<PilotStrategy> {
     const s = await this.getStrategy();
     if (!s) throw new BadRequestException('set the vault strategy first');
@@ -229,7 +265,7 @@ export class PilotGovernanceService {
 
   /** VT held across all addresses of the stake key (Koios account_assets). */
   private async vtBalance(stakeAddress: string): Promise<bigint> {
-    const view = await this.vault.view();
+    const state = await this.vault.readState();
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (this.cfg.koiosToken) headers.Authorization = `Bearer ${this.cfg.koiosToken}`;
     const res = await fetch(`${this.cfg.koiosUrl}/account_assets`, {
@@ -240,7 +276,7 @@ export class PilotGovernanceService {
     if (!res.ok) throw new BadRequestException(`balance lookup failed: ${res.status}`);
     const rows = (await res.json()) as { policy_id: string; asset_name: string; quantity: string }[];
     return rows
-      .filter(r => r.policy_id === this.cfg.vaultScriptHash && r.asset_name === view.state.vtName)
+      .filter(r => r.policy_id === this.cfg.vaultScriptHash && r.asset_name === state.vtName)
       .reduce((a, r) => a + BigInt(r.quantity), 0n);
   }
 }

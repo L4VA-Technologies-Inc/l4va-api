@@ -28,6 +28,7 @@ export interface DisplayPrice {
 
 /** Max age of an off-chain price we are willing to show or build a tx with. */
 const MAX_STALENESS_MS = 30_000;
+const CACHE_MS = 2_000;
 
 /**
  * Pyth Pro over REST (no SDK: the lazer SDK requires Node 24, the API runs 22).
@@ -37,6 +38,9 @@ const MAX_STALENESS_MS = 30_000;
 export class PythPriceService {
   private readonly logger = new Logger(PythPriceService.name);
 
+  /** Short cache so page views do not each spend a Pyth request. */
+  private cache = new Map<string, { at: number; value: Promise<PythLatest> }>();
+
   constructor(private readonly cfg: PilotConfigService) {}
 
   /** Signed update for on-chain use + parsed values, for the pilot feeds. */
@@ -44,13 +48,24 @@ export class PythPriceService {
     feedIds: number[] = [PYTH_FEED.XAG_USD, PYTH_FEED.ADA_USD],
     channel: PythChannel = 'fixed_rate@1000ms'
   ): Promise<PythLatest> {
+    const key = `${channel}:${feedIds.join(',')}`;
+    const hit = this.cache.get(key);
+    if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
+    const value = this.fetchLatest(feedIds, channel);
+    this.cache.set(key, { at: Date.now(), value });
+    value.catch(() => this.cache.delete(key));
+    return value;
+  }
+
+  private async fetchLatest(feedIds: number[], channel: PythChannel): Promise<PythLatest> {
     const token = this.cfg.pythToken;
     if (!token) throw new ServiceUnavailableException('PYTH_PRO_ACCESS_TOKEN is not configured');
 
     const qs = new URLSearchParams();
     feedIds.forEach(id => qs.append('priceFeedIds', String(id)));
     // Only what the validator reads, to keep the update (and tx cost) small.
-    ['price', 'exponent', 'marketSession'].forEach(p => qs.append('properties', p));
+    // The validator requires marketSession and feedUpdateTimestamp.
+    ['price', 'exponent', 'marketSession', 'feedUpdateTimestamp'].forEach(p => qs.append('properties', p));
     qs.append('formats', 'solana');
     qs.set('jsonBinaryEncoding', 'hex');
     qs.set('parsed', 'true');
