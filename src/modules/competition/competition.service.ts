@@ -11,8 +11,10 @@ import {
   CompetitionSnapshot,
 } from '@/database/competition.entity';
 import { Market } from '@/database/market.entity';
+import { Snapshot } from '@/database/snapshot.entity';
 import { Vault } from '@/database/vault.entity';
 import { PriceService } from '@/modules/price/price.service';
+import { countSnapshotRecipients } from '@/modules/vaults/phase-management/governance/snapshot-recipients.util';
 import { EvmLiquidityService } from '@/modules/vaults/processing-tx/onchain/evm-liquidity.service';
 import { EvmLpStatus } from '@/modules/vaults/processing-tx/onchain/evm-lp.config';
 import { ChainType, VAULT_STATUSES_WITH_POTENTIAL_LP, VaultStatus } from '@/types/vault.types';
@@ -95,28 +97,15 @@ export class CompetitionService implements OnApplicationBootstrap {
     })().catch(error => this.logger.error(`Competition boot snapshot failed: ${(error as Error).message}`));
   }
 
-  private blockscoutBase(): { url: string; apiKey: string | null } {
-    const isMainnet = this.configService.get<string>('EVM_CHAIN_ID') === '4663';
-    if (!isMainnet) return { url: 'https://explorer.testnet.chain.robinhood.com/api/v2', apiKey: null };
-    const apiKey = this.configService.get<string>('BLOCKSCOUT_API_KEY')?.trim() || null;
-    return apiKey
-      ? { url: 'https://api.blockscout.com/4663/api/v2', apiKey }
-      : { url: 'https://robinhoodchain.blockscout.com/api/v2', apiKey: null };
-  }
-
-  private async fetchHolders(token: string): Promise<number | null> {
-    try {
-      const { url, apiKey } = this.blockscoutBase();
-      const target = new URL(`${url}/tokens/${token}`);
-      if (apiKey) target.searchParams.set('apikey', apiKey);
-      const response = await fetch(target, { signal: AbortSignal.timeout(10_000) });
-      if (!response.ok) return null;
-      const body = (await response.json()) as { holders_count?: string | null; holders?: string | null };
-      const holders = Number(body.holders_count ?? body.holders);
-      return Number.isFinite(holders) ? holders : null;
-    } catch {
-      return null;
-    }
+  /**
+   * Holders from the vault's latest snapshot — the same count the vault page and Tokens table show.
+   * Blockscout's count also includes the vault and the Uniswap PoolManager, so it ran one or two high.
+   */
+  private async snapshotHolders(vaultId: string): Promise<number | null> {
+    const latest = await this.marketRepo.manager
+      .getRepository(Snapshot)
+      .findOne({ where: { vaultId }, order: { createdAt: 'DESC' } });
+    return latest ? countSnapshotRecipients(latest) : null;
   }
 
   @Cron(CronExpression.EVERY_HOUR)
@@ -181,7 +170,7 @@ export class CompetitionService implements OnApplicationBootstrap {
           continue;
         }
         const valueUsd = num(vault.total_assets_cost_usd);
-        const holders = lp.vaultToken ? await this.fetchHolders(lp.vaultToken) : null;
+        const holders = await this.snapshotHolders(vault.id);
         if (holders != null) {
           // Keep the Tokens table's holder count fresh too.
           await this.marketRepo.update({ vault_id: vault.id }, { holders_count: holders });

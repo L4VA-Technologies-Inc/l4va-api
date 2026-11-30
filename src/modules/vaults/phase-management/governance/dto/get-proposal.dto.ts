@@ -3,7 +3,7 @@ import { ApiProperty } from '@nestjs/swagger';
 import { FungibleTokenDto, NonFungibleTokenDto } from './create-proposal.req';
 
 import { PaginationDto } from '@/modules/vaults/dto/pagination.dto';
-import { ProposalStatus } from '@/types/proposal.types';
+import { ProposalStatus, ProposalType } from '@/types/proposal.types';
 import { VoteType } from '@/types/vote.types';
 
 export class GetProposalsDto extends PaginationDto {}
@@ -35,6 +35,12 @@ class BaseProposalDto {
     example: 'This proposal suggests staking our NFTs in the Cardano Summit staking pool for rewards...',
   })
   description: string;
+
+  @ApiProperty({
+    description: 'What the proposal does (termination, distribution, ...)',
+    enum: ProposalType,
+  })
+  proposalType: ProposalType;
 
   @ApiProperty({
     description: 'User ID of the proposal creator',
