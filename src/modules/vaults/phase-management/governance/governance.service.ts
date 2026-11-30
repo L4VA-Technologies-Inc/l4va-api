@@ -2651,6 +2651,7 @@ export class GovernanceService {
           id: proposal.id,
           title: proposal.title,
           description: proposal.description,
+          proposalType: proposal.proposalType,
           creatorId: proposal.creatorId,
           status: proposal.status,
           createdAt: proposal.createdAt,
