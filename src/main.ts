@@ -1,11 +1,22 @@
 import './instrument';
-import { ValidationPipe, VersioningType } from '@nestjs/common';
+import { LogLevel, ValidationPipe, VersioningType } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import * as bodyParser from 'body-parser';
 
 import { AppModule } from './app.module';
 import { loadSecrets } from './load-gcp-secrets';
+
+const LOG_LEVELS: LogLevel[] = ['fatal', 'error', 'warn', 'log', 'debug', 'verbose'];
+
+// LOG_LEVEL is a threshold (e.g. "log" = fatal+error+warn+log, drops DEBUG/VERBOSE).
+// Unset = everything, same as Nest's default.
+function resolveLogLevels(): LogLevel[] {
+  const fallback = 'verbose';
+  const wanted = (process.env.LOG_LEVEL || fallback).trim().toLowerCase() as LogLevel;
+  const idx = LOG_LEVELS.indexOf(wanted);
+  return LOG_LEVELS.slice(0, (idx === -1 ? LOG_LEVELS.indexOf(fallback) : idx) + 1);
+}
 
 async function bootstrap(): Promise<void> {
   try {
@@ -18,6 +29,7 @@ async function bootstrap(): Promise<void> {
   }
   const app = await NestFactory.create(AppModule, {
     bodyParser: false, // Disable default body parser so we can configure it manually
+    logger: resolveLogLevels(),
   });
 
   // Configure CORS
