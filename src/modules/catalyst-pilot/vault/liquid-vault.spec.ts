@@ -1,0 +1,107 @@
+import { describe, expect, it } from '@jest/globals';
+
+import {
+  VaultState,
+  decodeVaultState,
+  encodeMintAction,
+  encodeSpendAction,
+  encodeVaultState,
+  fromCborHex,
+  toCborHex,
+} from './liquid-vault.codec';
+import { floor, frac, navUsd, pythPrice, quoteBuy, quoteRedeem, redeemGross, vtForDeposit } from './liquid-vault.math';
+
+// Golden vectors produced by vault-contract/pilot/validators/golden.test.ak (cbor.serialise).
+const GOLDEN_STATE =
+  'D8799F581CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4654534C56524C1A01AB3F00581C8D9CD65C4555E4224ED276AF47BE7785AE8056B4436AAC4EF69EF6690101581C1F3AEC8BFE7EA4FE14C5F121E2A92E301AFE414147860D557CAC7E34455553444378190159D8799F581CC935C937D0DEDA8975142C7B77AEEF8F8CD48791E89A8CA7A0EDC1541A0001D4C01A000493E0D87A80FF1864D8799FD8799F581CBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBFFD8799FD8799FD8799F581CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCFFFFFFFFD87980FF';
+
+const golden: VaultState = {
+  admin: 'aa'.repeat(28),
+  vtName: Buffer.from('TSLVRL').toString('hex'),
+  vtSupply: 28_000_000n,
+  silverPolicy: '8d9cd65c4555e4224ed276af47be7785ae8056b4436aac4ef69ef669',
+  ozNum: 1n,
+  ozDen: 1n,
+  usdcxPolicy: '1f3aec8bfe7ea4fe14c5f121e2a92e301afe414147860d557cac7e34',
+  usdcxName: '5553444378',
+  xagFeed: 345n,
+  rules: {
+    pythId: 'c935c937d0deda8975142c7b77aeef8f8cd48791e89a8ca7a0edc154',
+    maxAgeMs: 120_000n,
+    maxValidityMs: 300_000n,
+    rejectClosedMarket: true,
+  },
+  feeBps: 100n,
+  feeAddress: { payment: { type: 'key', hash: 'bb'.repeat(28) }, stake: { type: 'key', hash: 'cc'.repeat(28) } },
+  paused: false,
+};
+
+describe('liquid vault codec', () => {
+  it('decodes the Aiken golden VaultState', () => {
+    expect(decodeVaultState(fromCborHex(GOLDEN_STATE))).toEqual(golden);
+  });
+
+  it('encodes to the same Plutus data as Aiken', () => {
+    expect(fromCborHex(toCborHex(encodeVaultState(golden)))).toEqual(fromCborHex(GOLDEN_STATE));
+  });
+
+  it('encodes redeemers like Aiken', () => {
+    const same = (pd: ReturnType<typeof encodeSpendAction>, hex: string): void =>
+      expect(fromCborHex(toCborHex(pd))).toEqual(fromCborHex(hex));
+    same(encodeSpendAction('Buy'), 'D87980');
+    same(encodeSpendAction('Redeem'), 'D87A80');
+    same(encodeSpendAction('Admin'), 'D87B80');
+    same(encodeMintAction({ type: 'Init', initialVt: 28_000_000n }), 'D8799F1A01AB3F00FF');
+    same(encodeMintAction({ type: 'Trade' }), 'D87A80');
+  });
+});
+
+describe('liquid vault math (mirrors Aiken tests)', () => {
+  it('floors like Aiken rational.floor', () => {
+    expect(floor(frac(7n, 2n))).toBe(3n);
+    expect(floor(frac(-7n, 2n))).toBe(-4n);
+  });
+
+  it('NAV for 28 oz at 31.25 USD', () => {
+    const nav = navUsd({ silverUnits: 28n, ozNum: 1n, ozDen: 1n, xagUsd: pythPrice(3_125_000n, -5), usdcxHeld: 0n });
+    expect(nav).toEqual(frac(875n));
+  });
+
+  it('deposit 100 USD into 875 USD / 1M supply -> 114285 (aiken: deposit_mints_pro_rata_rounded_down)', () => {
+    expect(vtForDeposit(100_000_000n, frac(875n), 1_000_000n)).toBe(114_285n);
+  });
+
+  it('redeem 10% of 875 USD -> 87.5 USDCx (aiken: redeem_pays_pro_rata)', () => {
+    expect(redeemGross(100_000n, frac(875n), 1_000_000n)).toBe(87_500_000n);
+  });
+
+  it('quotes include the fee', () => {
+    expect(quoteBuy(100_000_000n, frac(875n), 1_000_000n, 100n)).toEqual({
+      vtOut: 114_285n,
+      fee: 1_000_000n,
+      totalUsdcx: 101_000_000n,
+    });
+    expect(quoteRedeem(100_000n, frac(875n), 1_000_000n, 100n, 500_000_000n)).toEqual({
+      gross: 87_500_000n,
+      fee: 875_000n,
+      net: 86_625_000n,
+    });
+  });
+
+  it('refuses a redeem beyond USDCx held', () => {
+    expect(() => quoteRedeem(100_000n, frac(875n), 1_000_000n, 100n, 1n)).toThrow();
+  });
+
+  it('matches the Aiken buy test vector (BTC sample price, 2 units, 500 USDCx)', () => {
+    const nav = navUsd({
+      silverUnits: 2n,
+      ozNum: 1n,
+      ozDen: 1n,
+      xagUsd: pythPrice(6_950_870_030_930n, -8),
+      usdcxHeld: 500_000_000n,
+    });
+    const vt = vtForDeposit(100_000_000n, nav, 1_000_000_000n);
+    // 100 / 139517.4006186 * 1e9
+    expect(vt).toBe(716_756n);
+  });
+});
