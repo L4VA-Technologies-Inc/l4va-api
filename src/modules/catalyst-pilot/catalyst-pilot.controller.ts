@@ -47,6 +47,19 @@ export class CatalystPilotController {
   async redeem(@Body() body: TradeBody): Promise<Jsonify<BuiltTx<RedeemQuote>>> {
     return jsonSafe(await this.vault.buildRedeem(body.address, parseAmount(body.amount)));
   }
+
+  @Post('vault/submit')
+  @ApiOperation({ summary: 'Attach the wallet signature and submit a pilot vault tx' })
+  submit(@Body() body: SubmitBody): Promise<{ txHash: string }> {
+    return this.vault.submit(body.txCbor, body.witness);
+  }
+}
+
+class SubmitBody {
+  /** Unsigned tx CBOR returned by /vault/buy or /vault/redeem. */
+  txCbor: string;
+  /** Witness set from CIP-30 signTx(txCbor, true). */
+  witness: string;
 }
 
 class TradeBody {

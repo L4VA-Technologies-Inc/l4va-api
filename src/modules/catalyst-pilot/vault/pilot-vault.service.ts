@@ -1,3 +1,4 @@
+import { FixedTransaction, TransactionWitnessSet } from '@emurgo/cardano-serialization-lib-nodejs';
 import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 
 import { PilotConfigService } from '../pilot-config.service';
@@ -128,6 +129,40 @@ export class PilotVaultService {
       fee: quote.fee,
     });
     return { txCbor, quote, priceTimestampMs: Number(s.priceTsMs) };
+  }
+
+  /**
+   * Adds the wallet's vkey witnesses (CIP-30 signTx(cbor, true)) to the built tx
+   * without re-serialising the body, then submits it through Koios.
+   * Only pilot vault txs are accepted (they must mint or burn our VT).
+   */
+  async submit(txCbor: string, witnessHex: string): Promise<{ txHash: string }> {
+    const tx = FixedTransaction.from_hex(txCbor);
+    const mint = tx.body().mint();
+    const ours =
+      mint?.keys().len() &&
+      [...Array(mint.keys().len()).keys()].some(i => mint.keys().get(i).to_hex() === this.cfg.vaultScriptHash);
+    if (!ours) throw new BadRequestException('Not a pilot vault transaction');
+
+    const vkeys = TransactionWitnessSet.from_hex(witnessHex).vkeys();
+    if (!vkeys || vkeys.len() === 0) throw new BadRequestException('Missing wallet signature');
+    for (let i = 0; i < vkeys.len(); i++) tx.add_vkey_witness(vkeys.get(i));
+
+    const headers: Record<string, string> = { 'Content-Type': 'application/cbor' };
+    if (this.cfg.koiosToken) headers.Authorization = `Bearer ${this.cfg.koiosToken}`;
+    const res = await fetch(`${this.cfg.koiosUrl}/submittx`, {
+      method: 'POST',
+      headers,
+      body: Buffer.from(tx.to_hex(), 'hex'),
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      this.logger.warn(`Pilot tx submit failed: ${res.status} ${text}`);
+      throw new BadRequestException(`Submit failed: ${text.slice(0, 300)}`);
+    }
+    const txHash = tx.transaction_hash().to_hex();
+    this.logger.log(`Pilot vault tx submitted ${txHash}`);
+    return { txHash };
   }
 
   // -------------------------------------------------------------------------
