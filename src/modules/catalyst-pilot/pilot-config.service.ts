@@ -12,8 +12,14 @@ export class PilotConfigService {
     return this.config.get<string>('CARDANO_NETWORK') === 'mainnet' ? 'mainnet' : 'preprod';
   }
 
+  /** Network assets; CATALYST_USDCX_POLICY / _NAME override USDCx (mock token on preprod). */
   get assets(): NetworkAssets {
-    return PILOT_NETWORKS[this.network];
+    const base = PILOT_NETWORKS[this.network];
+    return {
+      ...base,
+      usdcxPolicy: this.config.get<string>('CATALYST_USDCX_POLICY') || base.usdcxPolicy,
+      usdcxAssetName: this.config.get<string>('CATALYST_USDCX_NAME') || base.usdcxAssetName,
+    };
   }
 
   get koiosUrl(): string {
