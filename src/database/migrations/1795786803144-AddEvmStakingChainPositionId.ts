@@ -4,12 +4,14 @@ export class AddEvmStakingChainPositionId1795786803144 implements MigrationInter
   name = 'AddEvmStakingChainPositionId1795786803144';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`ALTER TABLE "token_staking_positions" ADD "chain_position_id" character varying`);
+    await queryRunner.query(
+      `ALTER TABLE "token_staking_positions" ADD COLUMN IF NOT EXISTS "chain_position_id" character varying`
+    );
     await queryRunner.query(
       `COMMENT ON COLUMN "token_staking_positions"."chain_position_id" IS 'EVM only: L4VAStaking position id. Null for Cardano boxes.'`
     );
     await queryRunner.query(
-      `CREATE INDEX "IDX_token_staking_positions_chain_position_id" ON "token_staking_positions" ("chain_position_id")`
+      `CREATE INDEX IF NOT EXISTS "IDX_token_staking_positions_chain_position_id" ON "token_staking_positions" ("chain_position_id")`
     );
   }
 
