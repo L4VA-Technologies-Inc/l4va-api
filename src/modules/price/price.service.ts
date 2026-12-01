@@ -392,6 +392,10 @@ export class PriceService {
       timeframe?: 'minute' | 'hour' | 'day';
       aggregate?: number;
       limit?: number;
+      /** `base`/`quote` or a token address in the pool (prices are for that token). */
+      token?: string;
+      /** `usd` or `token` (price in the pool's other token). */
+      currency?: 'usd' | 'token';
     } = {}
   ): Promise<
     Array<{
@@ -405,7 +409,9 @@ export class PriceService {
     const timeframe = opts.timeframe ?? 'hour';
     const aggregate = opts.aggregate ?? 1;
     const limit = Math.min(opts.limit ?? 168, 1000);
-    const cacheKey = `gt_ohlc_${pairAddress.toLowerCase()}_${timeframe}_${aggregate}_${limit}`;
+    const token = (opts.token ?? 'base').toLowerCase();
+    const currency = opts.currency ?? 'usd';
+    const cacheKey = `gt_ohlc_${pairAddress.toLowerCase()}_${timeframe}_${aggregate}_${limit}_${token}_${currency}`;
     const cached = this.cache.get<any[]>(cacheKey);
     if (cached) return cached;
 
@@ -414,8 +420,8 @@ export class PriceService {
       response = await this.geckoOnchainGet(`/networks/robinhood/pools/${pairAddress}/ohlcv/${timeframe}`, {
         aggregate,
         limit,
-        currency: 'usd',
-        token: 'base',
+        currency,
+        token,
       });
     } catch (error) {
       const stale = this.cache.get<any[]>(`${cacheKey}_stale`);
@@ -438,6 +444,86 @@ export class PriceService {
     this.cache.set(cacheKey, mapped, 120);
     this.cache.set(`${cacheKey}_stale`, mapped, 86400);
     return mapped;
+  }
+
+  /**
+   * Continuous USD price series for a token in a Robinhood pool (Uniswap-style).
+   *
+   * GeckoTerminal only emits candles for periods with swaps, so a thin pool renders as a single flat
+   * line at the last trade's USD price. Between swaps the pool ratio is fixed but the USD price still
+   * moves with the quote asset, so we forward-fill the last pool price (in quote units) on a regular
+   * grid and convert it with the ETH/USD history when the pool is ETH-quoted.
+   */
+  async getPoolUsdPriceSeries(
+    pairAddress: string,
+    tokenAddress: string,
+    days: number
+  ): Promise<Array<{ time: number; open: number; high: number; low: number; close: number }>> {
+    const hourly = days <= 7;
+    const step = hourly ? 3600 : 86400;
+    const timeframe: 'hour' | 'day' = hourly ? 'hour' : 'day';
+    // Fetch beyond the window so the price before the first in-window swap is known.
+    const limit = hourly ? 1000 : 365;
+    const opts = { timeframe, aggregate: 1, limit, token: tokenAddress };
+
+    const [usdCandles, quoteCandles] = await Promise.all([
+      this.getGeckoTerminalOhlc(pairAddress, { ...opts, currency: 'usd' }),
+      this.getGeckoTerminalOhlc(pairAddress, { ...opts, currency: 'token' }).catch(() => []),
+    ]);
+    if (!usdCandles.length) return [];
+
+    const cgDays = days <= 1 ? 1 : days <= 7 ? 7 : days <= 30 ? 30 : days <= 90 ? 90 : 365;
+    const eth = await this.getCoinOhlc('ethereum', cgDays).catch(() => []);
+    const ethAt = (t: number): number | null => {
+      if (!eth.length) return null;
+      let lo = 0;
+      let hi = eth.length - 1;
+      if (t <= eth[0].time) return eth[0].close;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (eth[mid].time <= t) lo = mid;
+        else hi = mid - 1;
+      }
+      return eth[lo].close;
+    };
+
+    // ETH-quoted pool: USD/quote ratio of the last candle matches ETH/USD at that time.
+    const quoteByTime = new Map<number, number>(quoteCandles.map(c => [c.time, c.close] as [number, number]));
+    const lastUsd = usdCandles[usdCandles.length - 1];
+    const lastQuote = quoteByTime.get(lastUsd.time);
+    const ethThen = ethAt(lastUsd.time);
+    const ethQuoted =
+      lastQuote != null && lastQuote > 0 && ethThen != null && Math.abs(lastUsd.close / lastQuote / ethThen - 1) < 0.15;
+
+    const now = Math.floor(Date.now() / 1000);
+    const end = Math.floor(now / step) * step;
+    const start = end - Math.round(days * 86400);
+    const firstCandle = usdCandles[0].time;
+
+    const out: Array<{ time: number; open: number; high: number; low: number; close: number }> = [];
+    let i = 0;
+    let prev: { usd: number; quote: number | null } | null = null;
+    for (let t = Math.max(start, Math.floor(firstCandle / step) * step); t <= end; t += step) {
+      // Consume candles up to this bucket; a candle inside the bucket is emitted as-is.
+      let hit: (typeof usdCandles)[number] | null = null;
+      while (i < usdCandles.length && usdCandles[i].time < t + step) {
+        const c = usdCandles[i];
+        prev = { usd: c.close, quote: quoteByTime.get(c.time) ?? null };
+        if (c.time >= t) hit = c;
+        i++;
+      }
+      if (t < start) continue;
+      if (hit) {
+        out.push({ time: t, open: hit.open, high: hit.high, low: hit.low, close: hit.close });
+        continue;
+      }
+      if (!prev) continue;
+      const ethNow = ethQuoted ? ethAt(t) : null;
+      const price = ethQuoted && prev.quote != null && ethNow != null ? prev.quote * ethNow : prev.usd;
+      const open = out.length ? out[out.length - 1].close : price;
+      out.push({ time: t, open, high: Math.max(open, price), low: Math.min(open, price), close: price });
+    }
+    return out;
   }
 
   /**

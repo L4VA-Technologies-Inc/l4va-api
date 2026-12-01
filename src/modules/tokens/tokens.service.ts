@@ -579,38 +579,8 @@ export class TokensService {
       return { id: address.toLowerCase(), days, ohlcv: [] };
     }
 
-    // Map UI "days" window → GeckoTerminal timeframe/aggregate/limit
-    let timeframe: 'minute' | 'hour' | 'day' = 'hour';
-    let aggregate = 1;
-    let limit = 168;
-    if (days <= 1) {
-      timeframe = 'hour';
-      aggregate = 1;
-      limit = 24;
-    } else if (days <= 7) {
-      timeframe = 'hour';
-      aggregate = 1;
-      limit = 168;
-    } else if (days <= 30) {
-      timeframe = 'day';
-      aggregate = 1;
-      limit = 30;
-    } else if (days <= 90) {
-      timeframe = 'day';
-      aggregate = 1;
-      limit = 90;
-    } else {
-      timeframe = 'day';
-      aggregate = 1;
-      limit = 365;
-    }
-
     try {
-      const ohlcv = await this.priceService.getGeckoTerminalOhlc(pairAddress, {
-        timeframe,
-        aggregate,
-        limit,
-      });
+      const ohlcv = await this.priceService.getPoolUsdPriceSeries(pairAddress, address, days);
       return { id: address.toLowerCase(), days, ohlcv, pair_address: pairAddress };
     } catch (error) {
       this.logger.error(`GeckoTerminal OHLC failed for ${address}: ${error.message}`);
@@ -1028,10 +998,8 @@ export class TokensService {
   private async getEvmVaultTokenOhlc(tokenAddress: string, days: number) {
     const pairAddress = await this.findEvmPairAddress(tokenAddress);
     if (!pairAddress) return { ohlcv: [] as TokenOhlcvPoint[] };
-    const timeframe: 'hour' | 'day' = days <= 7 ? 'hour' : 'day';
-    const limit = days <= 1 ? 24 : days <= 7 ? 168 : days;
     try {
-      const ohlcv = await this.priceService.getGeckoTerminalOhlc(pairAddress, { timeframe, aggregate: 1, limit });
+      const ohlcv = await this.priceService.getPoolUsdPriceSeries(pairAddress, tokenAddress, days);
       return { ohlcv: ohlcv as TokenOhlcvPoint[] };
     } catch (error) {
       this.logger.error(`GeckoTerminal OHLC failed for vault token ${tokenAddress}: ${error.message}`);
