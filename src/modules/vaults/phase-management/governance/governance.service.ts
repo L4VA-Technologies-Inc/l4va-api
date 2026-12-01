@@ -2824,6 +2824,7 @@ export class GovernanceService {
           // path, so it must be selected — without it every vault reads as
           // Cardano and EVM voting fees can never be paid.
           chain_type: true,
+          vault_archetype: true,
           contract_address: true,
           termination_type: true,
           termination_metadata: true,
@@ -3157,6 +3158,7 @@ export class GovernanceService {
             vault_token_ticker: proposal.vault.vault_token_ticker,
             vault_status: proposal.vault.vault_status,
             chainType: proposal.vault.chain_type,
+            vaultArchetype: proposal.vault.vault_archetype,
             contractAddress: proposal.vault.contract_address,
             termination_type: proposal.vault.termination_type,
             terminationMetadata: proposal.vault.termination_metadata, // Includes status, txHashes, etc.
