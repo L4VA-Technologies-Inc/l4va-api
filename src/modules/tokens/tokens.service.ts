@@ -710,6 +710,8 @@ export class TokensService {
     if (evmToken) {
       const result = await this.getEvmVaultTokenOhlc(evmToken, days);
       if (result.ohlcv.length) return { id, interval, ohlcv: result.ohlcv };
+      const ethPegged = await this.getEvmVaultEthPeggedOhlc(id, days);
+      if (ethPegged.length) return { id, interval, ohlcv: ethPegged };
     }
     return this.getVaultTokenOhlcUsd(id, interval);
   }
@@ -993,6 +995,32 @@ export class TokensService {
     const markets = await this.priceService.getDexScreenerMarkets([tokenAddress]);
     const pair = markets.get(tokenAddress.toLowerCase())?.pair_address ?? null;
     return pair ?? (await this.priceService.findGeckoTerminalTopPool(tokenAddress));
+  }
+
+  /**
+   * Chart for a VT whose pool GeckoTerminal doesn't index (Robinhood testnet): the pool price in ETH
+   * only moves on swaps, so hold the current price in ETH and follow ETH/USD over the window, the way
+   * Uniswap charts a thin pool between trades. Ends exactly at the current USD price.
+   */
+  private async getEvmVaultEthPeggedOhlc(id: string, days: number): Promise<TokenOhlcvPoint[]> {
+    try {
+      const [row, eth] = await Promise.all([this.loadVaultTokenRow(id), this.priceService.getEthUsdSeries(days)]);
+      const priceUsd = Number(row.price_usd);
+      if (!(priceUsd > 0) || eth.length < 2) return [];
+      const ethNow = eth[eth.length - 1].close;
+      if (!(ethNow > 0)) return [];
+      const priceEth = priceUsd / ethNow;
+      return eth.map(c => ({
+        time: c.time,
+        open: c.open * priceEth,
+        high: c.high * priceEth,
+        low: c.low * priceEth,
+        close: c.close * priceEth,
+      }));
+    } catch (error) {
+      this.logger.warn(`ETH-pegged chart failed for vault token ${id}: ${(error as Error).message}`);
+      return [];
+    }
   }
 
   private async getEvmVaultTokenOhlc(tokenAddress: string, days: number) {
