@@ -90,7 +90,8 @@ const normalizeSymbol = (s: string): string =>
 
 /**
  * Returns a user-facing reason when the ticker/name copies another token, or null when it is fine.
- * Exact match blocks any reserved ticker; a substring match blocks reserved tickers of 3+ chars.
+ * Only an exact ticker match blocks; a ticker that merely contains another one (e.g. MIXTAPE ⊃ APE)
+ * is allowed — see {@link findTickerLookalike} for the non-blocking warning.
  */
 export function findTickerImpersonation(
   ticker: string | undefined | null,
@@ -101,14 +102,7 @@ export function findTickerImpersonation(
   const reserved = new Set([...RESERVED_TICKERS, ...extraSymbols.map(normalizeSymbol)].filter(Boolean));
   const t = (ticker ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
-  if (t) {
-    if (reserved.has(t)) return `Ticker "${t}" is already used by another token`;
-    for (const r of reserved) {
-      if (r.length >= 3 && t.includes(r)) {
-        return `Ticker "${t}" contains "${r}", the ticker of another token. Wallets and Uniswap may flag it as an impersonator`;
-      }
-    }
-  }
+  if (t && reserved.has(t)) return `Ticker "${t}" is already used by another token`;
 
   const n = (name ?? '').toLowerCase();
   for (const w of RESERVED_NAME_WORDS) {
@@ -123,6 +117,23 @@ export function findTickerImpersonation(
   for (const other of extraNames) {
     const o = other.trim().toLowerCase();
     if (o.length >= 4 && n.includes(o)) return `Vault name must not copy the name of "${other}"`;
+  }
+  return null;
+}
+
+/**
+ * Non-blocking warning: the ticker contains another token's ticker (3+ chars), which some wallets
+ * or Uniswap may flag. Returns null on an exact match (that case is blocked by findTickerImpersonation).
+ */
+export function findTickerLookalike(ticker: string | undefined | null, extraSymbols: string[] = []): string | null {
+  const t = (ticker ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!t) return null;
+  const reserved = new Set([...RESERVED_TICKERS, ...extraSymbols.map(normalizeSymbol)].filter(Boolean));
+  if (reserved.has(t)) return null;
+  for (const r of reserved) {
+    if (r.length >= 3 && t.includes(r)) {
+      return `Ticker "${t}" contains "${r}", the ticker of another token. Some wallets or Uniswap may flag it as a lookalike`;
+    }
   }
   return null;
 }
