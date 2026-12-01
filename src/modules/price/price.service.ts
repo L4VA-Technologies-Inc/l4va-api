@@ -5,6 +5,10 @@ import NodeCache from 'node-cache';
 
 import { NexusClient } from '@/modules/nexus/nexus.client';
 
+/** Deepest WETH/USDG pool on Robinhood Chain mainnet (GeckoTerminal), used for ETH/USD history. */
+const ROBINHOOD_WETH_USDG_POOL = '0x7615926023bb149f36095645c2a81dc367d39750';
+const ROBINHOOD_WETH = '0x0bd7d308f8e1639fab988df18a8011f41eacad73';
+
 @Injectable()
 export class PriceService {
   private readonly logger = new Logger(PriceService.name);
@@ -447,6 +451,39 @@ export class PriceService {
   }
 
   /**
+   * ETH/USD candles over the last `days` (ascending): the deepest WETH/USDG pool on Robinhood via
+   * GeckoTerminal (fine-grained), CoinGecko as fallback. Empty when both fail.
+   */
+  async getEthUsdSeries(
+    days: number
+  ): Promise<Array<{ time: number; open: number; high: number; low: number; close: number }>> {
+    const [timeframe, aggregate, limit]: ['minute' | 'hour' | 'day', number, number] =
+      days <= 1 / 24
+        ? ['minute', 1, 60]
+        : days <= 1
+          ? ['minute', 15, 96]
+          : days <= 7
+            ? ['hour', 1, Math.ceil(days * 24)]
+            : ['day', 1, Math.ceil(days)];
+    const from = Math.floor(Date.now() / 1000) - Math.round(days * 86400);
+    try {
+      const candles = await this.getGeckoTerminalOhlc(ROBINHOOD_WETH_USDG_POOL, {
+        timeframe,
+        aggregate,
+        limit,
+        token: ROBINHOOD_WETH,
+        currency: 'usd',
+      });
+      const inWindow = candles.filter(c => c.time >= from - 86400);
+      if (inWindow.length >= 2) return inWindow;
+    } catch (error) {
+      this.logger.warn(`ETH/USD series from GeckoTerminal failed: ${(error as Error).message}`);
+    }
+    const cgDays = days <= 1 ? 1 : days <= 7 ? 7 : days <= 30 ? 30 : days <= 90 ? 90 : 365;
+    return this.getCoinOhlc('ethereum', cgDays).catch(() => []);
+  }
+
+  /**
    * Continuous USD price series for a token in a Robinhood pool (Uniswap-style).
    *
    * GeckoTerminal only emits candles for periods with swaps, so a thin pool renders as a single flat
@@ -472,8 +509,7 @@ export class PriceService {
     ]);
     if (!usdCandles.length) return [];
 
-    const cgDays = days <= 1 ? 1 : days <= 7 ? 7 : days <= 30 ? 30 : days <= 90 ? 90 : 365;
-    const eth = await this.getCoinOhlc('ethereum', cgDays).catch(() => []);
+    const eth = await this.getEthUsdSeries(days);
     const ethAt = (t: number): number | null => {
       if (!eth.length) return null;
       let lo = 0;
