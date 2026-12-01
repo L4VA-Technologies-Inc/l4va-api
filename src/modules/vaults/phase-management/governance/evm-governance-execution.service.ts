@@ -23,9 +23,10 @@ import { EvmDistributionService } from './evm-distribution.service';
 import { ProposalConditionsChangedError } from './proposal-errors';
 
 import { isRpcRateLimitError } from '@/common/evm/evm-transport';
-import { EvmExternalPosition } from '@/database/evm-external-position.entity';
+import { EvmExternalPosition, EvmPositionStatus } from '@/database/evm-external-position.entity';
 import { Proposal } from '@/database/proposal.entity';
 import { Vault } from '@/database/vault.entity';
+import { NFT_BUY, NFT_SELL_OFFER, NftMarketService, isNftMarketAction } from '@/modules/nft-market/nft-market.service';
 import { IndexSwapRouteService } from '@/modules/vaults/index-vault/index-swap-route.service';
 import { IndexVaultService } from '@/modules/vaults/index-vault/index-vault.service';
 import { MarketplaceAction, ProposalStatus, ProposalType } from '@/types/proposal.types';
@@ -86,10 +87,9 @@ export class EvmGovernanceExecutionService implements OnModuleInit {
   private readonly isTestnet: boolean;
   private readonly mockAdapterAddress: Address | null;
   /**
-   * Marketplace adapter used for NFT sales when a proposal does not name one.
-   * Null until a real marketplace integration exists — there is no production
-   * NFT marketplace on chain 46630 today, so NFT sale proposals must carry their
-   * own adapter until one is deployed and approved in the AdapterRegistry.
+   * Marketplace adapter used for legacy NFT SELL actions that do not name one
+   * (`SeaportNftAdapter`, env EVM_NFT_SALE_ADAPTER_ADDRESS). NFT_SELL_OFFER / NFT_BUY
+   * actions resolve it through NftMarketService.
    */
   private readonly nftSaleAdapterAddress: Address | null;
   /** Default swap slippage in basis points (0.5%). Configurable via EVM_SWAP_SLIPPAGE_BPS. */
@@ -111,6 +111,7 @@ export class EvmGovernanceExecutionService implements OnModuleInit {
     private readonly swapRouteService: IndexSwapRouteService,
     private readonly evmOpenCycleService: EvmOpenCycleService,
     private readonly indexVaultService: IndexVaultService,
+    private readonly nftMarketService: NftMarketService,
     configService: ConfigService
   ) {
     // EVM vaults run on Robinhood: testnet is decided by the EVM chain (4663 = mainnet),
@@ -501,12 +502,19 @@ export class EvmGovernanceExecutionService implements OnModuleInit {
     // so an NFT sale sent there can never execute. Everything else (token swaps,
     // position closes) keeps its existing path.
     const nftSells: { action: any; index: number }[] = [];
+    const nftMarket: { action: any; index: number }[] = [];
     const rest: { action: any; index: number }[] = [];
     for (let i = 0; i < actions.length; i++) {
-      (this._isNftSell(actions[i]) ? nftSells : rest).push({
-        action: actions[i],
-        index: i,
-      });
+      const entry = { action: actions[i], index: i };
+      if (isNftMarketAction(actions[i])) nftMarket.push(entry);
+      else (this._isNftSell(actions[i]) ? nftSells : rest).push(entry);
+    }
+
+    // Seaport NFT buys/sells run on testnet too: they go through the real adapter, not the mock.
+    if (nftMarket.length > 0) {
+      const ok = await this.executeNftMarketActions(proposal, vault, nftMarket);
+      if (!ok) return false;
+      if (nftSells.length === 0 && rest.length === 0) return true;
     }
 
     if (nftSells.length > 0) {
@@ -521,6 +529,71 @@ export class EvmGovernanceExecutionService implements OnModuleInit {
     }
 
     return this.executeMarketActionSwap(proposal, vault, remaining);
+  }
+
+  /**
+   * Seaport NFT trades voted in a proposal (SeaportNftAdapter):
+   *   - NFT_SELL_OFFER: fill the voted buyer offer. A contributed NFT goes through `Vault.sellNft`,
+   *     one the vault bought earlier through `Vault.closePosition` of its NFT position.
+   *   - NFT_BUY: fill the voted listing through `Vault.openPosition` (ETH in, NFT into the vault's
+   *     holder, receipt back), capped at the voted max price.
+   * The offer or listing is re-checked right before sending; a dead one fails the proposal and the
+   * vault keeps its NFT / ETH (every call is atomic on-chain).
+   */
+  private async executeNftMarketActions(
+    proposal: Proposal,
+    vaultRef: EvmGovernanceVaultRef,
+    entries: { action: any; index: number }[]
+  ): Promise<boolean> {
+    const vault = await this.vaultRepository.findOne({ where: { id: vaultRef.id } });
+    if (!vault) return this.fail(proposal, `Proposal ${proposal.id}: vault ${vaultRef.id} not found`);
+
+    for (const { action, index } of entries) {
+      const tag = `Proposal ${proposal.id} action[${index}] ${action.exec}`;
+      try {
+        if (action.exec === NFT_SELL_OFFER) {
+          const exec = await this.nftMarketService.buildSellExecution(vault, proposal.id, index, action);
+          if (exec.kind === 'sellNft') {
+            for (const contributionId of exec.contributionIds) {
+              await this.positionService
+                .releaseNftRefundable(vault.id, contributionId)
+                .catch(err =>
+                  this.logger.debug(`${tag}: releaseNftRefundable(${contributionId}) skipped — ${err.message}`)
+                );
+            }
+            const res = await this.positionService.sellNft(vault.id, exec.params);
+            this.logger.log(`${tag}: sold via offer ${exec.offer.id} gross=${res.grossProceeds} tx=${res.txHash}`);
+          } else {
+            const res = await this.positionService.closePosition(vault.id, exec.params);
+            await this.positionsRepository.update(
+              { id: exec.position.id },
+              {
+                status: EvmPositionStatus.closed,
+                underlying_returned: res.underlyingReturned.toString(),
+                close_tx_hash: res.txHash,
+              }
+            );
+            this.logger.log(`${tag}: sold bought NFT via offer ${exec.offer.id} tx=${res.txHash}`);
+          }
+          await this.nftMarketService.markOfferFilled(exec.offer.id);
+        } else if (action.exec === NFT_BUY) {
+          const exec = await this.nftMarketService.buildBuyExecution(vault, proposal.id, index, action);
+          const res = await this.positionService.openPosition(vault.id, exec.params);
+          await this.nftMarketService.recordBoughtNft(vault, res.positionId, exec.nft, exec.tokenId, {
+            txHash: res.txHash,
+            amountConsumed: res.amountConsumed,
+            positionAmount: res.positionAmount,
+            operationId: exec.params.operationId,
+          });
+          this.logger.log(
+            `${tag}: bought ${exec.nft}#${exec.tokenId} for ${res.amountConsumed} wei position=${res.positionId}`
+          );
+        }
+      } catch (err) {
+        return this.fail(proposal, `${tag} failed — ${(err as Error).message}`);
+      }
+    }
+    return true;
   }
 
   /** A SELL whose subject is an on-chain NFT rather than a fungible token. */

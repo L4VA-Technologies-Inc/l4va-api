@@ -111,6 +111,10 @@ export enum ExecType {
   UPDATE_LISTING = 'UPDATE_LISTING',
   /** EVM only — close an open adapter position by positionId. */
   CLOSE_POSITION = 'CLOSE_POSITION',
+  /** EVM only — sell a vault NFT by filling a buyer's offer (`offerId`) via SeaportNftAdapter. */
+  NFT_SELL_OFFER = 'NFT_SELL_OFFER',
+  /** EVM only — buy a listed NFT (OpenSea `listingOrderHash` or inline `listingOrder`) for ETH. */
+  NFT_BUY = 'NFT_BUY',
 }
 
 export enum SellType {
@@ -124,9 +128,34 @@ export enum MethodType {
 }
 
 export class MarketplaceActionDto {
-  @ApiProperty({ description: 'Asset ID in the system' })
+  @ApiProperty({ description: 'Asset ID in the system (not used by NFT_SELL_OFFER / NFT_BUY)' })
+  @ValidateIf(o => o.exec !== ExecType.NFT_SELL_OFFER && o.exec !== ExecType.NFT_BUY)
   @IsString()
   assetId: string;
+
+  // ===== Robinhood NFT marketplace (SeaportNftAdapter) =====
+
+  @ApiProperty({ description: 'NFT_SELL_OFFER: id of the offer (evm_nft_offers) being accepted', required: false })
+  @IsOptional()
+  @IsString()
+  offerId?: string;
+
+  @ApiProperty({ description: 'NFT_BUY: OpenSea order hash of the listing', required: false })
+  @IsOptional()
+  @IsString()
+  listingOrderHash?: string;
+
+  @ApiProperty({
+    description: 'NFT_BUY: signed Seaport listing { parameters, signature } (testnet / non-OpenSea)',
+    required: false,
+  })
+  @IsOptional()
+  listingOrder?: Record<string, any>;
+
+  @ApiProperty({ description: 'NFT_BUY: most ETH (wei) the vault may pay, fees included', required: false })
+  @IsOptional()
+  @IsNumberString()
+  maxPriceWei?: string;
 
   @ApiProperty({
     description: 'Action type: BUY, OFFER, CANCEL_OFFER, SELL, UNLIST, or UPDATE_LISTING',
