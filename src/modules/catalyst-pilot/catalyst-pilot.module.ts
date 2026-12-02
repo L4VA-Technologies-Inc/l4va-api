@@ -15,9 +15,10 @@ import { PilotVaultService } from './vault/pilot-vault.service';
 
 import { User } from '@/database/user.entity';
 import { OpenAiClient } from '@/modules/ai/openai.client';
+import { AlertsModule } from '@/modules/alerts/alerts.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([PilotStrategy, PilotProposal, PilotVote, User])],
+  imports: [TypeOrmModule.forFeature([PilotStrategy, PilotProposal, PilotVote, User]), AlertsModule],
   controllers: [CatalystPilotController, PilotGovernanceController],
   providers: [
     PilotConfigService,

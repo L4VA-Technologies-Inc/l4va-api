@@ -9,6 +9,20 @@ import { BuiltTx, PilotTxStatus, PilotVaultService, VaultView } from './vault/pi
 
 import { AdminGuard } from '@/modules/auth/admin.guard';
 
+class SubmitBody {
+  /** Unsigned tx CBOR returned by /vault/buy or /vault/redeem. */
+  txCbor: string;
+  /** Witness set from CIP-30 signTx(txCbor, true). */
+  witness: string;
+}
+
+class TradeBody {
+  /** User bech32 address (change address of the connected wallet). */
+  address: string;
+  /** Base units as a decimal string: USDCx (6 dec) for buy, VT for redeem. */
+  amount: string;
+}
+
 @ApiTags('Catalyst Pilot')
 @Controller('catalyst-pilot')
 export class CatalystPilotController {
@@ -66,20 +80,6 @@ export class CatalystPilotController {
   submit(@Body() body: SubmitBody): Promise<{ txHash: string }> {
     return this.vault.submit(body.txCbor, body.witness);
   }
-}
-
-class SubmitBody {
-  /** Unsigned tx CBOR returned by /vault/buy or /vault/redeem. */
-  txCbor: string;
-  /** Witness set from CIP-30 signTx(txCbor, true). */
-  witness: string;
-}
-
-class TradeBody {
-  /** User bech32 address (change address of the connected wallet). */
-  address: string;
-  /** Base units as a decimal string: USDCx (6 dec) for buy, VT for redeem. */
-  amount: string;
 }
 
 /** bigint -> decimal string, recursively (JSON has no bigint). */
