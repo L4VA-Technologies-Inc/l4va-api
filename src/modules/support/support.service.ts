@@ -58,7 +58,21 @@ export class SupportService implements OnModuleInit {
         where: { user_id: userId, status: SupportTicketStatus.open },
         order: { created_at: 'DESC' },
       })) ?? (await this.ticketRepository.findOne({ where: { user_id: userId }, order: { created_at: 'DESC' } }));
-    return ticket ? this.toResponse(ticket) : null;
+    if (!ticket) return null;
+    // The app only fetches the chat while it is open on screen, so this is the moment the user reads it.
+    await this.ticketRepository.update(ticket.id, { user_read_at: new Date() });
+    return this.toResponse(ticket);
+  }
+
+  /** Team replies the user has not seen yet, across their chats. Polled by the app's Support button. */
+  async getUnreadCount(userId: string): Promise<number> {
+    return this.messageRepository
+      .createQueryBuilder('message')
+      .innerJoin(SupportTicket, 'ticket', 'ticket.id = message.ticket_id')
+      .where('ticket.user_id = :userId', { userId })
+      .andWhere('message.author = :author', { author: SupportMessageAuthor.team })
+      .andWhere('message.created_at > COALESCE(ticket.user_read_at, ticket.created_at)')
+      .getCount();
   }
 
   /** Starts a chat, or adds the message to the user's open chat if there is one. */
