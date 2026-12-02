@@ -47,7 +47,7 @@ export class PythPriceService {
   /** Signed update for on-chain use + parsed values, for the pilot feeds. */
   async getLatest(
     feedIds: number[] = [PYTH_FEED.XAG_USD, PYTH_FEED.ADA_USD],
-    channel: PythChannel = 'fixed_rate@1000ms'
+    channel: PythChannel = 'fixed_rate@200ms'
   ): Promise<PythLatest> {
     const key = `${channel}:${feedIds.join(',')}`;
     const hit = this.cache.get(key);
@@ -62,19 +62,19 @@ export class PythPriceService {
     const token = this.cfg.pythToken;
     if (!token) throw new ServiceUnavailableException('PYTH_PRO_ACCESS_TOKEN is not configured');
 
-    const qs = new URLSearchParams();
-    feedIds.forEach(id => qs.append('priceFeedIds', String(id)));
-    // Only what the validator reads, to keep the update (and tx cost) small.
-    // The validator requires marketSession and feedUpdateTimestamp.
-    ['price', 'exponent', 'confidence', 'marketSession', 'feedUpdateTimestamp'].forEach(p =>
-      qs.append('properties', p)
-    );
-    qs.append('formats', 'solana');
-    qs.set('jsonBinaryEncoding', 'hex');
-    qs.set('parsed', 'true');
-
-    const res = await fetch(`${PYTH_PRO_REST_URL}/${channel}/price?${qs}`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+    const res = await fetch(`${PYTH_PRO_REST_URL}/latest_price`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        priceFeedIds: feedIds,
+        // Only what the validator reads, to keep the update (and tx cost) small.
+        // The validator requires marketSession and feedUpdateTimestamp.
+        properties: ['price', 'exponent', 'confidence', 'marketSession', 'feedUpdateTimestamp'],
+        formats: ['solana'],
+        channel,
+        jsonBinaryEncoding: 'hex',
+        parsed: true,
+      }),
     });
     if (!res.ok) {
       this.logger.warn(`Pyth Pro request failed: ${res.status}`);

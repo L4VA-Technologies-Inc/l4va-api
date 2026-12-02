@@ -30,6 +30,8 @@ const PYTH_STATE_NAME_HEX = Buffer.from('Pyth State').toString('hex');
 const VALIDITY_BACK_MS = 30_000n;
 const VALIDITY_FORWARD_MS = 60_000n;
 const SAFETY_MS = 5_000n;
+/** Indexer lag allowance before an unseen tx past its validity window is called expired. */
+const EXPIRY_MARGIN_MS = 60_000;
 const FEE_OUTPUT_LOVELACE = 1_500_000n;
 
 export interface VaultView {
@@ -49,7 +51,11 @@ export interface BuiltTx<Q> {
   txCbor: string;
   quote: Q;
   priceTimestampMs: number;
+  /** Upper bound of the tx validity range (ms): after it, an unconfirmed tx can never land. */
+  validToMs: number;
 }
+
+export type PilotTxStatus = 'confirmed' | 'pending' | 'expired';
 
 interface Snapshot {
   ev: Evolution;
@@ -109,14 +115,14 @@ export class PilotVaultService {
 
     const next: VaultState = { ...s.state, vtSupply: s.state.vtSupply + quote.vtOut };
     const treasuryAssets = this.addUsdcx(s.ev, s.treasury.assets, s.state, depositUnits);
-    const txCbor = await this.build(s, userAddress, {
+    const { txCbor, validToMs } = await this.build(s, userAddress, {
       action: 'Buy',
       next,
       treasuryAssets,
       vtDelta: quote.vtOut,
       fee: quote.fee,
     });
-    return { txCbor, quote, priceTimestampMs: Number(s.priceTsMs) };
+    return { txCbor, quote, priceTimestampMs: Number(s.priceTsMs), validToMs };
   }
 
   async buildRedeem(userAddress: string, vtIn: bigint): Promise<BuiltTx<RedeemQuote>> {
@@ -126,14 +132,14 @@ export class PilotVaultService {
 
     const next: VaultState = { ...s.state, vtSupply: s.state.vtSupply - vtIn };
     const treasuryAssets = this.addUsdcx(s.ev, s.treasury.assets, s.state, -quote.gross);
-    const txCbor = await this.build(s, userAddress, {
+    const { txCbor, validToMs } = await this.build(s, userAddress, {
       action: 'Redeem',
       next,
       treasuryAssets,
       vtDelta: -vtIn,
       fee: quote.fee,
     });
-    return { txCbor, quote, priceTimestampMs: Number(s.priceTsMs) };
+    return { txCbor, quote, priceTimestampMs: Number(s.priceTsMs), validToMs };
   }
 
   /**
@@ -170,13 +176,33 @@ export class PilotVaultService {
     return { txHash };
   }
 
+  /**
+   * On-chain status of a submitted pilot tx. `expired` = not on chain and its validity
+   * window has passed (plus a margin for indexer lag), so it can never land: safe to rebuild.
+   */
+  async txStatus(txHash: string, validToMs: number): Promise<{ status: PilotTxStatus }> {
+    if (!/^[0-9a-f]{64}$/.test(txHash)) throw new BadRequestException('bad tx hash');
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (this.cfg.koiosToken) headers.Authorization = `Bearer ${this.cfg.koiosToken}`;
+    const res = await fetch(`${this.cfg.koiosUrl}/tx_status`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ _tx_hashes: [txHash] }),
+    });
+    if (!res.ok) throw new ServiceUnavailableException(`tx status lookup failed: ${res.status}`);
+    const [row] = (await res.json()) as { num_confirmations: number | null }[];
+    if (row?.num_confirmations && row.num_confirmations > 0) return { status: 'confirmed' };
+    const expired = Number.isFinite(validToMs) && validToMs > 0 && Date.now() > validToMs + EXPIRY_MARGIN_MS;
+    return { status: expired ? 'expired' : 'pending' };
+  }
+
   // -------------------------------------------------------------------------
 
   private async build(
     s: Snapshot,
     userAddress: string,
     p: { action: 'Buy' | 'Redeem'; next: VaultState; treasuryAssets: unknown; vtDelta: bigint; fee: bigint }
-  ): Promise<string> {
+  ): Promise<{ txCbor: string; validToMs: number }> {
     const { ev } = s;
     const data = (pd: PD): ReturnType<Evolution['Data']['fromCBORHex']> => ev.Data.fromCBORHex(toCborHex(pd));
     const hash = this.cfg.vaultScriptHash;
@@ -227,7 +253,7 @@ export class PilotVaultService {
 
     const built = await tx.build();
     const unsigned = await built.toTransaction();
-    return ev.Transaction.toCBORHex(unsigned);
+    return { txCbor: ev.Transaction.toCBORHex(unsigned), validToMs: Number(to) };
   }
 
   /** Treasury datum only (no price): for governance, which must work at weekends too. */

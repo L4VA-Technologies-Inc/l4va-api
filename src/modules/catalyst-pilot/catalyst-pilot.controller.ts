@@ -1,11 +1,11 @@
-import { BadRequestException, Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 
 import { AdoptionReport, AdoptionService } from './adoption/adoption.service';
 import { DisplayPrice, PythPriceService } from './pyth/pyth-price.service';
 import { BuyQuote, RedeemQuote } from './vault/liquid-vault.math';
-import { BuiltTx, PilotVaultService, VaultView } from './vault/pilot-vault.service';
+import { BuiltTx, PilotTxStatus, PilotVaultService, VaultView } from './vault/pilot-vault.service';
 
 import { AdminGuard } from '@/modules/auth/admin.guard';
 
@@ -51,6 +51,13 @@ export class CatalystPilotController {
   @ApiOperation({ summary: 'Build an unsigned redeem tx (VT -> USDCx) for the user wallet' })
   async redeem(@Body() body: TradeBody): Promise<Jsonify<BuiltTx<RedeemQuote>>> {
     return jsonSafe(await this.vault.buildRedeem(body.address, parseAmount(body.amount)));
+  }
+
+  @Get('vault/tx/:hash')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Status of a submitted pilot tx: confirmed, pending, or expired (safe to retry)' })
+  txStatus(@Param('hash') hash: string, @Query('validTo') validTo: string): Promise<{ status: PilotTxStatus }> {
+    return this.vault.txStatus(hash, Number(validTo));
   }
 
   @Post('vault/submit')

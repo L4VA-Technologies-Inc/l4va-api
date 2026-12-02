@@ -35,7 +35,7 @@ export const PYTH_FEED = {
   XAG_USD: 345,
 } as const;
 
-export const PYTH_PRO_REST_URL = 'https://pyth.dourolabs.app/v1';
+export const PYTH_PRO_REST_URL = 'https://pyth-lazer.dourolabs.app/v1';
 
 /** Catalyst pilot program parameters (Standard §6, §7, AG §1). */
 export const PILOT_RULES = {
