@@ -1086,6 +1086,7 @@ export class TokensService {
       fdv: row.fdv ?? null,
       fdv_eth: row.fdv_eth ?? null,
       fdv_ada: row.fdv_ada ?? null,
+      fdv_tvl: row.fdv_tvl ?? null,
       volume_24h: row.volume_24h ?? null,
       volume_24h_eth: row.volume_24h_eth ?? null,
       volume_24h_ada: row.volume_24h_ada ?? null,
@@ -1112,7 +1113,9 @@ export class TokensService {
           Boolean(row.has_active_lp) &&
           this.configService.get<string>('CARDANO_NETWORK') === 'mainnet'),
       chart_kind: isEvmToken ? 'usd' : 'nav',
-      overview_fields: isEvmToken ? ['fdv', 'liquidity', 'mcap', 'holders'] : ['fdv', 'liquidity', 'mcap'],
+      overview_fields: isEvmToken
+        ? ['fdv', 'fdv_tvl', 'liquidity', 'mcap', 'holders']
+        : ['fdv', 'fdv_tvl', 'liquidity', 'mcap'],
       swap,
     };
   }
