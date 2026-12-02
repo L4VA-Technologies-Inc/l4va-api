@@ -7,6 +7,8 @@ import { SEAPORT_1_6, type SeaportCriteriaResolverJson, type SeaportSignedOrderJ
 
 const OPENSEA_API = 'https://api.opensea.io/api/v2';
 const DAY = 86_400;
+/** Recent ETH sales needed before the market price is trusted for valuation. */
+const MIN_SALES_FOR_PRICE = 5;
 
 export interface NftMarketData {
   /** Collection floor, wei. */
@@ -17,7 +19,7 @@ export interface NftMarketData {
   /** Best live offer for this token (token or collection offer), wei. */
   bestOfferWei: string | null;
   bestOfferHash: string | null;
-  /** min(floor, median sales) × (1 − haircut). Null when there is no market data. */
+  /** min(floor, median sales) × (1 − haircut). Null without a floor and enough recent sales. */
   conservativeWei: string | null;
   source: string;
 }
@@ -45,7 +47,9 @@ export class OpenSeaPricingService {
   constructor(config: ConfigService) {
     this.apiKey = config.get<string>('OPENSEA_API_KEY') || undefined;
     this.chain = config.get<string>('OPENSEA_CHAIN') || 'robinhood';
-    this.haircutBps = BigInt(config.get<string>('NFT_PRICE_HAIRCUT_BPS') || '2000');
+    const haircut = BigInt(config.get<string>('NFT_PRICE_HAIRCUT_BPS') || '2000');
+    if (haircut < 0n || haircut > 10_000n) throw new Error('NFT_PRICE_HAIRCUT_BPS must be within 0..10000');
+    this.haircutBps = haircut;
     const isMainnet = Number(config.get('EVM_CHAIN_ID')) === 4663;
     const mock = config.get<string>('EVM_TESTNET_NFT_PRICE_WEI');
     this.testnetPriceWei = !isMainnet ? (mock ?? parseEther('0.01').toString()) : null;
@@ -90,7 +94,14 @@ export class OpenSeaPricingService {
       this.getBestOffer(slug, tokenId),
     ]);
     const median = sales.length ? median_(sales) : null;
-    const base = floor !== null && median !== null ? (floor < median ? floor : median) : (floor ?? median);
+    // Valuation needs BOTH a floor and real trading: a floor alone is just someone's own listing,
+    // and one or two sales are trivially wash-traded. Thin markets fall back to a manual price.
+    const base =
+      floor !== null && median !== null && sales.length >= MIN_SALES_FOR_PRICE
+        ? floor < median
+          ? floor
+          : median
+        : null;
     const data: NftMarketData = {
       floorWei: floor?.toString() ?? null,
       medianSaleWei: median?.toString() ?? null,
@@ -158,14 +169,24 @@ export class OpenSeaPricingService {
   private async getFloorWei(slug: string): Promise<bigint | null> {
     const res = await this.get(`/collections/${slug}/stats`).catch(() => null);
     const floor = res?.total?.floor_price;
-    return typeof floor === 'number' && floor > 0 ? parseEther(floor.toString()) : null;
+    const symbol = String(res?.total?.floor_price_symbol ?? 'ETH').toUpperCase();
+    if (symbol !== 'ETH' && symbol !== 'WETH') return null;
+    // toFixed: small floats stringify as "1e-7", which parseEther rejects.
+    return typeof floor === 'number' && Number.isFinite(floor) && floor > 0 ? parseEther(floor.toFixed(18)) : null;
   }
 
   /** Sale prices of the last 30 days, newest first. */
   private async getRecentSalesWei(slug: string): Promise<bigint[]> {
     const after = Math.floor(Date.now() / 1000) - 30 * DAY;
     const res = await this.get(`/events/collection/${slug}?event_type=sale&after=${after}&limit=50`).catch(() => null);
+    // Single-unit ETH/WETH sales only: a USDC quantity is in 6-decimal units and a bundle price
+    // covers several items, either would skew the median.
     return (res?.asset_events ?? [])
+      .filter((e: any) => {
+        const sym = String(e?.payment?.symbol ?? '').toUpperCase();
+        const units = Number(e?.quantity ?? 1);
+        return (sym === 'ETH' || sym === 'WETH') && Number(e?.payment?.decimals ?? 18) === 18 && units === 1;
+      })
       .map((e: any) => e?.payment?.quantity)
       .filter((q: unknown) => typeof q === 'string' && /^\d+$/.test(q as string))
       .map((q: string) => BigInt(q));

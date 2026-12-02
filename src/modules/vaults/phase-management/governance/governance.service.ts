@@ -629,6 +629,7 @@ export class GovernanceService {
       | 'contract_address'
       | 'vault_archetype'
       | 'evm_current_cycle_id'
+      | 'tokens_for_acquires'
     > = await this.vaultRepository.findOne({
       where: { id: vaultId },
       select: [
@@ -645,6 +646,7 @@ export class GovernanceService {
         'contract_address',
         'vault_archetype',
         'evm_current_cycle_id',
+        'tokens_for_acquires',
       ],
       relations: ['assets_whitelist'],
     });

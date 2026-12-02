@@ -10,6 +10,7 @@ import { EvmContribution } from '@/database/evm-contribution.entity';
 import { EvmExternalPosition, EvmPositionStatus } from '@/database/evm-external-position.entity';
 import { EvmNftOffer, EvmNftOfferStatus } from '@/database/evm-nft-offer.entity';
 import { Vault } from '@/database/vault.entity';
+import { SystemSettingsService } from '@/modules/globals/system-settings/system-settings.service';
 import { OpenSeaPricingService, type NftMarketData } from '@/modules/opensea/opensea-pricing.service';
 import {
   ERC20_MIN_ABI,
@@ -69,6 +70,8 @@ export interface NftBuyExecution {
   tokenId: bigint;
 }
 
+type MarketplaceVaultRef = Pick<Vault, 'id' | 'chain_type' | 'vault_archetype' | 'tokens_for_acquires'>;
+
 export interface CreateNftOfferInput {
   nftContract: string;
   tokenId: string;
@@ -83,6 +86,7 @@ export class NftMarketService {
   private readonly adapter: Address | null;
   private readonly minOfferLifetimeSec: number;
   private readonly feeRecipients: string[];
+  private readonly minOfferWei: bigint;
 
   constructor(
     config: ConfigService,
@@ -94,7 +98,8 @@ export class NftMarketService {
     private readonly swapService: EvmSwapService,
     private readonly opensea: OpenSeaPricingService,
     private readonly snapshots: SnapshotService,
-    private readonly events: EventEmitter2
+    private readonly events: EventEmitter2,
+    private readonly systemSettings: SystemSettingsService
   ) {
     this.chainId = Number(config.get('EVM_CHAIN_ID') ?? 46630);
     this.weth = getAddress(config.get<string>('EVM_WETH_ADDRESS') ?? ROBINHOOD_MAINNET_WETH);
@@ -105,6 +110,8 @@ export class NftMarketService {
     // App offers may route part of the price only to these recipients (marketplace fee /
     // royalties). Unset = no fee items: otherwise a buyer could show a high price and send most
     // of it back to themselves as a "fee", and holders would vote on a misleading number.
+    // Signing an offer is free, so without a floor anyone could spam holders with 1-wei offers.
+    this.minOfferWei = BigInt(config.get<string>('NFT_OFFER_MIN_PRICE_WEI') || '1000000000000000');
     const fees = config.get<string>('NFT_OFFER_FEE_RECIPIENTS') ?? '';
     this.feeRecipients = fees
       .split(',')
@@ -130,6 +137,7 @@ export class NftMarketService {
       weth: this.weth,
       adapter: this.adapter,
       minOfferLifetimeSec: this.minOfferLifetimeSec,
+      minOfferWei: this.minOfferWei.toString(),
       feeRecipients: this.feeRecipients,
     };
   }
@@ -140,14 +148,26 @@ export class NftMarketService {
 
   async createOffer(vaultId: string, input: CreateNftOfferInput, userId?: string): Promise<EvmNftOffer> {
     const vault = await this.requireRobinhoodVault(vaultId);
-    if (vault.vault_archetype === VaultArchetype.index_weighted) {
-      throw new BadRequestException('Index vaults do not take NFT offers');
-    }
     const nft = parseAddress(input.nftContract);
     const tokenId = BigInt(input.tokenId);
     const order = input.order;
     const p = order?.parameters;
-    if (!p || !order.signature) throw new BadRequestException('order.parameters and order.signature are required');
+    if (!p || typeof order.signature !== 'string') {
+      throw new BadRequestException('order.parameters and order.signature are required');
+    }
+    try {
+      assertOrderShape(p);
+    } catch (err) {
+      throw new BadRequestException(`Invalid order: ${(err as Error).message}`);
+    }
+    // Seaport signs only the first `totalOriginalConsiderationItems` items; the rest are
+    // fulfiller-paid tips. Our hash covers the whole array, so both must agree.
+    if (
+      p.totalOriginalConsiderationItems != null &&
+      BigInt(p.totalOriginalConsiderationItems) !== BigInt(p.consideration.length)
+    ) {
+      throw new BadRequestException('totalOriginalConsiderationItems must equal the number of consideration items');
+    }
     // FULL_OPEN / PARTIAL_OPEN only: restricted orders need a zone we do not run, and CONTRACT
     // orders are generated at fill time (the adapter rejects them too).
     if (![0, 1].includes(Number(p.orderType)) || p.zone.toLowerCase() !== zeroAddress) {
@@ -178,6 +198,9 @@ export class NftMarketService {
       summary = inspectWethOffer(order, this.weth, nft, tokenId, this.feeRecipients);
     } catch (err) {
       throw new BadRequestException(`Invalid offer: ${(err as Error).message}`);
+    }
+    if (summary.sellerGross < this.minOfferWei) {
+      throw new BadRequestException(`Offer is below the minimum of ${this.minOfferWei} wei`);
     }
     if (Number(p.consideration.find(c => Number(c.itemType) === 4)?.identifierOrCriteria ?? 0) !== 0) {
       throw new BadRequestException('Invalid offer: trait offers are not supported');
@@ -227,6 +250,9 @@ export class NftMarketService {
     );
 
     const market = await this.opensea.getMarket(nft, tokenId.toString()).catch(() => null);
+    // Lowball offers are listed but do not ping every holder.
+    const floor = market?.floorWei ? BigInt(market.floorWei) : null;
+    if (floor && summary.sellerGross * 2n < floor) return offer;
     const holderIds = await this.snapshots.getTokenHolderIdsFromLatestSnapshot(vault.id).catch(() => []);
     const ownerId = (vault as any).owner?.id as string | undefined;
     this.events.emit('nft_offer.received', {
@@ -384,12 +410,13 @@ export class NftMarketService {
    * by an hour; listings must exist and cost no more than `maxPriceWei`.
    */
   async validateProposalActions(
-    vault: Pick<Vault, 'id'>,
+    vault: MarketplaceVaultRef,
     actions: any[],
     votingEnd?: Date | null,
     totalActions = actions.length
   ): Promise<void> {
     if (!actions.length) return;
+    this.assertMarketplaceEnabled(vault);
     void this.adapterAddress; // throws when the marketplace is not configured
     // One proposal = one offer / listing (D12). With several, a failure after the first fill
     // would leave the proposal half done and every retry failing on the filled order.
@@ -452,6 +479,7 @@ export class NftMarketService {
 
   /** Vault-call parameters to fill a voted SELL offer. Revalidates the offer first. */
   async buildSellExecution(vault: Vault, proposalId: string, index: number, action: any): Promise<NftSellExecution> {
+    this.assertMarketplaceEnabled(vault);
     const adapter = this.adapterAddress;
     const offer = await this.offers.findOne({ where: { id: action.offerId, vault_id: vault.id } });
     if (!offer) throw new Error(`offer ${action.offerId} not found`);
@@ -508,10 +536,20 @@ export class NftMarketService {
       where: { vault_id: vault.id, status: EvmPositionStatus.active },
     });
     const ours = open.filter(r => r.adapter.toLowerCase() === adapter.toLowerCase());
-    const position =
+    // Never borrow the position of another NFT the holder still has: closing it would mark that
+    // NFT sold in the DB while it stays in custody (and leave this one listed as held).
+    let position =
       ours.find(r => r.nft_contract === nft.toLowerCase() && r.nft_token_id === tokenId.toString()) ??
-      ours.find(r => !r.nft_contract) ??
-      ours[0];
+      ours.find(r => !r.nft_contract);
+    if (!position) {
+      for (const r of ours) {
+        const o = await this.ownerOf(getAddress(r.nft_contract!), BigInt(r.nft_token_id!));
+        if (!o || o.toLowerCase() !== holder.toLowerCase()) {
+          position = r;
+          break;
+        }
+      }
+    }
     if (!position) throw new Error(`no open NFT position of adapter ${adapter} for this vault`);
     return {
       kind: 'closePosition',
@@ -528,6 +566,7 @@ export class NftMarketService {
 
   /** Vault-call parameters to buy a voted listing. Fetches a fresh order and re-checks the price. */
   async buildBuyExecution(vault: Vault, proposalId: string, index: number, action: any): Promise<NftBuyExecution> {
+    this.assertMarketplaceEnabled(vault);
     const adapter = this.adapterAddress;
     const fresh = await this.resolveListing(action, adapter);
     const listing = inspectEthListing(fresh.order ?? fresh);
@@ -626,10 +665,33 @@ export class NftMarketService {
     if (vault.chain_type !== ChainType.robinhood || !vault.contract_address) {
       throw new BadRequestException('NFT offers are only available on Robinhood vaults');
     }
+    this.assertMarketplaceEnabled(vault);
     if (![VaultStatus.locked, VaultStatus.govern].includes(vault.vault_status as VaultStatus)) {
       throw new BadRequestException('Offers can be made once the vault is locked');
     }
     return vault;
+  }
+
+  /**
+   * Feature flag + vault type gate. For now only contribution-only standard vaults (no acquire
+   * phase, 0% tokens for acquirers) trade NFTs; index vaults never do.
+   */
+  isMarketplaceVault(vault: MarketplaceVaultRef): boolean {
+    return (
+      this.systemSettings.evmNftMarketplaceEnabled &&
+      vault.chain_type === ChainType.robinhood &&
+      vault.vault_archetype !== VaultArchetype.index_weighted &&
+      Number(vault.tokens_for_acquires ?? 0) === 0
+    );
+  }
+
+  private assertMarketplaceEnabled(vault: MarketplaceVaultRef): void {
+    if (!this.systemSettings.evmNftMarketplaceEnabled) {
+      throw new BadRequestException('NFT marketplace is disabled');
+    }
+    if (!this.isMarketplaceVault(vault)) {
+      throw new BadRequestException('NFT marketplace is available only on contribution-only vaults');
+    }
   }
 
   private async ownerOf(nft: Address, tokenId: bigint): Promise<Address | null> {
@@ -657,6 +719,46 @@ export class NftMarketService {
     if (o === vault.contract_address.toLowerCase()) return true;
     const holder = await this.holderOf(vault);
     return !!holder && o === holder.toLowerCase();
+  }
+
+  /**
+   * An inline listing is user JSON: check its shape and the seller's signature up front, so holders
+   * never vote on an order that can only revert at execution.
+   */
+  private async assertSignedListing(order: SeaportSignedOrderJson): Promise<void> {
+    const p = order.parameters;
+    try {
+      assertOrderShape(p);
+    } catch (err) {
+      throw new BadRequestException(`Invalid listing: ${(err as Error).message}`);
+    }
+    if (typeof order.signature !== 'string' || !/^0x[0-9a-fA-F]*$/.test(order.signature)) {
+      throw new BadRequestException('Invalid listing: signature is required');
+    }
+    if (
+      p.totalOriginalConsiderationItems != null &&
+      BigInt(p.totalOriginalConsiderationItems) !== BigInt(p.consideration.length)
+    ) {
+      throw new BadRequestException('Invalid listing: totalOriginalConsiderationItems must equal consideration length');
+    }
+    const valid = await verifyTypedData({
+      address: getAddress(p.offerer),
+      domain: seaportDomain(this.chainId),
+      types: SEAPORT_EIP712_TYPES,
+      primaryType: 'OrderComponents',
+      message: orderComponentsMessage(p),
+      signature: order.signature as Hex,
+    }).catch(() => false);
+    if (!valid) throw new BadRequestException('Invalid listing signature');
+    const [, isCancelled, totalFilled, totalSize] = (await this.client.readContract({
+      address: SEAPORT_1_6,
+      abi: SEAPORT_ABI,
+      functionName: 'getOrderStatus',
+      args: [seaportOrderHash(p)],
+    })) as [boolean, boolean, bigint, bigint];
+    if (isCancelled || (totalSize > 0n && totalFilled >= totalSize)) {
+      throw new BadRequestException('Listing is cancelled or already filled');
+    }
   }
 
   /** Why the offer cannot be filled right now, or null. */
@@ -714,7 +816,11 @@ export class NftMarketService {
    * an inline signed order (testnet and non-OpenSea Seaport listings).
    */
   private async resolveListing(a: any, fulfiller?: Address): Promise<any> {
-    if (a.listingOrder?.parameters) return a.listingOrder as SeaportSignedOrderJson;
+    if (a.listingOrder?.parameters) {
+      const order = a.listingOrder as SeaportSignedOrderJson;
+      await this.assertSignedListing(order);
+      return order;
+    }
     if (a.listingOrderHash) {
       if (this.opensea.isMock) throw new BadRequestException('OpenSea is not available on testnet; pass listingOrder');
       const f = await this.opensea.getListingFulfillment(a.listingOrderHash, fulfiller ?? this.adapterAddress);
@@ -727,6 +833,35 @@ export class NftMarketService {
 function diffPct(priceWei: string, floorWei: string | null): number | null {
   if (!floorWei || BigInt(floorWei) === 0n) return null;
   return Number(((BigInt(priceWei) - BigInt(floorWei)) * 10_000n) / BigInt(floorWei)) / 100;
+}
+
+const UINT = /^\d{1,78}$/;
+const ADDR = /^0x[0-9a-fA-F]{40}$/;
+const B32 = /^0x[0-9a-fA-F]{64}$/;
+
+/** Rejects malformed order JSON before it reaches BigInt / viem, where it would surface as a 500. */
+function assertOrderShape(p: any): void {
+  const uint = (v: unknown, f: string): void => {
+    if (!UINT.test(String(v))) throw new Error(`${f} must be a uint`);
+  };
+  const addr = (v: unknown, f: string): void => {
+    if (typeof v !== 'string' || !ADDR.test(v)) throw new Error(`${f} must be an address`);
+  };
+  addr(p.offerer, 'offerer');
+  addr(p.zone, 'zone');
+  if (typeof p.zoneHash !== 'string' || !B32.test(p.zoneHash)) throw new Error('zoneHash must be bytes32');
+  if (typeof p.conduitKey !== 'string' || !B32.test(p.conduitKey)) throw new Error('conduitKey must be bytes32');
+  for (const f of ['orderType', 'startTime', 'endTime', 'salt', 'counter']) uint(p[f], f);
+  if (!Array.isArray(p.offer) || !Array.isArray(p.consideration)) throw new Error('offer/consideration must be arrays');
+  if (p.offer.length > 4 || p.consideration.length > 8) throw new Error('too many items');
+  for (const i of [...p.offer, ...p.consideration]) {
+    addr(i?.token, 'item.token');
+    for (const f of ['itemType', 'identifierOrCriteria', 'startAmount', 'endAmount']) uint(i?.[f], `item.${f}`);
+  }
+  for (const c of p.consideration) addr(c.recipient, 'item.recipient');
+  if (p.totalOriginalConsiderationItems != null) {
+    uint(p.totalOriginalConsiderationItems, 'totalOriginalConsiderationItems');
+  }
 }
 
 function parseAddress(value: string): Address {

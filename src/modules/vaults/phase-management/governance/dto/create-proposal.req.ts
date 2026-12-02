@@ -13,6 +13,8 @@ import {
   Matches,
   ArrayMinSize,
   ValidateIf,
+  IsUUID,
+  IsObject,
 } from 'class-validator';
 
 import { AssetWhitelistDto } from '@/modules/vaults/dto/assetWhitelist.dto';
@@ -137,12 +139,12 @@ export class MarketplaceActionDto {
 
   @ApiProperty({ description: 'NFT_SELL_OFFER: id of the offer (evm_nft_offers) being accepted', required: false })
   @IsOptional()
-  @IsString()
+  @IsUUID()
   offerId?: string;
 
   @ApiProperty({ description: 'NFT_BUY: OpenSea order hash of the listing', required: false })
   @IsOptional()
-  @IsString()
+  @Matches(/^0x[0-9a-fA-F]{64}$/, { message: 'listingOrderHash must be a bytes32 hex string' })
   listingOrderHash?: string;
 
   @ApiProperty({
@@ -150,11 +152,12 @@ export class MarketplaceActionDto {
     required: false,
   })
   @IsOptional()
+  @IsObject()
   listingOrder?: Record<string, any>;
 
   @ApiProperty({ description: 'NFT_BUY: most ETH (wei) the vault may pay, fees included', required: false })
   @IsOptional()
-  @IsNumberString()
+  @Matches(/^\d{1,78}$/, { message: 'maxPriceWei must be an integer amount of wei' })
   maxPriceWei?: string;
 
   @ApiProperty({

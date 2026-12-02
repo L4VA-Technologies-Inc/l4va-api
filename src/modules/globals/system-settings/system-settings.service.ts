@@ -69,6 +69,9 @@ export interface SystemSettingsData {
   evm_contribution_withdraw_enabled: boolean;
   // Robinhood: L4VAStaking (stake / unstake / harvest / compound) in API and UI. Off until released.
   evm_staking_enabled: boolean;
+  // Robinhood: NFT marketplace (offers on vault NFTs, NFT buy/sell proposals via Seaport).
+  // Contribution-only vaults only for now. Off until released.
+  evm_nft_marketplace_enabled: boolean;
   /**
    * Vault archetypes a creator may choose, per chain. Robinhood is limited to
    * index-weighted vaults until RWA and NFT support lands there; Cardano has no
@@ -168,6 +171,7 @@ const DEFAULT_SETTINGS: SystemSettingsData = {
   evm_vault_cancel_enabled: false,
   evm_contribution_withdraw_enabled: false,
   evm_staking_enabled: false,
+  evm_nft_marketplace_enabled: false,
   vault_archetypes_enabled: {
     [ChainType.cardano]: [VaultArchetype.standard],
     [ChainType.robinhood]: [VaultArchetype.index_weighted],
@@ -622,6 +626,10 @@ export class SystemSettingsService implements OnModuleInit {
 
   get evmStakingEnabled(): boolean {
     return this.settings.evm_staking_enabled === true; // Default false if not set
+  }
+
+  get evmNftMarketplaceEnabled(): boolean {
+    return this.settings.evm_nft_marketplace_enabled === true; // Default false if not set
   }
 
   get evmNftAssetsEnabled(): boolean {

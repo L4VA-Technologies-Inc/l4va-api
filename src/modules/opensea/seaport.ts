@@ -295,6 +295,8 @@ export function inspectWethOffer(
       if (allowedFeeRecipients && !allowedFeeRecipients.some(r => eq(r, c.recipient))) {
         throw new Error(`fee recipient ${c.recipient} is not allowed`);
       }
+      // A fee that moves over time would be paid at its fill-time amount, not the one counted here.
+      if (BigInt(c.startAmount) !== BigInt(c.endAmount)) throw new Error('fee amounts must be fixed');
       fees += BigInt(c.endAmount);
     } else if (t === SeaportItemType.ERC721 || t === SeaportItemType.ERC721_WITH_CRITERIA) {
       if (nftSeen || !eq(c.token, nft) || c.endAmount !== '1') throw new Error('order must ask for exactly this NFT');

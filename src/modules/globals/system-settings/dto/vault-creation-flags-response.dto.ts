@@ -20,6 +20,11 @@ export class VaultCreationFlagsResponseDto {
   evm_staking_enabled: boolean;
 
   @ApiProperty({
+    description: 'Robinhood: NFT marketplace (offers, NFT buy/sell proposals) on contribution-only vaults',
+  })
+  evm_nft_marketplace_enabled: boolean;
+
+  @ApiProperty({
     description:
       'Vault archetypes a creator may choose, per chain. A chain with a single entry has no vault-type choice to make.',
     example: { [ChainType.cardano]: [VaultArchetype.standard], [ChainType.robinhood]: [VaultArchetype.index_weighted] },
