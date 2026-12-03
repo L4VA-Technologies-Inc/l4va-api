@@ -1,0 +1,122 @@
+import { Blockfrost, Lucid, fromText, type LucidEvolution } from '@lucid-evolution/lucid';
+import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+
+import { PilotConfigService } from '../pilot-config.service';
+import {
+  VaultState,
+  decodeVaultState,
+  encodeSpendAction,
+  encodeVaultState,
+  fromCborHex,
+  toCborHex,
+} from '../vault/liquid-vault.codec';
+
+import { PilotAction } from './pilot-governance.entities';
+
+/** Contract fee bounds (liquid_vault.ak min_fee_bps / max_fee_bps). */
+export const MAX_FEE_BPS = 500;
+export const MIN_FEE_BPS = 10;
+
+/** Contract limits on pauses (liquid_vault.ak). */
+export const MAX_PAUSE_MS = 7n * 86_400_000n;
+export const PAUSE_COOLDOWN_MS = 86_400_000n;
+/** Default pause length when an action does not say. */
+export const DEFAULT_PAUSE_HOURS = 72;
+
+export const isPaused = (state: Pick<VaultState, 'pausedUntil'>, nowMs = Date.now()): boolean =>
+  state.pausedUntil > BigInt(nowMs);
+
+/**
+ * Applies a governance-approved action to the vault datum (pure). `nowMs` is the
+ * lower bound of the tx validity window; `upperMs` its upper bound.
+ */
+export function applyAction(state: VaultState, action: PilotAction, nowMs: bigint, upperMs: bigint): VaultState {
+  switch (action.type) {
+    case 'pause': {
+      if (isPaused(state, Number(nowMs))) throw new Error('already paused');
+      if (nowMs < state.pausedUntil + PAUSE_COOLDOWN_MS) {
+        throw new Error('a new pause needs 24 hours after the previous one ended');
+      }
+      const hours = BigInt(action.hours ?? DEFAULT_PAUSE_HOURS);
+      const until = nowMs + hours * 3_600_000n;
+      if (hours <= 0n || until <= upperMs || until > upperMs + MAX_PAUSE_MS) {
+        throw new Error('pause must end after the tx window and within 7 days');
+      }
+      return { ...state, pausedUntil: until };
+    }
+    case 'unpause':
+      // Records when the pause ended (= tx lower bound); 0 would erase the
+      // cooldown and the contract refuses it.
+      if (!isPaused(state, Number(nowMs))) throw new Error('not paused');
+      return { ...state, pausedUntil: nowMs };
+    case 'set_fee':
+      if (!Number.isInteger(action.feeBps) || action.feeBps < MIN_FEE_BPS || action.feeBps > MAX_FEE_BPS) {
+        throw new Error(`fee out of range: ${action.feeBps}`);
+      }
+      return { ...state, feeBps: BigInt(action.feeBps) };
+  }
+}
+
+/**
+ * Executes approved actions with the vault admin key (`Admin` redeemer): the treasury is
+ * spent and recreated with the same assets and an updated datum.
+ */
+@Injectable()
+export class PilotAdminTxService {
+  private readonly logger = new Logger(PilotAdminTxService.name);
+
+  constructor(
+    private readonly cfg: PilotConfigService,
+    private readonly config: ConfigService
+  ) {}
+
+  async execute(action: PilotAction): Promise<string> {
+    // Dedicated key only: no fallback to the platform admin key.
+    const sKey = this.config.get<string>('CATALYST_ADMIN_S_KEY');
+    const admin = this.config.get<string>('CATALYST_ADMIN_ADDRESS');
+    if (!sKey || !admin) throw new Error('CATALYST_ADMIN_S_KEY / CATALYST_ADMIN_ADDRESS not configured');
+
+    const lucid = await this.lucid();
+    const hash = this.cfg.vaultScriptHash;
+    const treasury = await lucid.utxoByUnit(hash + fromText('state'));
+    if (!treasury.datum) throw new Error('Treasury has no inline datum');
+    const state = decodeVaultState(fromCborHex(treasury.datum));
+    // Validity window: the contract reads it for pause limits.
+    // Whole seconds: validity bounds become slots (1 s) in the script context,
+    // and the contract compares the recorded pause end with them exactly.
+    const nowS = BigInt(Math.floor(Date.now() / 1000)) * 1000n;
+    const from = nowS - 60_000n;
+    const to = nowS + 180_000n;
+    const next = applyAction(state, action, from, to);
+
+    const [txHash, index] = this.cfg.vaultRefScript.split('#');
+    const [ref] = await lucid.utxosByOutRef([{ txHash, outputIndex: Number(index) }]);
+
+    lucid.selectWallet.fromAddress(admin, await lucid.utxosAt(admin));
+    const tag = this.cfg.messageTag;
+    const tx = await lucid
+      .newTx()
+      .collectFrom([treasury], toCborHex(encodeSpendAction('Admin')))
+      .readFrom([ref])
+      .pay.ToContract(treasury.address, { kind: 'inline', value: toCborHex(encodeVaultState(next)) }, treasury.assets)
+      .addSigner(admin)
+      .validFrom(Number(from))
+      .validTo(Number(to))
+      .attachMetadata(tag.label, { msg: [`${tag.value} governance ${action.type}`] })
+      .complete();
+    const submitted = await (await tx.sign.withPrivateKey(sKey).complete()).submit();
+    this.logger.log(`Pilot admin action ${action.type} submitted ${submitted}`);
+    return submitted;
+  }
+
+  private async lucid(): Promise<LucidEvolution> {
+    const network = this.cfg.network === 'mainnet' ? 'Mainnet' : 'Preprod';
+    const url = `https://cardano-${network.toLowerCase()}.blockfrost.io/api/v0`;
+    const key =
+      network === 'Mainnet'
+        ? this.config.get<string>('BLOCKFROST_API_KEY_MAINNET') || this.config.get<string>('BLOCKFROST_API_KEY')
+        : this.config.get<string>('BLOCKFROST_API_KEY');
+    return Lucid(new Blockfrost(url, key), network);
+  }
+}
