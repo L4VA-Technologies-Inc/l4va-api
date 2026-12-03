@@ -25,6 +25,21 @@ const TIMEOUT_MS = 8_000;
 const MAX_ATTEMPTS = 3;
 /** Uniswap allows ~10 req/s per endpoint; stay well under it across this process. */
 const MIN_INTERVAL_MS = 200;
+/**
+ * After a background call (valuation, route checks) still gets 429 on its retry, background calls
+ * skip the API this long: retrying a spent quota only burns more of it. Execution quotes ignore it.
+ */
+const RATE_LIMIT_COOLDOWN_MS = 60_000;
+/** Attempts a background call makes on 429 before the cooldown starts. */
+const BACKGROUND_429_ATTEMPTS = 2;
+
+export interface TradingApiQuoteOptions {
+  /**
+   * Valuation and route checks: they have an on-chain fallback or are retried later, so they give
+   * way to the rate limit. Leave unset for quotes a swap will execute: those keep every retry.
+   */
+  background?: boolean;
+}
 
 /**
  * Minimal `/quote` client for index-vault routing.
@@ -41,6 +56,7 @@ export class UniswapTradingApiClient {
   private readonly chainId: number;
   private queue: Promise<void> = Promise.resolve();
   private lastRequestAt = 0;
+  private rateLimitedUntil = 0;
 
   constructor(configService: ConfigService) {
     this.apiKey = configService.get<string>('UNISWAP_API_KEY') || null;
@@ -53,6 +69,7 @@ export class UniswapTradingApiClient {
 
   /**
    * @param swapper The address that will execute the swap (the vault's swap adapter).
+   * @param opts See {@link TradingApiQuoteOptions}.
    * @returns The quote, or `{ noRoute }` when Uniswap has no route for the pair.
    * @throws TradingApiUnavailableError when no answer could be obtained.
    */
@@ -60,9 +77,13 @@ export class UniswapTradingApiClient {
     tokenIn: Address,
     tokenOut: Address,
     amount: bigint,
-    swapper: Address
+    swapper: Address,
+    opts: TradingApiQuoteOptions = {}
   ): Promise<TradingApiQuoteResponse | TradingApiNoRoute> {
     if (!this.apiKey) throw new TradingApiUnavailableError('UNISWAP_API_KEY is not configured');
+    if (opts.background && Date.now() < this.rateLimitedUntil) {
+      throw new TradingApiUnavailableError('Trading API rate limited (cooling down)');
+    }
     const body = JSON.stringify({
       tokenIn,
       tokenOut,
@@ -113,6 +134,11 @@ export class UniswapTradingApiClient {
       }
       // 404 = "No quotes available"; other 400s = the pair/amount is not quotable (e.g. unknown token).
       if (res.status === 404 || res.status === 400) return { noRoute: true, detail };
+      if (res.status === 429 && opts.background && attempt >= BACKGROUND_429_ATTEMPTS) {
+        this.rateLimitedUntil = Date.now() + RATE_LIMIT_COOLDOWN_MS;
+        this.logger.warn(`Trading API rate limited; background quotes skip it for ${RATE_LIMIT_COOLDOWN_MS / 1000}s`);
+        throw new TradingApiUnavailableError(`Trading API unavailable: HTTP 429: ${detail}`);
+      }
       if (res.status === 429 || res.status >= 500) {
         lastError = `HTTP ${res.status}: ${detail}`;
         await this.backoff(attempt);

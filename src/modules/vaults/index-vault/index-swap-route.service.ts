@@ -73,7 +73,7 @@ const V4_POOL_CANDIDATES: Array<{ fee: number; tickSpacing: number }> = [
 ];
 
 /** Route checks for the token picker are cached this long. */
-const ROUTE_CHECK_TTL_MS = 15 * 60_000;
+const ROUTE_CHECK_TTL_MS = 75 * 60_000;
 /** Default size of the buy probe behind {@link IndexSwapRouteService.checkAsset}: 0.01 ETH. */
 const DEFAULT_ROUTE_PROBE_NATIVE = 10n ** 16n;
 
@@ -405,7 +405,7 @@ export class IndexSwapRouteService {
     assetOut: Address,
     amountIn: bigint,
     swapper?: Address,
-    opts: { ignoreAllowlist?: boolean } = {}
+    opts: { ignoreAllowlist?: boolean; background?: boolean } = {}
   ): Promise<SwapQuote> {
     if (amountIn === 0n) return { amountOut: 0n, route: '0x', plan: null };
     assetIn = assetIn.toLowerCase() as Address;
@@ -423,7 +423,7 @@ export class IndexSwapRouteService {
     let plan: RoutePlan;
     const hints: RouteHop[] = [];
     try {
-      plan = await this.planViaTradingApi(assetIn, assetOut, amountIn, adapter, guard, hints);
+      plan = await this.planViaTradingApi(assetIn, assetOut, amountIn, adapter, guard, hints, opts.background);
       if (plan.estimated) plan = await this.requote(plan);
     } catch (err) {
       // Also fall back when the Trading API finds no route: it gives up on sizes deeper than its
@@ -447,7 +447,8 @@ export class IndexSwapRouteService {
   async valueInNative(asset: Address, amount: bigint): Promise<bigint> {
     if (amount === 0n) return 0n;
     try {
-      return (await this.quote(asset, NATIVE, amount, undefined, { ignoreAllowlist: true })).amountOut;
+      return (await this.quote(asset, NATIVE, amount, undefined, { ignoreAllowlist: true, background: true }))
+        .amountOut;
     } catch (err) {
       // Dust (e.g. 1 wei left after a sale) quotes to zero everywhere and reads as "no route".
       // Value an amount below one whole token from the price of one whole token instead, so a
@@ -460,7 +461,9 @@ export class IndexSwapRouteService {
       );
       const oneToken = 10n ** BigInt(decimals);
       if (amount >= oneToken) throw err;
-      const unitValue = (await this.quote(asset, NATIVE, oneToken, undefined, { ignoreAllowlist: true })).amountOut;
+      const unitValue = (
+        await this.quote(asset, NATIVE, oneToken, undefined, { ignoreAllowlist: true, background: true })
+      ).amountOut;
       return (amount * unitValue) / oneToken;
     }
   }
@@ -536,7 +539,7 @@ export class IndexSwapRouteService {
    *   2. buying the probe size and selling it straight back actually executes
    *      through the real adapter on live state ({@link simulateRoundTrip}),
    *      with no transfer tax and a round-trip cost within the limit.
-   * Cached for 15 min; `fresh` bypasses the cache (vault / proposal creation).
+   * Cached for 75 min (the hourly warm-up refreshes it); `fresh` bypasses the cache (vault / proposal creation).
    */
   async checkAsset(asset: Address, vault: VaultRouteRef = null, fresh = false): Promise<AssetRouteCheck> {
     asset = asset.toLowerCase() as Address;
@@ -636,7 +639,7 @@ export class IndexSwapRouteService {
     adapter: Address
   ): Promise<SwapQuote | { status: RouteCheckStatus; reason: string }> {
     try {
-      const q = await this.quote(assetIn, assetOut, amountIn, adapter);
+      const q = await this.quote(assetIn, assetOut, amountIn, adapter, { background: true });
       if (q.amountOut === 0n) return { status: 'no_route', reason: 'Uniswap quotes zero output' };
       return q;
     } catch (err) {
@@ -732,10 +735,11 @@ export class IndexSwapRouteService {
     amountIn: bigint,
     swapper: Address,
     guard: Address | null = null,
-    hints: RouteHop[] = []
+    hints: RouteHop[] = [],
+    background = false
   ): Promise<RoutePlan> {
     if (!this.tradingApi.enabled) throw new TradingApiUnavailableError('UNISWAP_API_KEY is not configured');
-    const resp = await this.tradingApi.quoteExactInput(assetIn, assetOut, amountIn, swapper);
+    const resp = await this.tradingApi.quoteExactInput(assetIn, assetOut, amountIn, swapper, { background });
     if ('noRoute' in resp) {
       throw new NoSupportedRouteError(assetIn, assetOut, `Uniswap has no route (${resp.detail})`);
     }
