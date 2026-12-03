@@ -5,7 +5,10 @@ import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import * as bodyParser from 'body-parser';
 
 import { AppModule } from './app.module';
+import { installCardanoApiFetchRetry } from './common/cardano/cardano-api-fetch-retry';
 import { loadSecrets } from './load-gcp-secrets';
+
+installCardanoApiFetchRetry();
 
 const LOG_LEVELS: LogLevel[] = ['fatal', 'error', 'warn', 'log', 'debug', 'verbose'];
 

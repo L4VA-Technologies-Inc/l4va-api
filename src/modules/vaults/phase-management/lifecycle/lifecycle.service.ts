@@ -1149,6 +1149,7 @@ export class LifecycleService {
           await this.executePhaseTransition({
             vaultId: vault.id,
             newStatus: VaultStatus.failed,
+            newScStatus: SmartContractVaultStatus.CANCELLED,
             txHash: cancellationResponse.txHash,
             failureReason: VaultFailureReason.INSUFFICIENT_LP_LIQUIDITY,
             failureDetails: {

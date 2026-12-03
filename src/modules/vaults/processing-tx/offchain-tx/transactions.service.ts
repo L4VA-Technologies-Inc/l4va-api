@@ -12,6 +12,7 @@ import { In, IsNull, Not, Repository } from 'typeorm';
 
 import { TransactionsResponseDto, TransactionsResponseItemsDto } from './dto/transactions-response.dto';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { Asset } from '@/database/asset.entity';
 import { Proposal } from '@/database/proposal.entity';
 import { Transaction } from '@/database/transaction.entity';
@@ -48,9 +49,7 @@ export class TransactionsService {
     private readonly gcsService: GoogleCloudStorageService,
     private readonly eventEmitter: EventEmitter2
   ) {
-    this.blockfrost = new BlockFrostAPI({
-      projectId: this.configService.get<string>('BLOCKFROST_API_KEY'),
-    });
+    this.blockfrost = createBlockfrostApi(this.configService);
   }
 
   async createTransaction(data: {

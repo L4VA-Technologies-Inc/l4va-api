@@ -121,6 +121,24 @@ export class BlockchainWebhookService {
   }
 
   /**
+   * Polling path for Cardano (replaces the Blockfrost webhook): apply a tx fetched from the
+   * Blockfrost-compatible API (`txs(hash)`). Only final states (in a block) are applied, so a tx
+   * not yet in a block stays `submitted` and is polled again.
+   */
+  async applyCardanoTransaction(tx: {
+    hash: string;
+    index: number;
+    block?: string | null;
+    block_height?: number | null;
+    valid_contract?: boolean;
+  }): Promise<string | null> {
+    if (!tx.block || !tx.block_height) return null;
+    const status = this.determineInternalTransactionStatus(tx as unknown as BlockfrostTransaction);
+    if (status !== TransactionStatus.confirmed && status !== TransactionStatus.failed) return null;
+    return this.applyTransactionStatus(tx.hash, tx.index, status);
+  }
+
+  /**
    * Update a local transaction status by hash and run the chain-agnostic
    * post-confirmation side effects (locking assets, indexing rewards,
    * claim/cancel handling, createVault transition).

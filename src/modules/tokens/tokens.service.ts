@@ -16,6 +16,7 @@ import {
   TokenSwap,
 } from './dto/token-detail.dto';
 
+import { createMainnetBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { Market } from '@/database/market.entity';
 import { MarketService } from '@/modules/market/market.service';
 import { PriceService } from '@/modules/price/price.service';
@@ -59,14 +60,11 @@ export class TokensService {
 
   private getMainnetBlockfrost(): BlockFrostAPI {
     if (!this.mainnetBlockfrost) {
-      const isMainnet = this.configService.get<string>('CARDANO_NETWORK') === 'mainnet';
-      const projectId =
-        this.configService.get<string>('BLOCKFROST_API_KEY_MAINNET') ||
-        (isMainnet ? this.configService.get<string>('BLOCKFROST_API_KEY') : undefined);
-      if (!projectId) {
+      const client = createMainnetBlockfrostApi(this.configService);
+      if (!client) {
         throw new Error('BLOCKFROST_API_KEY_MAINNET is not configured');
       }
-      this.mainnetBlockfrost = new BlockFrostAPI({ projectId });
+      this.mainnetBlockfrost = client;
     }
     return this.mainnetBlockfrost;
   }
