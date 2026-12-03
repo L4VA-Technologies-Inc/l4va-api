@@ -2216,7 +2216,7 @@ export class GovernanceService {
             if (!acquireExpansionLimitPrice || acquireExpansionLimitPrice <= 0) {
               throw new BadRequestException('Limit price is required when using limit pricing');
             }
-            const MAX_LIMIT_PRICE_EVM = 1_000_000;
+            const MAX_LIMIT_PRICE_EVM = 1_000_000_000;
             if (acquireExpansionLimitPrice > MAX_LIMIT_PRICE_EVM) {
               throw new BadRequestException(
                 `Limit price cannot exceed ${MAX_LIMIT_PRICE_EVM.toLocaleString()} VT per 1 native unit.`

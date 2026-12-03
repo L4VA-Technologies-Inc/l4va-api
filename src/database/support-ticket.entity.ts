@@ -61,6 +61,10 @@ export class SupportTicket {
   @Column({ name: 'last_message_at', type: 'timestamptz', default: () => 'CURRENT_TIMESTAMP' })
   last_message_at: Date;
 
+  /** When the user last saw this chat in the app; team replies after it count as unread. */
+  @Column({ name: 'user_read_at', type: 'timestamptz', nullable: true })
+  user_read_at: Date | null;
+
   @Column({ name: 'closed_at', type: 'timestamptz', nullable: true })
   closed_at: Date | null;
 }
