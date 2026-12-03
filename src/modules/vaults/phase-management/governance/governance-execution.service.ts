@@ -19,6 +19,7 @@ import { TerminationService } from './termination.service';
 import { VoteCountingService } from './vote-counting.service';
 import { totalVotingPower as snapshotVotingPower } from './voting-power.util';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { Asset } from '@/database/asset.entity';
 import { AssetsWhitelistEntity } from '@/database/assetsWhitelist.entity';
 import { Proposal } from '@/database/proposal.entity';
@@ -85,9 +86,7 @@ export class GovernanceExecutionService {
   ) {
     this.isMainnet = this.configService.get<string>('CARDANO_NETWORK') === 'mainnet';
     this.VOTE_REMINDER_WINDOW_MS = this.isMainnet ? 6 * 60 * 60 * 1000 : 2 * 60 * 1000;
-    this.blockfrost = new BlockFrostAPI({
-      projectId: this.configService.get<string>('BLOCKFROST_API_KEY'),
-    });
+    this.blockfrost = createBlockfrostApi(this.configService);
   }
 
   async onModuleInit(): Promise<void> {

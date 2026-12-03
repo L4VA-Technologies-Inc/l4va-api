@@ -38,6 +38,8 @@ import { SnapshotService } from './snapshot.service';
 import { VoteCountingService } from './vote-counting.service';
 import { totalVotingPower as snapshotVotingPower, votingBalances } from './voting-power.util';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
+import { ipfsGatewayUrl } from '@/common/cardano/ipfs-gateway';
 import { MIN_LP_LIQUIDITY_FOR_MARKET_EXPANSION } from '@/constants/expansion.constants';
 import { Asset } from '@/database/asset.entity';
 import { AssetsWhitelistEntity } from '@/database/assetsWhitelist.entity';
@@ -221,9 +223,7 @@ export class GovernanceService {
     this.poolAddress = this.configService.get<string>('POOL_ADDRESS');
     this.adminAddress = this.configService.get<string>('ADMIN_ADDRESS');
 
-    this.blockfrost = new BlockFrostAPI({
-      projectId: this.configService.get<string>('BLOCKFROST_API_KEY'),
-    });
+    this.blockfrost = createBlockfrostApi(this.configService);
     this.votingPowerCache = new NodeCache({
       stdTTL: this.CACHE_TTL.VOTING_POWER,
       checkperiod: 120,
@@ -3038,7 +3038,7 @@ export class GovernanceService {
         }
 
         const cleanId = action.nftSnapshot?.image?.split('/').pop()?.split('?')[0];
-        const assetImg = cleanId ? `https://ipfs.blockfrost.dev/ipfs/${cleanId}` : undefined;
+        const assetImg = cleanId ? ipfsGatewayUrl(cleanId) : undefined;
 
         return {
           ...action,

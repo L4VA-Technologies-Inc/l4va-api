@@ -3,6 +3,7 @@ import axios from 'axios';
 
 import { checkEnv, EnvIssue, EnvMap } from './env-check.rules';
 
+import { cardanoApiBaseUrl } from '@/common/cardano/blockfrost-api';
 import { AlertsService } from '@/modules/alerts/alerts.service';
 
 const PROBE_RATE_LIMIT_ATTEMPTS = 4;
@@ -75,10 +76,10 @@ export class EnvCheckService implements OnApplicationBootstrap {
 
     const bfKey = env.BLOCKFROST_API_KEY?.trim();
     const net = env.CARDANO_NETWORK?.trim();
-    if (bfKey && net && ['mainnet', 'preprod', 'preview'].includes(net)) {
+    if ((bfKey || env.CARDANO_API_URL?.trim()) && net && ['mainnet', 'preprod', 'preview'].includes(net)) {
       try {
-        await axios.get(`https://cardano-${net}.blockfrost.io/api/v0/`, {
-          headers: { project_id: bfKey },
+        await axios.get(`${cardanoApiBaseUrl(net, env.CARDANO_API_URL)}/`, {
+          headers: bfKey ? { project_id: bfKey } : {},
           timeout: PROBE_TIMEOUT_MS,
         });
       } catch (e) {
@@ -88,8 +89,8 @@ export class EnvCheckService implements OnApplicationBootstrap {
           key: 'BLOCKFROST_API_KEY',
           message:
             status === 400 || status === 403
-              ? `rejected by Blockfrost ${net} (HTTP ${status}) — wrong network or revoked key`
-              : `Blockfrost probe failed: ${this.httpError(e)}`,
+              ? `rejected by Cardano API (${net}) (HTTP ${status}) — wrong network or revoked key`
+              : `Cardano API probe failed: ${this.httpError(e)}`,
         });
       }
     }
