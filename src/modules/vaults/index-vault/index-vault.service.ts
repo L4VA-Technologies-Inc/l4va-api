@@ -73,7 +73,8 @@ const ERC20_METADATA_ABI = parseAbi([
 /** A 0.001 ETH leg is not worth its gas. */
 const MIN_TRADE_NATIVE = 10n ** 15n;
 const SWAP_DEADLINE_SECONDS = 600n;
-const PORTFOLIO_CACHE_S = 60;
+/** Matches the TVL cron below, so page views reuse the cron's valuation instead of re-quoting. */
+const PORTFOLIO_CACHE_S = 300;
 /** A failed portfolio read is not retried by every caller: the fallback answer is reused this long. */
 const PORTFOLIO_FAILURE_CACHE_S = 20;
 /** Parallel swap quotes when valuing a basket. */
@@ -328,7 +329,7 @@ export class IndexVaultService implements OnApplicationBootstrap {
     void this.refreshAssetRouteChecks();
   }
 
-  @Cron(CronExpression.EVERY_10_MINUTES)
+  @Cron(CronExpression.EVERY_HOUR)
   async refreshAssetRouteChecks(): Promise<void> {
     if (!this.allowedAssets.length || !this.routeService.adapter) return;
     for (const asset of this.allowedAssets) {

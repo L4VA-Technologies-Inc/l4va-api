@@ -92,3 +92,19 @@ export function aggregateV4Positions(params: {
     vaultSharePct: pct(vaultValueNative, totalValueNative),
   };
 }
+
+const Q128 = 2n ** 128n;
+const U256 = 2n ** 256n;
+
+/**
+ * Uncollected fees of a v4 position in one token: (feeGrowthInside − feeGrowthInsideLast) × liquidity / 2^128.
+ * Fee growth is a uint256 that may wrap, so the difference is taken mod 2^256 (as the PoolManager does).
+ */
+export function uncollectedFees(
+  liquidity: bigint,
+  feeGrowthInsideX128: bigint,
+  feeGrowthInsideLastX128: bigint
+): bigint {
+  const delta = (((feeGrowthInsideX128 - feeGrowthInsideLastX128) % U256) + U256) % U256;
+  return (delta * liquidity) / Q128;
+}
