@@ -52,6 +52,7 @@ import { Vote } from '@/database/vote.entity';
 import { DexHunterPricingService } from '@/modules/dexhunter/dexhunter-pricing.service';
 import { DexHunterService } from '@/modules/dexhunter/dexhunter.service';
 import { SystemSettingsService } from '@/modules/globals/system-settings/system-settings.service';
+import { NftMarketService, isNftMarketAction } from '@/modules/nft-market/nft-market.service';
 import { RewardEventProducer } from '@/modules/rewards/services/reward-event-producer.service';
 import { TapToolsClient } from '@/modules/taptools/taptools.client';
 import { PaginatedResponseDto } from '@/modules/vaults/dto/paginated-response.dto';
@@ -215,7 +216,8 @@ export class GovernanceService {
     private readonly uniswapQuoteService: UniswapQuoteService,
     private readonly indexVaultService: IndexVaultService,
     private readonly evmLiquidityService: EvmLiquidityService,
-    private readonly evmContractReader: EvmContractReader
+    private readonly evmContractReader: EvmContractReader,
+    private readonly nftMarketService: NftMarketService
   ) {
     this.isMainnet = this.configService.get<string>('CARDANO_NETWORK') === 'mainnet';
     this.poolAddress = this.configService.get<string>('POOL_ADDRESS');
@@ -627,6 +629,7 @@ export class GovernanceService {
       | 'contract_address'
       | 'vault_archetype'
       | 'evm_current_cycle_id'
+      | 'tokens_for_acquires'
     > = await this.vaultRepository.findOne({
       where: { id: vaultId },
       select: [
@@ -643,6 +646,7 @@ export class GovernanceService {
         'contract_address',
         'vault_archetype',
         'evm_current_cycle_id',
+        'tokens_for_acquires',
       ],
       relations: ['assets_whitelist'],
     });
@@ -1231,11 +1235,21 @@ export class GovernanceService {
               'Index vaults cannot create swap proposals. Change the basket with a re-weight proposal instead.'
             );
           }
-          this.indexVaultService.assertMarketSwapOutputsAllowed(actions as Array<Record<string, any>>);
+          // NFT buys/sells against Seaport orders (SeaportNftAdapter) are checked against the
+          // offer or listing they name; token swaps keep their own checks.
+          const nftActions = (actions as Array<Record<string, any>>).filter(isNftMarketAction);
+          const swapActions = (actions as Array<Record<string, any>>).filter(a => !isNftMarketAction(a));
+          if (nftActions.length) {
+            if (!this.systemSettingsService.evmNftAssetsEnabled) {
+              throw new BadRequestException('NFT trading is disabled for this chain.');
+            }
+            await this.nftMarketService.validateProposalActions(vault, nftActions, proposal.endDate, actions.length);
+          }
+          this.indexVaultService.assertMarketSwapOutputsAllowed(swapActions);
           // Mainnet token trades run through the Uniswap swap adapter; refuse
           // any that cannot be routed now rather than after the vote.
           if (Number(vault.chain_id) === 4663) {
-            await this.indexVaultService.assertMarketSwapsRoutable(vault, actions as Array<Record<string, any>>);
+            await this.indexVaultService.assertMarketSwapsRoutable(vault, swapActions);
           }
           proposal.metadata.marketplaceActions = actions;
           break;

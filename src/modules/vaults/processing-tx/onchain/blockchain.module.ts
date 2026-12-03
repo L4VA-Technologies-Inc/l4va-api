@@ -65,6 +65,7 @@ import { Transaction } from '@/database/transaction.entity';
 import { User } from '@/database/user.entity';
 import { Vault } from '@/database/vault.entity';
 import { AlertsModule } from '@/modules/alerts/alerts.module';
+import { OpenSeaModule } from '@/modules/opensea/opensea.module';
 import { RewardsModule } from '@/modules/rewards/rewards.module';
 import { EvmGovernanceFeeService } from '@/modules/vaults/phase-management/governance/evm-governance-fee.service';
 
@@ -75,6 +76,7 @@ import { EvmGovernanceFeeService } from '@/modules/vaults/phase-management/gover
       envFilePath: process.env.ENV_FILE || '.env',
     }),
     HttpModule,
+    OpenSeaModule,
     AlertsModule,
     TransactionsModule,
     AssetsModule,
