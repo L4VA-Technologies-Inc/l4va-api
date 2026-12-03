@@ -188,7 +188,7 @@ export class VaultContributionService {
         // For NFT/Token contributions, collect all assets in one call
         const targetAssets = params.outputs[0].assets.map(asset => ({
           token: `${asset.policyId}${asset.assetName}`,
-          amount: asset.quantity,
+          amount: Number(asset.quantity),
         }));
 
         const { filteredUtxos, requiredInputs: tokenUtxos } = await getUtxosExtract(
