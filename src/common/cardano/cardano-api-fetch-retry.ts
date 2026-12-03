@@ -11,6 +11,7 @@
  */
 const MAX_RETRIES = 6;
 const MAX_5XX_RETRIES = 2;
+const MAX_RETRY_AFTER_MS = 30_000;
 const RETRY_5XX = new Set([500, 502, 503, 504]);
 const CARDANO_API_HOST_RE = /(^|\.)blockfrost\.io$|(^|\.)demeter\.run$/;
 
@@ -85,7 +86,11 @@ export function installCardanoApiFetchRetry(): void {
       if (is5xx) errors5xx++;
       if ((res.status !== 429 && !is5xx) || attempt >= MAX_RETRIES) return withErrorBody(res);
       const retryAfter = Number(res.headers.get('retry-after'));
-      const delay = retryAfter > 0 ? retryAfter * 1000 : Math.min(500 * 2 ** attempt, 8000) + Math.random() * 250;
+      // Retry-After is capped: an hour-long value would otherwise hang the caller (incl. tx submit).
+      const delay =
+        retryAfter > 0
+          ? Math.min(retryAfter * 1000, MAX_RETRY_AFTER_MS)
+          : Math.min(500 * 2 ** attempt, 8000) + Math.random() * 250;
       await new Promise(resolve => setTimeout(resolve, delay));
     }
   };

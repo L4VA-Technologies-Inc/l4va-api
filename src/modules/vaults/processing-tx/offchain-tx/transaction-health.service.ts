@@ -23,6 +23,11 @@ export class TransactionHealthService {
   private readonly blockfrost: BlockFrostAPI;
   private readonly evmClient?: PublicClient;
   private readonly STUCK_TRANSACTION_TIMEOUT_MINUTES = 1;
+  /**
+   * A Cardano tx missing from the API (404) is failed only after this long. Without the webhook a
+   * premature `failed` is never corrected, and a fresh tx can be 404 for a while (mempool, indexer lag).
+   */
+  private readonly CARDANO_NOT_FOUND_FAIL_MINUTES = 30;
   private readonly MAX_RECONCILIATION_ATTEMPTS = 12;
   private readonly RECONCILIATION_BATCH_SIZE = 50;
   private readonly CARDANO_POLL_BATCH_SIZE = 100;
@@ -79,7 +84,10 @@ export class TransactionHealthService {
         .andWhere('transaction.tx_hash IS NOT NULL')
         .andWhere('transaction.chain_id IS NULL')
         .andWhere("transaction.tx_hash NOT LIKE '0x%'")
-        .orderBy('transaction.updated_at', 'ASC')
+        // Newest first: a 404 does not touch updated_at, so ascending order would let old rows that
+        // never land take the whole batch and starve fresh ones. Old `submitted` rows are failed by
+        // the stuck sweep; `pending` ones age out after 2 days.
+        .orderBy('transaction.updated_at', 'DESC')
         .limit(this.CARDANO_POLL_BATCH_SIZE)
         .getMany();
       if (pending.length === 0) return;
@@ -324,8 +332,15 @@ export class TransactionHealthService {
       const errorMessage = error instanceof Error ? error.message : String(error);
 
       if (statusCode === 404) {
+        const ageMinutes = (Date.now() - new Date(transaction.updated_at).getTime()) / 60_000;
+        if (ageMinutes < this.CARDANO_NOT_FOUND_FAIL_MINUTES) {
+          this.logger.warn(
+            `Cardano transaction ${transaction.tx_hash} not found yet (${Math.round(ageMinutes)} min), keeping it for the poller`
+          );
+          return;
+        }
         this.logger.error(
-          `Cardano transaction ${transaction.tx_hash} not found on-chain after ${this.STUCK_TRANSACTION_TIMEOUT_MINUTES} minutes, marking as failed`
+          `Cardano transaction ${transaction.tx_hash} not found on-chain after ${this.CARDANO_NOT_FOUND_FAIL_MINUTES} minutes, marking as failed`
         );
 
         // Mark as failed if not found after timeout period

@@ -699,6 +699,27 @@ export class TransactionsService {
   }
 
   /**
+   * Atomic status flip by hash: updates only when the status differs and returns the row only to the
+   * caller that changed it, so concurrent confirmations (webhook + poller, several replicas) run the
+   * post-confirmation side effects once. Returns null when not found or already in that status.
+   */
+  async transitionStatusByHash(
+    txHash: string,
+    txIndex: number,
+    status: TransactionStatus
+  ): Promise<Transaction | null> {
+    const result = await this.transactionRepository
+      .createQueryBuilder()
+      .update(Transaction)
+      .set({ status, tx_index: txIndex.toString() })
+      .where('tx_hash = :txHash', { txHash })
+      .andWhere('status <> :status', { status })
+      .execute();
+    if (!result.affected) return null;
+    return this.transactionRepository.findOne({ where: { tx_hash: txHash } });
+  }
+
+  /**
    * Lock assets for a confirmed transaction and update vault values
    * Only locks assets that are still pending to prevent double locking
    * Invalidates user wallet cache to ensure they see updated asset list
