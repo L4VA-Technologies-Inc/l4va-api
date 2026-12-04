@@ -20,6 +20,8 @@ import { EvmContributionBackfillService } from './evm-contribution-backfill.serv
 import { EvmContributionCapsService } from './evm-contribution-caps.service';
 import { EvmCycleCloseService } from './evm-cycle-close.service';
 import { EvmFeeWithdrawService } from './evm-fee-withdraw.service';
+import { EvmHeldVtBurnController } from './evm-held-vt-burn.controller';
+import { EvmHeldVtBurnService } from './evm-held-vt-burn.service';
 import { EvmKmsSigners } from './evm-kms-signers.service';
 import { EvmLiquidityController } from './evm-liquidity.controller';
 import { EvmLiquidityService } from './evm-liquidity.service';
@@ -99,7 +101,7 @@ import { EvmGovernanceFeeService } from '@/modules/vaults/phase-management/gover
       Market,
     ]),
   ],
-  controllers: [BlockchainController, EvmLiquidityController],
+  controllers: [BlockchainController, EvmLiquidityController, EvmHeldVtBurnController],
   providers: [
     EvmProtocolVersionBackfillService,
     EvmAdminGasMonitorService,
@@ -135,6 +137,7 @@ import { EvmGovernanceFeeService } from '@/modules/vaults/phase-management/gover
     EvmSwapService,
     EvmTerminationPreflightService,
     EvmLpExitService,
+    EvmHeldVtBurnService,
     EvmTerminationService,
     EvmAdapterRegistryService,
     EvmPauseService,
