@@ -422,6 +422,10 @@ export class GovernanceService {
               try {
                 await this.blockfrost.assetsById(assetId);
               } catch (assetError) {
+                // Only a real 404 means the asset is missing; 429/5xx must not be reported as "not found".
+                if (assetError?.status_code !== 404 && !assetError?.message?.includes('not been found')) {
+                  throw assetError;
+                }
                 this.logger.error(`Asset ${assetId} does not exist on blockchain: ${assetError.message}`);
                 throw new NotFoundException(
                   `Asset ${assetId} not found on blockchain. Check policy ID and asset name.`
