@@ -2621,6 +2621,7 @@ export class GovernanceService {
     // The list must show the same "you voted" state as the detail view, which matches votes by
     // the user's address. One query for the whole page instead of one per proposal.
     const userVotes = new Map<string, VoteType>();
+    const snapshotsWithPower = new Set<string>();
     if (userId && proposals.length) {
       const user = await this.userRepository.findOne({
         where: { id: userId },
@@ -2639,6 +2640,35 @@ export class GovernanceService {
           })
           .getRawMany<{ proposalId: string; vote: VoteType }>();
         rows.forEach(row => userVotes.set(row.proposalId, row.vote));
+
+        // Snapshots where this user has voting power (same rule as the detail view's canVote:
+        // address + LP balances, keys compared lowercased). Computed in Postgres so the balance
+        // JSON never leaves the DB. Only active proposals the user hasn't voted on need it.
+        const activeSnapshotIds = [
+          ...new Set(
+            proposals
+              .filter(p => p.status === ProposalStatus.ACTIVE && !userVotes.has(p.id) && p.snapshotId)
+              .map(p => p.snapshotId)
+          ),
+        ];
+        if (activeSnapshotIds.length) {
+          const powerOf = (column: string): string =>
+            `COALESCE(CASE WHEN jsonb_typeof(${column}) = 'object' ` +
+            `THEN (SELECT SUM(e.value::numeric) FROM jsonb_each_text(${column}) e WHERE LOWER(e.key) = :addr) END, 0)`;
+          try {
+            const powerRows = await this.snapshotRepository
+              .createQueryBuilder('s')
+              .select('s.id', 'id')
+              .where('s.id IN (:...ids)', { ids: activeSnapshotIds })
+              .andWhere(`(${powerOf('s.address_balances')} + ${powerOf('s.lp_balances')}) > 0`, {
+                addr: this.normalizeAddress(user.address).toLowerCase(),
+              })
+              .getRawMany<{ id: string }>();
+            powerRows.forEach(row => snapshotsWithPower.add(row.id));
+          } catch (error) {
+            this.logger.warn(`Proposal list voting-power lookup failed: ${(error as Error)?.message}`);
+          }
+        }
       }
     }
 
@@ -2663,6 +2693,12 @@ export class GovernanceService {
           endDate: proposal.endDate ? proposal.endDate.toISOString() : null,
           abstain: proposal.abstain,
           selectedVote: userVotes.get(proposal.id) ?? null,
+          // Same meaning as the detail view: active, not voted yet, and voting power at the snapshot.
+          canVote:
+            proposal.status === ProposalStatus.ACTIVE &&
+            (!proposal.endDate || new Date() <= proposal.endDate) &&
+            !userVotes.has(proposal.id) &&
+            snapshotsWithPower.has(proposal.snapshotId),
           executionError: proposal.metadata?.executionError?.userFriendlyMessage
             ? proposal.metadata.executionError.userFriendlyMessage
             : proposal.metadata?.executionError?.message,
