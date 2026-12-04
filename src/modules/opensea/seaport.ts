@@ -3,6 +3,36 @@ import { encodeAbiParameters, hashStruct, type Address, type Hex } from 'viem';
 /** Seaport 1.6, same address on Robinhood mainnet (4663) and testnet (46630). */
 export const SEAPORT_1_6: Address = '0x0000000000000068F116a894984e2DB1123eB395';
 
+/** OpenSea's marketplace-fee recipient in Seaport orders (same on every chain). */
+export const OPENSEA_FEE_RECIPIENT: Address = '0x0000a26b00c1F0DF003000390027140000fAa719';
+
+export interface OrderFeeSplit {
+  /** Paid to OpenSea. */
+  marketplaceFeeWei: string;
+  /** Paid to everyone else except the seller: collection royalties. */
+  royaltyFeeWei: string;
+}
+
+/**
+ * Splits the fee items of an order into the OpenSea fee and creator royalties. `seller` receives
+ * the rest of the price; for a WETH offer pass null (every WETH consideration item is a fee).
+ */
+export function splitOrderFees(order: SeaportSignedOrderJson, seller: string | null): OrderFeeSplit {
+  const p = order.parameters;
+  const eq = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const sellerAddr = seller ?? p.offerer;
+  let marketplace = 0n;
+  let royalty = 0n;
+  for (const c of p.consideration) {
+    const t = Number(c.itemType);
+    if (t !== SeaportItemType.NATIVE && t !== SeaportItemType.ERC20) continue;
+    if (seller !== null && eq(c.recipient, sellerAddr)) continue;
+    if (eq(c.recipient, OPENSEA_FEE_RECIPIENT)) marketplace += BigInt(c.endAmount);
+    else royalty += BigInt(c.endAmount);
+  }
+  return { marketplaceFeeWei: marketplace.toString(), royaltyFeeWei: royalty.toString() };
+}
+
 export enum SeaportItemType {
   NATIVE = 0,
   ERC20 = 1,

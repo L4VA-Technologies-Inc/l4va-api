@@ -70,7 +70,7 @@ export interface SystemSettingsData {
   // Robinhood: L4VAStaking (stake / unstake / harvest / compound) in API and UI. Off until released.
   evm_staking_enabled: boolean;
   // Robinhood: NFT marketplace (offers on vault NFTs, NFT buy/sell proposals via Seaport).
-  // Contribution-only vaults only for now. Off until released.
+  // Standard vaults (contribution-only or with acquire). Off until released.
   evm_nft_marketplace_enabled: boolean;
   /**
    * Vault archetypes a creator may choose, per chain. Robinhood is limited to

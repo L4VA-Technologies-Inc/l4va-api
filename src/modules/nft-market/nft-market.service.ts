@@ -24,6 +24,7 @@ import {
   encodeOrderParams,
   inspectEthListing,
   inspectWethOffer,
+  splitOrderFees,
   orderComponentsMessage,
   seaportDomain,
   seaportOrderHash,
@@ -70,7 +71,18 @@ export interface NftBuyExecution {
   tokenId: bigint;
 }
 
-type MarketplaceVaultRef = Pick<Vault, 'id' | 'chain_type' | 'vault_archetype' | 'tokens_for_acquires'>;
+type MarketplaceVaultRef = Pick<Vault, 'id' | 'chain_type' | 'vault_archetype' | 'tokens_for_acquires'> &
+  Partial<Pick<Vault, 'contract_address'>>;
+
+/** Fees on a vault NFT trade, in basis points of the price. Null = unknown. */
+export interface NftTradeFees {
+  /** L4VA trade fee, kept by the vault from every sale, buy and position close. */
+  tradeFeeBps: number | null;
+  /** OpenSea marketplace fee. */
+  marketplaceFeeBps: number | null;
+  /** Collection creator royalties. */
+  royaltyBps: number | null;
+}
 
 export interface CreateNftOfferInput {
   nftContract: string;
@@ -87,6 +99,7 @@ export class NftMarketService {
   private readonly minOfferLifetimeSec: number;
   private readonly feeRecipients: string[];
   private readonly minOfferWei: bigint;
+  private readonly tradeFeeCache = new Map<string, { bps: number; at: number }>();
 
   constructor(
     config: ConfigService,
@@ -312,7 +325,16 @@ export class NftMarketService {
   async listOffers(
     vaultId: string,
     filter: { nftContract?: string; tokenId?: string; status?: string }
-  ): Promise<Array<EvmNftOffer & { market: NftMarketData | null; diffPctVsFloor: number | null }>> {
+  ): Promise<
+    Array<
+      EvmNftOffer & {
+        market: NftMarketData | null;
+        diffPctVsFloor: number | null;
+        marketplaceFeeWei: string;
+        royaltyFeeWei: string;
+      }
+    >
+  > {
     const where: Record<string, unknown> = { vault_id: vaultId };
     if (filter.nftContract) where.nft_contract = filter.nftContract.toLowerCase();
     if (filter.tokenId) where.token_id = filter.tokenId;
@@ -332,7 +354,12 @@ export class NftMarketService {
       }
       const market = marketCache.get(key) ?? null;
       // Compared on what the vault would receive, not on the headline price.
-      out.push({ ...r, market, diffPctVsFloor: diffPct(r.seller_gross_wei, market?.floorWei ?? null) });
+      out.push({
+        ...r,
+        market,
+        diffPctVsFloor: diffPct(r.seller_gross_wei, market?.floorWei ?? null),
+        ...feeSplitOrZero(r.seaport_order as SeaportSignedOrderJson, null),
+      });
     }
     return out;
   }
@@ -347,6 +374,44 @@ export class NftMarketService {
     if (offer.status !== EvmNftOfferStatus.active) return offer;
     offer.status = EvmNftOfferStatus.cancelled;
     return this.offers.save(offer);
+  }
+
+  /**
+   * Fees for a trade of this vault: our trade fee (protocol setting, read on-chain) and, for a
+   * given collection, the OpenSea fee and creator royalties.
+   */
+  async getTradeFees(vaultId: string, nftContract?: string): Promise<NftTradeFees> {
+    const vault = await this.vaults.findOne({
+      where: { id: vaultId },
+      select: ['id', 'chain_type', 'contract_address'],
+    });
+    if (!vault) throw new NotFoundException('Vault not found');
+    if (nftContract) parseAddress(nftContract);
+    const [tradeFeeBps, collection] = await Promise.all([
+      this.tradeFeeBpsOf(vault.contract_address),
+      nftContract ? this.opensea.getCollectionFees(nftContract).catch(() => null) : Promise.resolve(null),
+    ]);
+    return {
+      tradeFeeBps,
+      marketplaceFeeBps: collection?.marketplaceFeeBps ?? null,
+      royaltyBps: collection?.royaltyBps ?? null,
+    };
+  }
+
+  /** Trade fee of a vault in bps, cached for 5 min. Null when it cannot be read. */
+  private async tradeFeeBpsOf(vaultAddress?: string | null): Promise<number | null> {
+    if (!vaultAddress) return null;
+    const key = vaultAddress.toLowerCase();
+    const hit = this.tradeFeeCache.get(key);
+    if (hit && Date.now() - hit.at < 300_000) return hit.bps;
+    try {
+      const bps = await this.swapService.tradeFeeBps(vaultAddress as Address);
+      this.tradeFeeCache.set(key, { bps, at: Date.now() });
+      return bps;
+    } catch (err) {
+      this.logger.warn(`Trade fee read failed for ${vaultAddress}: ${(err as Error).message}`);
+      return null;
+    }
   }
 
   async getMarket(nftContract: string, tokenId: string): Promise<NftMarketData> {
@@ -424,6 +489,7 @@ export class NftMarketService {
       throw new BadRequestException('An NFT buy/sell proposal must contain exactly one NFT action');
     }
     const mustLiveUntil = (votingEnd?.getTime() ?? Date.now()) + 3600_000;
+    const tradeFeeBps = await this.tradeFeeBpsOf(vault.contract_address);
     const seen = new Set<string>();
     for (const a of actions) {
       if (a.exec === NFT_SELL_OFFER) {
@@ -443,6 +509,8 @@ export class NftMarketService {
         a.tokenId = offer.token_id;
         a.priceWei = offer.price_wei;
         a.sellerGrossWei = offer.seller_gross_wei;
+        Object.assign(a, feeSplitOrZero(offer.seaport_order as SeaportSignedOrderJson, null));
+        a.tradeFeeBps = tradeFeeBps;
         a.market = await this.opensea.getMarket(offer.nft_contract, offer.token_id).catch(() => null);
       } else if (a.exec === NFT_BUY) {
         if (!a.maxPriceWei || BigInt(a.maxPriceWei) <= 0n) throw new BadRequestException('maxPriceWei is required');
@@ -470,6 +538,8 @@ export class NftMarketService {
         a.nftContract = listing.nft.toLowerCase();
         a.tokenId = listing.tokenId.toString();
         a.listingPriceWei = listing.price.toString();
+        Object.assign(a, feeSplitOrZero(order, order.parameters.offerer));
+        a.tradeFeeBps = tradeFeeBps;
         a.market = await this.opensea.getMarket(listing.nft, listing.tokenId.toString()).catch(() => null);
       } else {
         throw new BadRequestException(`Unknown NFT action ${a.exec}`);
@@ -673,15 +743,14 @@ export class NftMarketService {
   }
 
   /**
-   * Feature flag + vault type gate. For now only contribution-only standard vaults (no acquire
-   * phase, 0% tokens for acquirers) trade NFTs; index vaults never do.
+   * Feature flag + vault type gate. Standard Robinhood vaults trade NFTs, with or without an
+   * acquire phase; index vaults never do.
    */
   isMarketplaceVault(vault: MarketplaceVaultRef): boolean {
     return (
       this.systemSettings.evmNftMarketplaceEnabled &&
       vault.chain_type === ChainType.robinhood &&
-      vault.vault_archetype !== VaultArchetype.index_weighted &&
-      Number(vault.tokens_for_acquires ?? 0) === 0
+      vault.vault_archetype !== VaultArchetype.index_weighted
     );
   }
 
@@ -690,7 +759,7 @@ export class NftMarketService {
       throw new BadRequestException('NFT marketplace is disabled');
     }
     if (!this.isMarketplaceVault(vault)) {
-      throw new BadRequestException('NFT marketplace is available only on contribution-only vaults');
+      throw new BadRequestException('NFT marketplace is not available on this vault');
     }
   }
 
@@ -828,6 +897,15 @@ export class NftMarketService {
     }
     throw new BadRequestException('NFT_BUY needs listingOrderHash (OpenSea) or listingOrder');
   }
+}
+
+function feeSplitOrZero(order: SeaportSignedOrderJson | null | undefined, seller: string | null) {
+  try {
+    if (order?.parameters) return splitOrderFees(order, seller);
+  } catch {
+    // Malformed stored order: show no fee split rather than failing the listing.
+  }
+  return { marketplaceFeeWei: '0', royaltyFeeWei: '0' };
 }
 
 function diffPct(priceWei: string, floorWei: string | null): number | null {

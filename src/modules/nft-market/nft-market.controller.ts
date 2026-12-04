@@ -52,6 +52,12 @@ export class NftMarketController {
     return this.nftMarket.listOffers(vaultId, { nftContract, tokenId, status });
   }
 
+  @Get('vaults/:vaultId/nft-market/fees')
+  @ApiOperation({ summary: 'Trade fee of the vault and OpenSea fee / royalties of a collection (bps)' })
+  fees(@Param('vaultId', ParseUUIDPipe) vaultId: string, @Query('nftContract') nftContract?: string) {
+    return this.nftMarket.getTradeFees(vaultId, nftContract);
+  }
+
   @Get('vaults/:vaultId/bought-nfts')
   @ApiOperation({ summary: 'NFTs the vault bought through the marketplace and still holds' })
   bought(@Param('vaultId', ParseUUIDPipe) vaultId: string) {

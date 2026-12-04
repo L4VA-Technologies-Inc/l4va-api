@@ -20,7 +20,7 @@ export class VaultCreationFlagsResponseDto {
   evm_staking_enabled: boolean;
 
   @ApiProperty({
-    description: 'Robinhood: NFT marketplace (offers, NFT buy/sell proposals) on contribution-only vaults',
+    description: 'Robinhood: NFT marketplace (offers, NFT buy/sell proposals) on standard vaults',
   })
   evm_nft_marketplace_enabled: boolean;
 

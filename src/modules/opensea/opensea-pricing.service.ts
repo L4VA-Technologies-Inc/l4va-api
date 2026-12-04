@@ -3,12 +3,32 @@ import { ConfigService } from '@nestjs/config';
 import NodeCache from 'node-cache';
 import { parseEther, type Address } from 'viem';
 
-import { SEAPORT_1_6, type SeaportCriteriaResolverJson, type SeaportSignedOrderJson } from './seaport';
+import {
+  OPENSEA_FEE_RECIPIENT,
+  SEAPORT_1_6,
+  type SeaportCriteriaResolverJson,
+  type SeaportSignedOrderJson,
+} from './seaport';
 
 const OPENSEA_API = 'https://api.opensea.io/api/v2';
 const DAY = 86_400;
 /** Recent ETH sales needed before the market price is trusted for valuation. */
 const MIN_SALES_FOR_PRICE = 5;
+/**
+ * Self-serve limits are 120 reads / 60 posts per minute, shared by every key on the account.
+ * Stay under them on our side and retry a 429 instead of treating it as "no market data".
+ */
+const READS_PER_MINUTE = 100;
+const POSTS_PER_MINUTE = 50;
+const MAX_RETRIES = 3;
+
+/** OpenSea did not answer (429 after retries, 5xx, network). Not the same as "no market data". */
+export class OpenSeaUnavailableError extends Error {}
+
+interface CollectionStats {
+  floor: bigint | null;
+  sales: bigint[];
+}
 
 export interface NftMarketData {
   /** Collection floor, wei. */
@@ -22,6 +42,12 @@ export interface NftMarketData {
   /** min(floor, median sales) × (1 − haircut). Null without a floor and enough recent sales. */
   conservativeWei: string | null;
   source: string;
+}
+
+/** Fees OpenSea applies to a collection's trades, in basis points of the price. */
+export interface CollectionFees {
+  marketplaceFeeBps: number;
+  royaltyBps: number;
 }
 
 export interface OpenSeaFulfillment {
@@ -43,6 +69,9 @@ export class OpenSeaPricingService {
   private readonly chain: string;
   private readonly haircutBps: bigint;
   private readonly testnetPriceWei: string | null;
+  /** Start times of recent requests, per bucket (sliding one-minute window). */
+  private readonly sent: Record<'GET' | 'POST', number[]> = { GET: [], POST: [] };
+  private readonly inflight = new Map<string, Promise<unknown>>();
 
   constructor(config: ConfigService) {
     this.apiKey = config.get<string>('OPENSEA_API_KEY') || undefined;
@@ -88,10 +117,9 @@ export class OpenSeaPricingService {
     };
     if (!slug) return empty;
 
-    const [floor, sales, best] = await Promise.all([
-      this.getFloorWei(slug),
-      this.getRecentSalesWei(slug),
-      this.getBestOffer(slug, tokenId),
+    const [{ floor, sales }, best] = await Promise.all([
+      this.getCollectionStats(slug),
+      this.getBestOffer(slug, tokenId).catch(() => null),
     ]);
     const median = sales.length ? median_(sales) : null;
     // Valuation needs BOTH a floor and real trading: a floor alone is just someone's own listing,
@@ -115,15 +143,22 @@ export class OpenSeaPricingService {
     return data;
   }
 
-  /** Conservative unit price (wei) for lock-time valuation, or null when unknown. */
-  async getConservativePriceWei(contract: string, tokenId: string): Promise<{ wei: bigint; source: string } | null> {
-    try {
-      const m = await this.getMarket(contract, tokenId);
-      return m.conservativeWei ? { wei: BigInt(m.conservativeWei), source: m.source } : null;
-    } catch (err) {
-      this.logger.warn(`OpenSea price ${contract}#${tokenId} failed: ${(err as Error).message}`);
-      return null;
+  /**
+   * Conservative unit price (wei) for lock-time valuation, or null when the market is too thin.
+   * Collection-level only (floor + sales), so a vault of many NFTs from one collection costs a
+   * few requests, not three per token. Throws `OpenSeaUnavailableError` when OpenSea did not
+   * answer, so the caller retries later instead of treating the NFT as unpriced.
+   */
+  async getConservativePriceWei(contract: string, _tokenId: string): Promise<{ wei: bigint; source: string } | null> {
+    if (this.testnetPriceWei !== null) {
+      return { wei: this.applyHaircut(BigInt(this.testnetPriceWei)), source: 'testnet-mock' };
     }
+    const slug = await this.getCollectionSlug(contract);
+    if (!slug) return null;
+    const { floor, sales } = await this.getCollectionStats(slug);
+    const median = sales.length ? median_(sales) : null;
+    if (floor === null || median === null || sales.length < MIN_SALES_FOR_PRICE) return null;
+    return { wei: this.applyHaircut(floor < median ? floor : median), source: `opensea:${slug}` };
   }
 
   /** Signed order + resolvers to fill an OpenSea offer as `fulfiller` (the adapter) for this token. */
@@ -152,6 +187,31 @@ export class OpenSeaPricingService {
 
   // ---------------------------------------------------------------------------
 
+  /** OpenSea fee and creator royalties for the NFT's collection. Null on testnet or when unknown. */
+  async getCollectionFees(contract: string): Promise<CollectionFees | null> {
+    if (this.testnetPriceWei !== null) return null;
+    const key = `fees:${contract.toLowerCase()}`;
+    const hit = this.cache.get<CollectionFees>(key);
+    if (hit) return hit;
+    const slug = await this.getCollectionSlug(contract);
+    if (!slug) return null;
+    const res = await this.get(`/collections/${slug}`).catch(() => null);
+    if (!Array.isArray(res?.fees)) return null;
+    let marketplace = 0;
+    let royalty = 0;
+    for (const f of res.fees) {
+      // `fee` is a percent (2.5 = 2.5%). Optional royalties are not charged by default.
+      const bps = Math.round(Number(f?.fee) * 100);
+      if (!Number.isFinite(bps) || bps <= 0) continue;
+      const isOpenSea = String(f?.recipient ?? '').toLowerCase() === OPENSEA_FEE_RECIPIENT.toLowerCase();
+      if (isOpenSea) marketplace += bps;
+      else if (f?.required !== false) royalty += bps;
+    }
+    const fees = { marketplaceFeeBps: marketplace, royaltyBps: royalty };
+    this.cache.set(key, fees, 3600);
+    return fees;
+  }
+
   private applyHaircut(wei: bigint): bigint {
     return (wei * (10_000n - this.haircutBps)) / 10_000n;
   }
@@ -160,14 +220,29 @@ export class OpenSeaPricingService {
     const key = `slug:${contract.toLowerCase()}`;
     const hit = this.cache.get<string>(key);
     if (hit) return hit;
-    const res = await this.get(`/chain/${this.chain}/contract/${contract}`).catch(() => null);
+    const res = await this.get(`/chain/${this.chain}/contract/${contract}`).catch(err => {
+      // 404: not an OpenSea collection. Anything else (bad key, outage) must not read as "unpriced".
+      if (/→ 404$/.test((err as Error).message)) return null;
+      throw err instanceof OpenSeaUnavailableError ? err : new OpenSeaUnavailableError((err as Error).message);
+    });
     const slug: string | null = res?.collection ?? null;
     if (slug) this.cache.set(key, slug, 3600);
     return slug;
   }
 
+  /** Floor and recent sales of a collection, cached 5 min. Failures are thrown, never cached. */
+  private async getCollectionStats(slug: string): Promise<CollectionStats> {
+    const key = `stats:${slug}`;
+    const hit = this.cache.get<CollectionStats>(key);
+    if (hit) return hit;
+    const [floor, sales] = await Promise.all([this.getFloorWei(slug), this.getRecentSalesWei(slug)]);
+    const stats = { floor, sales };
+    this.cache.set(key, stats);
+    return stats;
+  }
+
   private async getFloorWei(slug: string): Promise<bigint | null> {
-    const res = await this.get(`/collections/${slug}/stats`).catch(() => null);
+    const res = await this.get(`/collections/${slug}/stats`);
     const floor = res?.total?.floor_price;
     const symbol = String(res?.total?.floor_price_symbol ?? 'ETH').toUpperCase();
     if (symbol !== 'ETH' && symbol !== 'WETH') return null;
@@ -178,7 +253,7 @@ export class OpenSeaPricingService {
   /** Sale prices of the last 30 days, newest first. */
   private async getRecentSalesWei(slug: string): Promise<bigint[]> {
     const after = Math.floor(Date.now() / 1000) - 30 * DAY;
-    const res = await this.get(`/events/collection/${slug}?event_type=sale&after=${after}&limit=50`).catch(() => null);
+    const res = await this.get(`/events/collection/${slug}?event_type=sale&after=${after}&limit=50`);
     // Single-unit ETH/WETH sales only: a USDC quantity is in 6-decimal units and a bundle price
     // covers several items, either would skew the median.
     return (res?.asset_events ?? [])
@@ -210,8 +285,13 @@ export class OpenSeaPricingService {
     };
   }
 
+  /** Concurrent identical GETs share one request. */
   private async get(path: string): Promise<any> {
-    return this.request('GET', path);
+    const running = this.inflight.get(path);
+    if (running) return running;
+    const p = this.request('GET', path).finally(() => this.inflight.delete(path));
+    this.inflight.set(path, p);
+    return p;
   }
 
   private async post(path: string, body: unknown): Promise<any> {
@@ -220,14 +300,55 @@ export class OpenSeaPricingService {
 
   private async request(method: 'GET' | 'POST', path: string, body?: unknown): Promise<any> {
     if (!this.apiKey) throw new Error('OPENSEA_API_KEY is not set');
-    const res = await fetch(`${OPENSEA_API}${path}`, {
-      method,
-      headers: { accept: 'application/json', 'content-type': 'application/json', 'x-api-key': this.apiKey },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    if (!res.ok) throw new Error(`OpenSea ${method} ${path} → ${res.status}`);
-    return res.json();
+    for (let attempt = 0; ; attempt++) {
+      await this.throttle(method);
+      let res: Response;
+      try {
+        res = await fetch(`${OPENSEA_API}${path}`, {
+          method,
+          headers: { accept: 'application/json', 'content-type': 'application/json', 'x-api-key': this.apiKey },
+          body: body ? JSON.stringify(body) : undefined,
+          signal: AbortSignal.timeout(15_000),
+        });
+      } catch (err) {
+        if (attempt < MAX_RETRIES) {
+          await sleep(1000 * 2 ** attempt);
+          continue;
+        }
+        throw new OpenSeaUnavailableError(`OpenSea ${method} ${path}: ${(err as Error).message}`);
+      }
+      if (res.ok) return res.json();
+      if (res.status === 429 || res.status >= 500) {
+        if (attempt < MAX_RETRIES) {
+          const retryAfter = Number(res.headers.get('retry-after'));
+          await sleep(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 2000 * 2 ** attempt);
+          continue;
+        }
+        this.logger.warn(`OpenSea ${method} ${path} → ${res.status} after ${MAX_RETRIES} retries`);
+        throw new OpenSeaUnavailableError(`OpenSea ${method} ${path} → ${res.status}`);
+      }
+      throw new Error(`OpenSea ${method} ${path} → ${res.status}`);
+    }
   }
+
+  /** Waits until a request fits the per-minute budget of its bucket. */
+  private async throttle(method: 'GET' | 'POST'): Promise<void> {
+    const limit = method === 'GET' ? READS_PER_MINUTE : POSTS_PER_MINUTE;
+    const log = this.sent[method];
+    for (;;) {
+      const now = Date.now();
+      while (log.length && now - log[0] >= 60_000) log.shift();
+      if (log.length < limit) {
+        log.push(now);
+        return;
+      }
+      await sleep(60_000 - (now - log[0]) + 50);
+    }
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 function median_(values: bigint[]): bigint {
