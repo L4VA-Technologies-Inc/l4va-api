@@ -213,16 +213,16 @@ export class VaultShortResponse {
     expose: { name: 'vaultArchetype' },
   })
   vaultArchetype: VaultArchetype;
+}
 
+export class VaultFullResponse extends VaultShortResponse {
   @ApiProperty({ description: 'Target basket of an index-weighted vault', required: false, nullable: true })
   @DtoRepresent({
     transform: false,
     expose: { name: 'indexConfig' },
   })
   indexConfig?: IndexConfig | null;
-}
 
-export class VaultFullResponse extends VaultShortResponse {
   @ApiProperty({ description: 'Type of the vault', enum: VaultType })
   @DtoRepresent({
     transform: false,
