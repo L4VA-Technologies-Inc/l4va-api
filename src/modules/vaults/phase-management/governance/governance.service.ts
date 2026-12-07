@@ -3554,14 +3554,14 @@ export class GovernanceService {
       throw new BadRequestException('transaction is required to pay the governance fee for a Cardano vault');
     }
 
-    // Use originalStartDate from metadata (user's intended start date)
+    // Voting starts at the user's intended start date, or at payment if that date has passed:
+    // a late payment must not eat into the voting duration the proposal was created with.
     const now = new Date();
-    const startDate = new Date(pendingPayment.originalStartDate);
+    const intendedStart = new Date(pendingPayment.originalStartDate);
+    const startDate = intendedStart > now ? intendedStart : now;
     const endDate = new Date(startDate.getTime() + pendingPayment.duration);
 
-    // Update proposal status based on originalStartDate
-    // If originalStartDate is in the past or now, proposal is ACTIVE
-    // If originalStartDate is in the future, proposal is UPCOMING
+    // Future start → UPCOMING; otherwise voting is open from now → ACTIVE
     if (now >= startDate) {
       proposal.status = ProposalStatus.ACTIVE;
     } else {
