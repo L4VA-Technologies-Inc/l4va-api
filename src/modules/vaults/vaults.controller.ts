@@ -261,10 +261,11 @@ export class VaultsController {
   @Get(':id/transactions')
   async getVaultTransactions(
     @Param('id', ParseUUIDPipe) id: string,
-    @Query() query: GetVaultTransactionsDto
+    @Query() query: GetVaultTransactionsDto,
+    @Request() req: AuthRequest
   ): Promise<Transaction[]> {
     // Verify vault exists and user has access
-    await this.vaultsService.getVaultById(id);
+    await this.vaultsService.getVaultById(id, req.user.sub);
     return this.transactionsService.getVaultTransactions(id, query.status, query.type);
   }
 
