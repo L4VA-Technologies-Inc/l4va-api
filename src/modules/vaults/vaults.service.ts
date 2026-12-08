@@ -88,6 +88,7 @@ import { TagEntity } from '@/database/tag.entity';
 import { TokenVerification, VerificationPlatform } from '@/database/token-verification.entity';
 import { Transaction } from '@/database/transaction.entity';
 import { User } from '@/database/user.entity';
+import { ExpansionScheduleStatus, VaultExpansionSchedule } from '@/database/vault-expansion-schedule.entity';
 import { Vault } from '@/database/vault.entity';
 import { transformToSnakeCase } from '@/helpers';
 import {
@@ -1448,7 +1449,7 @@ export class VaultsService {
     let acquireExpansionCurrentAdaLovelace: number | undefined;
     let acquireExpansionMaxAdaLovelace: number | undefined;
     let acquireExpansionNoMax: boolean | undefined;
-    let acquireExpansionPriceType: 'limit' | 'market' | undefined;
+    let acquireExpansionPriceType: 'limit' | 'market' | 'nav' | undefined;
     let acquireExpansionLimitPrice: number | undefined;
     let acquireExpansionMarketPrice: number | undefined;
 
@@ -1580,6 +1581,9 @@ export class VaultsService {
         acquireExpansionMarketPrice = config.marketPriceSnapshot;
       }
     }
+
+    const expansionSchedule =
+      vault.chain_type === ChainType.robinhood ? await this.expansionScheduleView(vault.id) : null;
 
     const rawStats = await this.transactionRepository
       .createQueryBuilder('transaction')
@@ -1769,6 +1773,7 @@ export class VaultsService {
       acquireExpansionPriceType,
       acquireExpansionLimitPrice,
       acquireExpansionMarketPrice,
+      expansionSchedule,
       // Protocol fees
       // Per-asset rate: total fee = assetCount × protocolFeePerAssetLovelace
       protocolFeePerAssetLovelace: this.systemSettingsService.protocolFeePerAsset,
@@ -3383,6 +3388,34 @@ export class VaultsService {
    * Cardano in lovelace; EVM raised = wei × 1e6 and max = ETH × 1e6 (the proposal form's scale).
    * On EVM the ETH values are the real amounts, so USD uses the ETH price and ADA is derived.
    */
+  /** The vault's recurring expansion for the vault page: the running one, else the last one. */
+  private async expansionScheduleView(vaultId: string): Promise<VaultFullResponse['expansionSchedule']> {
+    const schedule = await this.proposalRepository.manager.getRepository(VaultExpansionSchedule).findOne({
+      where: { vaultId },
+      order: { createdAt: 'DESC' },
+    });
+    if (!schedule) return null;
+    const proposal = await this.proposalRepository.findOne({ where: { id: schedule.proposalId } });
+    const cfg = proposal?.metadata?.acquireExpansion;
+    const due = !!schedule.nextRunAt && schedule.nextRunAt.getTime() <= Date.now();
+    return {
+      status: schedule.status,
+      intervalHours: schedule.intervalHours,
+      maxRounds: schedule.maxRounds,
+      roundsOpened: schedule.roundsOpened,
+      nextRunAt: schedule.nextRunAt ? schedule.nextRunAt.toISOString() : null,
+      roundDurationMs: cfg?.duration ?? null,
+      // The form stores the ETH maximum × 1e6 (the lovelace scale), so × 1e12 gives wei.
+      roundMaxWei:
+        cfg && !cfg.noMax && cfg.maxAda ? (BigInt(Math.round(Number(cfg.maxAda))) * 10n ** 12n).toString() : null,
+      // Internal errors stay in the DB and logs; the page only learns that the round is waiting.
+      waitingReason:
+        due && schedule.status === ExpansionScheduleStatus.active
+          ? 'The next round opens as soon as the previous one has closed and the vault is ready.'
+          : null,
+    };
+  }
+
   private acquireExpansionAmounts(
     isEvm: boolean,
     currentScaled: number | undefined,
