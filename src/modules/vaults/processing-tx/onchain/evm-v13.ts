@@ -1,7 +1,7 @@
-import type { Abi } from 'viem';
+import type { Abi } from "viem";
 
-import { findEvmProtocolVersionByFactory } from './evm-protocol-versions';
-import { TIME_WINDOW, VAULT_ABI } from './vault.abi';
+import { findEvmProtocolVersionByFactory } from "./evm-protocol-versions";
+import { TIME_WINDOW, VAULT_ABI } from "./vault.abi";
 
 /**
  * V13 vaults (vault-contract-solidity `feat/v13`). Differences the backend has to follow:
@@ -28,8 +28,9 @@ export const EVM_V13_VERSION = 13;
 export const isV13Version = (version: number | null | undefined): boolean =>
   version != null && version >= EVM_V13_VERSION;
 
-export const vaultIsV13 = (vault: { evm_protocol_version?: number | null }): boolean =>
-  isV13Version(vault.evm_protocol_version);
+export const vaultIsV13 = (vault: {
+  evm_protocol_version?: number | null;
+}): boolean => isV13Version(vault.evm_protocol_version);
 
 /** Mirrors `Vault.MIN_EXPANSION_WINDOW`: a V13 expansion that mints VT stays open this long. */
 export const V13_MIN_EXPANSION_WINDOW_SEC = 24n * 60n * 60n;
@@ -42,12 +43,17 @@ export const V13_MIN_EXPANSION_WINDOW_SEC = 24n * 60n * 60n;
 export const v13ExpansionEarliestClose = (
   vault: { evm_protocol_version?: number | null },
   isExpansionCycle: boolean,
-  openedAt: bigint
+  openedAt: bigint,
 ): bigint | null =>
-  vaultIsV13(vault) && isExpansionCycle && openedAt > 0n ? openedAt + V13_MIN_EXPANSION_WINDOW_SEC : null;
+  vaultIsV13(vault) && isExpansionCycle && openedAt > 0n
+    ? openedAt + V13_MIN_EXPANSION_WINDOW_SEC
+    : null;
 
 /** Whether vaults created through `factory` are V13 (the factory must be registered). */
-export const factoryIsV13 = (chainId: number, factory: string | null | undefined): boolean =>
+export const factoryIsV13 = (
+  chainId: number,
+  factory: string | null | undefined,
+): boolean =>
   isV13Version(findEvmProtocolVersionByFactory(chainId, factory)?.version);
 
 /** Mirrors `VaultTypes.LpMode`. */
@@ -65,185 +71,231 @@ export const V13_BPS = 10_000;
 // -----------------------------------------------------------------------------
 
 export const CYCLE_CONFIG_V13_COMPONENTS = [
-  { name: 'assetWindow', type: 'tuple', components: TIME_WINDOW },
-  { name: 'acquireWindow', type: 'tuple', components: TIME_WINDOW },
-  { name: 'minAcquireThreshold', type: 'uint256' },
-  { name: 'adaPairVtPerNativeUnit', type: 'uint256' },
-  { name: 'assetWhitelist', type: 'address[]' },
-  { name: 'contributorWhitelist', type: 'address[]' },
-  { name: 'nativeVtPrice', type: 'uint256' },
-  { name: 'assetVtPrices', type: 'uint256[]' },
-  { name: 'vtCap', type: 'uint256' },
+  { name: "assetWindow", type: "tuple", components: TIME_WINDOW },
+  { name: "acquireWindow", type: "tuple", components: TIME_WINDOW },
+  { name: "minAcquireThreshold", type: "uint256" },
+  { name: "adaPairVtPerNativeUnit", type: "uint256" },
+  { name: "assetWhitelist", type: "address[]" },
+  { name: "contributorWhitelist", type: "address[]" },
+  { name: "nativeVtPrice", type: "uint256" },
+  { name: "assetVtPrices", type: "uint256[]" },
+  { name: "vtCap", type: "uint256" },
 ] as const;
 
 export const VAULT_ECONOMICS_COMPONENTS = [
-  { name: 'vtSupply', type: 'uint256' },
-  { name: 'acquirerBps', type: 'uint16' },
-  { name: 'lpBps', type: 'uint16' },
-  { name: 'lpMode', type: 'uint8' },
-  { name: 'lpVtPerNative', type: 'uint256' },
-  { name: 'maxExpansionBps', type: 'uint16' },
+  { name: "vtSupply", type: "uint256" },
+  { name: "acquirerBps", type: "uint16" },
+  { name: "lpBps", type: "uint16" },
+  { name: "lpMode", type: "uint8" },
+  { name: "lpVtPerNative", type: "uint256" },
+  { name: "maxExpansionBps", type: "uint16" },
 ] as const;
 
 const SWAP_PARAMS_COMPONENTS = [
-  { name: 'operationId', type: 'bytes32' },
-  { name: 'adapter', type: 'address' },
-  { name: 'assetIn', type: 'address' },
-  { name: 'amountIn', type: 'uint256' },
-  { name: 'assetOut', type: 'address' },
-  { name: 'minAmountOut', type: 'uint256' },
-  { name: 'deadline', type: 'uint256' },
-  { name: 'route', type: 'bytes' },
+  { name: "operationId", type: "bytes32" },
+  { name: "adapter", type: "address" },
+  { name: "assetIn", type: "address" },
+  { name: "amountIn", type: "uint256" },
+  { name: "assetOut", type: "address" },
+  { name: "minAmountOut", type: "uint256" },
+  { name: "deadline", type: "uint256" },
+  { name: "route", type: "bytes" },
 ] as const;
 
-const view = (name: string, inputs: readonly object[], outputs: readonly object[]) => ({
-  type: 'function',
-  stateMutability: 'view',
+const view = (
+  name: string,
+  inputs: readonly object[],
+  outputs: readonly object[],
+) => ({
+  type: "function",
+  stateMutability: "view",
   name,
   inputs,
   outputs,
 });
-const write = (name: string, inputs: readonly object[], outputs: readonly object[] = []) => ({
-  type: 'function',
-  stateMutability: 'nonpayable',
+const write = (
+  name: string,
+  inputs: readonly object[],
+  outputs: readonly object[] = [],
+) => ({
+  type: "function",
+  stateMutability: "nonpayable",
   name,
   inputs,
   outputs,
 });
-const u256 = (name: string) => ({ name, type: 'uint256' });
-const addr = (name: string) => ({ name, type: 'address' });
+const u256 = (name: string) => ({ name, type: "uint256" });
+const addr = (name: string) => ({ name, type: "address" });
 
 /** Entries whose V13 shape differs from {@link VAULT_ABI} (same name, other selector or outputs). */
-const REPLACED = new Set(['openCycle', 'getDistribution', 'openDistributionMerkle', 'claimDistributionWithProofFor']);
+const REPLACED = new Set([
+  "openCycle",
+  "getDistribution",
+  "openDistributionMerkle",
+  "claimDistributionWithProofFor",
+]);
 
 const V13_ENTRIES = [
-  write('openCycle', [{ name: 'cycle', type: 'tuple', components: CYCLE_CONFIG_V13_COMPONENTS }], [u256('')]),
+  write(
+    "openCycle",
+    [{ name: "cycle", type: "tuple", components: CYCLE_CONFIG_V13_COMPONENTS }],
+    [u256("")],
+  ),
   view(
-    'getDistribution',
-    [u256('distributionId')],
+    "getDistribution",
+    [u256("distributionId")],
     [
       {
-        name: '',
-        type: 'tuple',
+        name: "",
+        type: "tuple",
         components: [
-          addr('asset'),
-          { name: 'timepoint', type: 'uint48' },
-          u256('netPot'),
-          u256('supply'),
-          u256('paid'),
-          u256('released'),
-          { name: 'openedAt', type: 'uint64' },
-          { name: 'deadline', type: 'uint64' },
+          addr("asset"),
+          { name: "timepoint", type: "uint48" },
+          u256("netPot"),
+          u256("supply"),
+          u256("paid"),
+          u256("released"),
+          { name: "openedAt", type: "uint64" },
+          { name: "deadline", type: "uint64" },
           // V13 inserted these before `swept` (order as in Vault.DistributionData).
-          { name: 'activatesAt', type: 'uint64' },
-          { name: 'cancelled', type: 'bool' },
-          { name: 'approved', type: 'bool' },
-          addr('lpSource'),
-          { name: 'swept', type: 'bool' },
+          { name: "activatesAt", type: "uint64" },
+          { name: "cancelled", type: "bool" },
+          { name: "approved", type: "bool" },
+          addr("lpSource"),
+          { name: "swept", type: "bool" },
         ],
       },
-    ]
+    ],
   ),
-  write('claimOnchainAllocation', [u256('cycleId'), addr('account')], [u256('vt')]),
-  view('onchainEntitlement', [u256('cycleId'), addr('account')], [u256('vt'), { name: 'claimed', type: 'bool' }]),
+  write(
+    "claimOnchainAllocation",
+    [u256("cycleId"), addr("account")],
+    [u256("vt")],
+  ),
   view(
-    'cycleV13',
-    [u256('cycleId')],
-    [
-      u256('vtCap'),
-      u256('fixedVtTotal'),
-      u256('acquirerPool'),
-      u256('rootVtMax'),
-      u256('rootNativeMax'),
-      { name: 'rootActivatesAt', type: 'uint64' },
-      { name: 'rootCancelled', type: 'bool' },
-      { name: 'rootApproved', type: 'bool' },
-    ]
+    "onchainEntitlement",
+    [u256("cycleId"), addr("account")],
+    [u256("vt"), { name: "claimed", type: "bool" }],
   ),
-  view('economics', [], [{ name: '', type: 'tuple', components: VAULT_ECONOMICS_COMPONENTS }]),
-  view('isCycleContributor', [u256('cycleId'), addr('account')], [{ name: '', type: 'bool' }]),
-  view('lpVtPerNative', [], [u256('')]),
-  view('lpNativeBudget', [], [u256('')]),
-  view('lpSaleProceeds', [], [u256('')]),
-  view('raiseCycleId', [], [u256('')]),
-  view('activeDistributions', [], [u256('')]),
-  view('lpSeeded', [], [{ name: '', type: 'bool' }]),
-  write('swapForLp', [{ name: 'p', type: 'tuple', components: SWAP_PARAMS_COMPONENTS }], [u256('netOut')]),
-  view('lpSliceTokens', [], [{ name: '', type: 'address[]' }]),
-  view('lpSlice', [addr('token')], [u256('slice'), u256('sold')]),
-  view('lpSaleVt', [], [u256('')]),
-  view('lpRateActivatesAt', [], [{ name: '', type: 'uint64' }]),
-  view('lpRateCancelled', [], [{ name: '', type: 'bool' }]),
-  write('proposeLpRate', [], [u256('rate')]),
-  write('approveLpRate', []),
-  write('cancelLpRate', []),
-  write('recommitAllocationRoot', [
-    u256('cycleId'),
-    { name: 'allocationRoot', type: 'bytes32' },
-    { name: 'valuationHash', type: 'bytes32' },
-    u256('totalVtAllocation'),
-    u256('totalNativeAllocation'),
+  view(
+    "cycleV13",
+    [u256("cycleId")],
+    [
+      u256("vtCap"),
+      u256("fixedVtTotal"),
+      u256("acquirerPool"),
+      u256("rootVtMax"),
+      u256("rootNativeMax"),
+      { name: "rootActivatesAt", type: "uint64" },
+      { name: "rootCancelled", type: "bool" },
+      { name: "rootApproved", type: "bool" },
+    ],
+  ),
+  view(
+    "economics",
+    [],
+    [{ name: "", type: "tuple", components: VAULT_ECONOMICS_COMPONENTS }],
+  ),
+  view(
+    "isCycleContributor",
+    [u256("cycleId"), addr("account")],
+    [{ name: "", type: "bool" }],
+  ),
+  view("lpVtPerNative", [], [u256("")]),
+  view("lpNativeBudget", [], [u256("")]),
+  view("lpSaleProceeds", [], [u256("")]),
+  view("raiseCycleId", [], [u256("")]),
+  view("activeDistributions", [], [u256("")]),
+  view("lpSeeded", [], [{ name: "", type: "bool" }]),
+  write(
+    "swapForLp",
+    [{ name: "p", type: "tuple", components: SWAP_PARAMS_COMPONENTS }],
+    [u256("netOut")],
+  ),
+  view("lpSliceTokens", [], [{ name: "", type: "address[]" }]),
+  view("lpSlice", [addr("token")], [u256("slice"), u256("sold")]),
+  view("lpSaleVt", [], [u256("")]),
+  view("lpRateActivatesAt", [], [{ name: "", type: "uint64" }]),
+  view("lpRateCancelled", [], [{ name: "", type: "bool" }]),
+  write("proposeLpRate", [], [u256("rate")]),
+  write("approveLpRate", []),
+  write("cancelLpRate", []),
+  write("recommitAllocationRoot", [
+    u256("cycleId"),
+    { name: "allocationRoot", type: "bytes32" },
+    { name: "valuationHash", type: "bytes32" },
+    u256("totalVtAllocation"),
+    u256("totalNativeAllocation"),
   ]),
   {
-    type: 'event',
-    name: 'OnchainAllocationClaimed',
+    type: "event",
+    name: "OnchainAllocationClaimed",
     inputs: [
-      { name: 'cycleId', type: 'uint256', indexed: true },
-      { name: 'account', type: 'address', indexed: true },
-      { name: 'vtAmount', type: 'uint256', indexed: false },
+      { name: "cycleId", type: "uint256", indexed: true },
+      { name: "account", type: "address", indexed: true },
+      { name: "vtAmount", type: "uint256", indexed: false },
     ],
   },
   {
-    type: 'event',
-    name: 'CyclePoolsSet',
+    type: "event",
+    name: "CyclePoolsSet",
     inputs: [
-      { name: 'cycleId', type: 'uint256', indexed: true },
-      { name: 'acquirerPool', type: 'uint256', indexed: false },
-      { name: 'rootVtMax', type: 'uint256', indexed: false },
-      { name: 'rootNativeMax', type: 'uint256', indexed: false },
-      { name: 'rootActivatesAt', type: 'uint256', indexed: false },
+      { name: "cycleId", type: "uint256", indexed: true },
+      { name: "acquirerPool", type: "uint256", indexed: false },
+      { name: "rootVtMax", type: "uint256", indexed: false },
+      { name: "rootNativeMax", type: "uint256", indexed: false },
+      { name: "rootActivatesAt", type: "uint256", indexed: false },
     ],
   },
   {
-    type: 'event',
-    name: 'AllocationRootCancelled',
+    type: "event",
+    name: "AllocationRootCancelled",
     inputs: [
-      { name: 'cycleId', type: 'uint256', indexed: true },
-      { name: 'by', type: 'address', indexed: true },
+      { name: "cycleId", type: "uint256", indexed: true },
+      { name: "by", type: "address", indexed: true },
     ],
   },
   {
-    type: 'event',
-    name: 'DistributionCancelled',
+    type: "event",
+    name: "DistributionCancelled",
     inputs: [
-      { name: 'distributionId', type: 'uint256', indexed: true },
-      { name: 'by', type: 'address', indexed: true },
+      { name: "distributionId", type: "uint256", indexed: true },
+      { name: "by", type: "address", indexed: true },
     ],
   },
   {
-    type: 'event',
-    name: 'LpRateProposed',
+    type: "event",
+    name: "LpRateProposed",
     inputs: [
-      { name: 'rate', type: 'uint256', indexed: false },
-      { name: 'proceeds', type: 'uint256', indexed: false },
-      { name: 'activatesAt', type: 'uint256', indexed: false },
+      { name: "rate", type: "uint256", indexed: false },
+      { name: "proceeds", type: "uint256", indexed: false },
+      { name: "activatesAt", type: "uint256", indexed: false },
     ],
   },
-  { type: 'event', name: 'LpRateApproved', inputs: [{ name: 'by', type: 'address', indexed: true }] },
-  { type: 'event', name: 'LpRateCancelled', inputs: [{ name: 'by', type: 'address', indexed: true }] },
+  {
+    type: "event",
+    name: "LpRateApproved",
+    inputs: [{ name: "by", type: "address", indexed: true }],
+  },
+  {
+    type: "event",
+    name: "LpRateCancelled",
+    inputs: [{ name: "by", type: "address", indexed: true }],
+  },
 ] as const;
 
 /** The vault ABI for V13 vaults: {@link VAULT_ABI} with the changed entries swapped out. */
 export const VAULT_V13_ABI = [
   ...(VAULT_ABI as readonly { type: string; name?: string }[]).filter(
-    e => !(e.type === 'function' && e.name && REPLACED.has(e.name))
+    (e) => !(e.type === "function" && e.name && REPLACED.has(e.name)),
   ),
   ...V13_ENTRIES,
 ] as unknown as Abi;
 
 /** The ABI to talk to `vault` with. */
-export const vaultAbiFor = (vault: { evm_protocol_version?: number | null }): Abi =>
-  vaultIsV13(vault) ? VAULT_V13_ABI : (VAULT_ABI as unknown as Abi);
+export const vaultAbiFor = (vault: {
+  evm_protocol_version?: number | null;
+}): Abi => (vaultIsV13(vault) ? VAULT_V13_ABI : (VAULT_ABI as unknown as Abi));
 
 // -----------------------------------------------------------------------------
 // Economics (fixed at creation)
@@ -271,7 +323,8 @@ export interface V13EconomicsInput {
 
 const pctToBps = (pct: number | string): number => {
   const bps = Math.round(Number(pct ?? 0) * 100);
-  if (!Number.isFinite(bps) || bps < 0 || bps > V13_BPS) throw new Error(`percent out of range: ${pct}`);
+  if (!Number.isFinite(bps) || bps < 0 || bps > V13_BPS)
+    throw new Error(`percent out of range: ${pct}`);
   return bps;
 };
 
@@ -283,10 +336,14 @@ const pctToBps = (pct: number | string): number => {
  */
 export function buildV13Economics(input: V13EconomicsInput): EvmVaultEconomics {
   const supply = BigInt(Math.round(Number(input.ftTokenSupply)));
-  if (supply <= 0n) throw new Error('ftTokenSupply must be > 0');
+  if (supply <= 0n) throw new Error("ftTokenSupply must be > 0");
   const acquirerBps = pctToBps(input.tokensForAcquiresPct);
   const lpBps = pctToBps(input.lpPct);
-  if (!Number.isInteger(input.maxExpansionBps) || input.maxExpansionBps < 0 || input.maxExpansionBps > V13_BPS) {
+  if (
+    !Number.isInteger(input.maxExpansionBps) ||
+    input.maxExpansionBps < 0 ||
+    input.maxExpansionBps > V13_BPS
+  ) {
     throw new Error(`maxExpansionBps out of range: ${input.maxExpansionBps}`);
   }
   let lpMode = EvmLpMode.None;
@@ -333,7 +390,7 @@ export function computeV13RaisePools(
   raised: bigint,
   contributionFee: bigint,
   /** FromSale: whether the vault holds any ERC-20 at close (else nothing is carved out). */
-  hasSliceTokens = true
+  hasSliceTokens = true,
 ): V13RaisePools {
   const netRaised = raised - contributionFee;
   const BPS = BigInt(V13_BPS);
@@ -341,7 +398,12 @@ export function computeV13RaisePools(
   let lpNative = 0n;
   let lpRate = 0n;
 
-  if (e.lpMode === EvmLpMode.FromAcquire && e.lpBps > 0 && e.acquirerBps > 0 && raised > 0n) {
+  if (
+    e.lpMode === EvmLpMode.FromAcquire &&
+    e.lpBps > 0 &&
+    e.acquirerBps > 0 &&
+    raised > 0n
+  ) {
     const fdv = mulDiv(raised, BPS, BigInt(e.acquirerBps));
     lpNative = mulDiv(fdv, BigInt(e.lpBps), 2n * BPS);
     lpVt = mulDiv(e.vtSupply, BigInt(e.lpBps), 2n * BPS);
@@ -377,8 +439,11 @@ export function computeV13RaisePools(
 }
 
 /** `claimOnchainAllocation`'s amount for one acquirer: floor(pool × native / raised). */
-export const v13AcquirerVt = (acquirerPool: bigint, nativeOf: bigint, raised: bigint): bigint =>
-  raised === 0n ? 0n : mulDiv(acquirerPool, nativeOf, raised);
+export const v13AcquirerVt = (
+  acquirerPool: bigint,
+  nativeOf: bigint,
+  raised: bigint,
+): bigint => (raised === 0n ? 0n : mulDiv(acquirerPool, nativeOf, raised));
 
 /**
  * FromSale price, as `proposeLpRate` fixes it once every slice is sold (Cardano math):
@@ -388,22 +453,35 @@ export const v13FromSaleRate = (lpSaleVt: bigint, proceeds: bigint): bigint =>
   proceeds === 0n ? 0n : mulDiv(lpSaleVt, 10n ** 18n, proceeds);
 
 /** The slice of `held` that FromSale must sell for the pool: lp%/2 (floor, as the contract). */
-export const v13LpSlice = (held: bigint, lpBps: number): bigint => mulDiv(held, BigInt(lpBps), 2n * BigInt(V13_BPS));
+export const v13LpSlice = (held: bigint, lpBps: number): bigint =>
+  mulDiv(held, BigInt(lpBps), 2n * BigInt(V13_BPS));
 
 /**
  * VT an acquire expansion at a fixed price mints for `wei`: `limitPrice` is VT per 1 ETH (the
  * proposal form stores it as a float, scaled by 1e6 here). Same formula as the lifecycle's
  * limit-price override, so the cap check and the root agree.
  */
-export const acquireExpansionVtForWei = (wei: bigint, limitPrice: number, vtDecimals: number): bigint => {
+export const acquireExpansionVtForWei = (
+  wei: bigint,
+  limitPrice: number,
+  vtDecimals: number,
+): bigint => {
   const SCALE = 1_000_000n;
   const limitPriceScaled = BigInt(Math.round(limitPrice * 1_000_000));
-  return (wei * limitPriceScaled * 10n ** BigInt(vtDecimals)) / (10n ** 18n * SCALE);
+  return (
+    (wei * limitPriceScaled * 10n ** BigInt(vtDecimals)) / (10n ** 18n * SCALE)
+  );
 };
 
 /** Whether a V13 root may be claimed now (`cycleV13` read). */
-export const v13RootOpen = (c: { rootActivatesAt: bigint | number; rootCancelled: boolean; rootApproved: boolean }) =>
-  !c.rootCancelled && (c.rootApproved || BigInt(c.rootActivatesAt) <= BigInt(Math.floor(Date.now() / 1000)));
+export const v13RootOpen = (c: {
+  rootActivatesAt: bigint | number;
+  rootCancelled: boolean;
+  rootApproved: boolean;
+}) =>
+  !c.rootCancelled &&
+  (c.rootApproved ||
+    BigInt(c.rootActivatesAt) <= BigInt(Math.floor(Date.now() / 1000)));
 
 export type V13CycleView = {
   vtCap: bigint;
@@ -445,6 +523,76 @@ async function cachedRead<T>(key: string, read: () => Promise<T>): Promise<T> {
   return value;
 }
 
+/**
+ * How much of a V13 expansion cycle's VT cap a fixed-price acquire expansion has used, and what
+ * is left in VT and in ETH. The contribution check and the vault page both use this, so the form
+ * shows exactly the limit the API enforces. `usedWei` = ETH already in the cycle on-chain plus
+ * ETH reserved by still-valid contribution signatures.
+ */
+export function acquireExpansionCapacity(p: {
+  vtCap: bigint;
+  fixedVtTotal: bigint;
+  usedWei: bigint;
+  vtPerEth: number;
+  vtDecimals: number;
+}): { roomVt: bigint; usedVt: bigint; leftVt: bigint; leftWei: bigint } {
+  const roomVt = p.vtCap > p.fixedVtTotal ? p.vtCap - p.fixedVtTotal : 0n;
+  const usedVt = acquireExpansionVtForWei(p.usedWei, p.vtPerEth, p.vtDecimals);
+  const leftVt = roomVt > usedVt ? roomVt - usedVt : 0n;
+  const priceScaled = BigInt(Math.round(p.vtPerEth * 1_000_000));
+  // ETH that still fits: invert the price, rounded down.
+  const leftWei =
+    priceScaled > 0n
+      ? (leftVt * 10n ** 18n * 1_000_000n) /
+        (priceScaled * 10n ** BigInt(p.vtDecimals))
+      : 0n;
+  return { roomVt, usedVt, leftVt, leftWei };
+}
+
+/**
+ * The VT cap a NEW expansion opened now would get: `maxExpansionBps` of (supply + owed VT).
+ * The contract also subtracts roots still in their cancel window, so the real cap can be lower;
+ * contribution signatures check the exact per-cycle cap.
+ */
+export async function readV13ExpansionVtCapNow(
+  client: V13ReadClient,
+  vaultAddress: string,
+): Promise<{ capVt: bigint; maxExpansionBps: number }> {
+  return cachedRead(`expcap:${vaultAddress.toLowerCase()}`, async () => {
+    const read = (functionName: string) =>
+      client.readContract({
+        address: vaultAddress,
+        abi: VAULT_V13_ABI,
+        functionName,
+        args: [],
+      });
+    const [economics, vaultToken, outstanding] = await Promise.all([
+      read("economics") as Promise<{ maxExpansionBps: number }>,
+      read("vaultToken") as Promise<string>,
+      read("totalOutstandingClaimVt") as Promise<bigint>,
+    ]);
+    const supply = (await client.readContract({
+      address: vaultToken,
+      abi: [
+        {
+          type: "function",
+          name: "totalSupply",
+          stateMutability: "view",
+          inputs: [],
+          outputs: [{ type: "uint256" }],
+        },
+      ],
+      functionName: "totalSupply",
+      args: [],
+    })) as bigint;
+    const maxExpansionBps = Number(economics.maxExpansionBps);
+    return {
+      capVt: ((supply + outstanding) * BigInt(maxExpansionBps)) / 10_000n,
+      maxExpansionBps,
+    };
+  });
+}
+
 /** Where a closed V13 cycle's allocation root stands, for the vault page. */
 export interface V13RootStatus {
   cycleId: string;
@@ -466,36 +614,55 @@ export interface V13RootStatus {
 export async function readV13RootStatus(
   client: V13ReadClient,
   vaultAddress: string,
-  cycleId: bigint
+  cycleId: bigint,
 ): Promise<V13RootStatus> {
-  return cachedRead(`root:${vaultAddress.toLowerCase()}:${cycleId}`, async () => {
-    const view = toV13CycleView(
-      (await client.readContract({
-        address: vaultAddress,
-        abi: VAULT_V13_ABI,
-        functionName: 'cycleV13',
-        args: [cycleId],
-      })) as readonly unknown[]
-    );
-    const [raiseCycleId, cycle] = await Promise.all([
-      client.readContract({ address: vaultAddress, abi: VAULT_V13_ABI, functionName: 'raiseCycleId', args: [] }),
-      client.readContract({ address: vaultAddress, abi: VAULT_V13_ABI, functionName: 'getCycle', args: [cycleId] }),
-    ]);
-    // raiseCycleId is set when the first cycle locks; until then the open cycle is the raise.
-    const raiseId = BigInt(raiseCycleId as bigint);
-    const isExpansion = raiseId !== 0n && cycleId !== raiseId;
-    const openedAt = BigInt((cycle as { openedAt: bigint | number }).openedAt ?? 0);
-    const activatesAt = Number(view.rootActivatesAt);
-    return {
-      cycleId: cycleId.toString(),
-      rootActivatesAt: activatesAt,
-      rootApproved: view.rootApproved,
-      rootCancelled: view.rootCancelled,
-      rootPending: activatesAt > 0 && !view.rootCancelled && !v13RootOpen(view),
-      isExpansion,
-      expansionEarliestCloseAt: isExpansion && openedAt > 0n ? Number(openedAt + V13_MIN_EXPANSION_WINDOW_SEC) : 0,
-    };
-  });
+  return cachedRead(
+    `root:${vaultAddress.toLowerCase()}:${cycleId}`,
+    async () => {
+      const view = toV13CycleView(
+        (await client.readContract({
+          address: vaultAddress,
+          abi: VAULT_V13_ABI,
+          functionName: "cycleV13",
+          args: [cycleId],
+        })) as readonly unknown[],
+      );
+      const [raiseCycleId, cycle] = await Promise.all([
+        client.readContract({
+          address: vaultAddress,
+          abi: VAULT_V13_ABI,
+          functionName: "raiseCycleId",
+          args: [],
+        }),
+        client.readContract({
+          address: vaultAddress,
+          abi: VAULT_V13_ABI,
+          functionName: "getCycle",
+          args: [cycleId],
+        }),
+      ]);
+      // raiseCycleId is set when the first cycle locks; until then the open cycle is the raise.
+      const raiseId = BigInt(raiseCycleId as bigint);
+      const isExpansion = raiseId !== 0n && cycleId !== raiseId;
+      const openedAt = BigInt(
+        (cycle as { openedAt: bigint | number }).openedAt ?? 0,
+      );
+      const activatesAt = Number(view.rootActivatesAt);
+      return {
+        cycleId: cycleId.toString(),
+        rootActivatesAt: activatesAt,
+        rootApproved: view.rootApproved,
+        rootCancelled: view.rootCancelled,
+        rootPending:
+          activatesAt > 0 && !view.rootCancelled && !v13RootOpen(view),
+        isExpansion,
+        expansionEarliestCloseAt:
+          isExpansion && openedAt > 0n
+            ? Number(openedAt + V13_MIN_EXPANSION_WINDOW_SEC)
+            : 0,
+      };
+    },
+  );
 }
 
 /** A V13 distribution's timing, for the proposal page. */
@@ -512,22 +679,30 @@ export interface V13DistributionTiming {
 export async function readV13DistributionTiming(
   client: V13ReadClient,
   vaultAddress: string,
-  distributionId: bigint
+  distributionId: bigint,
 ): Promise<V13DistributionTiming> {
-  return cachedRead(`dist:${vaultAddress.toLowerCase()}:${distributionId}`, async () => {
-    const d = (await client.readContract({
-      address: vaultAddress,
-      abi: VAULT_V13_ABI,
-      functionName: 'getDistribution',
-      args: [distributionId],
-    })) as { activatesAt: bigint; deadline: bigint; approved: boolean; cancelled: boolean };
-    const activatesAt = Number(d.activatesAt);
-    return {
-      activatesAt,
-      deadline: Number(d.deadline),
-      approved: d.approved,
-      cancelled: d.cancelled,
-      pending: !d.cancelled && !d.approved && activatesAt * 1000 > Date.now(),
-    };
-  });
+  return cachedRead(
+    `dist:${vaultAddress.toLowerCase()}:${distributionId}`,
+    async () => {
+      const d = (await client.readContract({
+        address: vaultAddress,
+        abi: VAULT_V13_ABI,
+        functionName: "getDistribution",
+        args: [distributionId],
+      })) as {
+        activatesAt: bigint;
+        deadline: bigint;
+        approved: boolean;
+        cancelled: boolean;
+      };
+      const activatesAt = Number(d.activatesAt);
+      return {
+        activatesAt,
+        deadline: Number(d.deadline),
+        approved: d.approved,
+        cancelled: d.cancelled,
+        pending: !d.cancelled && !d.approved && activatesAt * 1000 > Date.now(),
+      };
+    },
+  );
 }
