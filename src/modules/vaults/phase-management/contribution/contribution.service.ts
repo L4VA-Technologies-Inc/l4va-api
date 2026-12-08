@@ -205,7 +205,7 @@ export class ContributionService {
 
       if (vaultWithWhitelist?.contributor_whitelist?.length > 0) {
         const isWhitelisted = vaultWithWhitelist.contributor_whitelist.some(
-          entry => entry.wallet_address === user.address
+          entry => entry.wallet_address?.toLowerCase() === user.address?.toLowerCase()
         );
         if (!isWhitelisted) {
           throw new BadRequestException('User is not in contributor whitelist');

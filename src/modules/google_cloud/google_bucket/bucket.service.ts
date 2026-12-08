@@ -15,6 +15,7 @@ import { v4 as uuid } from 'uuid';
 
 import { UploadImageDto, ImageResizeMap } from './dto/bucket.dto';
 
+import { ipfsGatewayUrl } from '@/common/cardano/ipfs-gateway';
 import { FileEntity } from '@/database/file.entity';
 
 @Injectable()
@@ -456,7 +457,7 @@ export class GoogleCloudStorageService {
 
         objectId = cid;
 
-        const fetchUrl = imageUrl.startsWith('ipfs://') ? `https://ipfs.blockfrost.dev/ipfs/${cid}` : imageUrl;
+        const fetchUrl = imageUrl.startsWith('ipfs://') ? ipfsGatewayUrl(cid) : imageUrl;
 
         const response = await this.httpService.axiosRef.get<ArrayBuffer>(fetchUrl, {
           responseType: 'arraybuffer',

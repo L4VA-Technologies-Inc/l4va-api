@@ -14,6 +14,7 @@ import { BlockchainService } from '../vaults/processing-tx/onchain/blockchain.se
 import { MissingUtxoException } from '../vaults/processing-tx/onchain/exceptions/utxo-missing.exception';
 import { getAddressFromHash, getUtxosExtract } from '../vaults/processing-tx/onchain/utils/lib';
 
+import { cardanoApiBaseUrl, createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { Claim } from '@/database/claim.entity';
 import { Transaction } from '@/database/transaction.entity';
 import { Vault } from '@/database/vault.entity';
@@ -135,9 +136,7 @@ export class VyfiService {
     this.poolAddress = this.configService.get<string>('POOL_ADDRESS');
     this.isMainnet = this.configService.get<string>('CARDANO_NETWORK') === 'mainnet';
     this.networkId = Number(this.configService.get<string>('NETWORK_ID')) || 0;
-    this.blockfrost = new BlockFrostAPI({
-      projectId: this.configService.get<string>('BLOCKFROST_API_KEY'),
-    });
+    this.blockfrost = createBlockfrostApi(this.configService);
 
     // Warn if POOL_ADDRESS is not configured (required for LP creation)
     if (!this.poolAddress) {
@@ -488,7 +487,7 @@ export class VyfiService {
 
     const lucid = await Lucid(
       new Blockfrost(
-        `https://cardano-${network.toLowerCase()}.blockfrost.io/api/v0`,
+        cardanoApiBaseUrl(network, this.configService.get<string>('CARDANO_API_URL')),
         this.configService.get<string>('BLOCKFROST_API_KEY')
       ),
       network
@@ -772,7 +771,7 @@ export class VyfiService {
 
     const lucid = await Lucid(
       new Blockfrost(
-        `https://cardano-${network.toLowerCase()}.blockfrost.io/api/v0`,
+        cardanoApiBaseUrl(network, this.configService.get<string>('CARDANO_API_URL')),
         this.configService.get<string>('BLOCKFROST_API_KEY')
       ),
       network
@@ -863,7 +862,7 @@ export class VyfiService {
 
     const lucid = await Lucid(
       new Blockfrost(
-        `https://cardano-${network.toLowerCase()}.blockfrost.io/api/v0`,
+        cardanoApiBaseUrl(network, this.configService.get<string>('CARDANO_API_URL')),
         this.configService.get<string>('BLOCKFROST_API_KEY')
       ),
       network
@@ -1317,7 +1316,7 @@ export class VyfiService {
 
     const lucid = await Lucid(
       new Blockfrost(
-        `https://cardano-${network.toLowerCase()}.blockfrost.io/api/v0`,
+        cardanoApiBaseUrl(network, this.configService.get<string>('CARDANO_API_URL')),
         this.configService.get<string>('BLOCKFROST_API_KEY')
       ),
       network

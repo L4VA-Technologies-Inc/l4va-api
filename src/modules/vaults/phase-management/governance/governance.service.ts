@@ -15,7 +15,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { plainToInstance } from 'class-transformer';
 import NodeCache from 'node-cache';
 import { Brackets, In, IsNull, Not, Repository } from 'typeorm';
-import { parseAbi, formatUnits } from 'viem';
+import { parseAbi, formatEther, formatUnits } from 'viem';
 
 import { TransactionsService } from '../../processing-tx/offchain-tx/transactions.service';
 import { BlockchainService } from '../../processing-tx/onchain/blockchain.service';
@@ -38,6 +38,8 @@ import { SnapshotService } from './snapshot.service';
 import { VoteCountingService } from './vote-counting.service';
 import { totalVotingPower as snapshotVotingPower, votingBalances } from './voting-power.util';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
+import { ipfsGatewayUrl } from '@/common/cardano/ipfs-gateway';
 import { MIN_LP_LIQUIDITY_FOR_MARKET_EXPANSION } from '@/constants/expansion.constants';
 import { Asset } from '@/database/asset.entity';
 import { AssetsWhitelistEntity } from '@/database/assetsWhitelist.entity';
@@ -47,6 +49,7 @@ import { Snapshot } from '@/database/snapshot.entity';
 import { TokenVerification } from '@/database/token-verification.entity';
 import { Transaction } from '@/database/transaction.entity';
 import { User } from '@/database/user.entity';
+import { ExpansionScheduleStatus, VaultExpansionSchedule } from '@/database/vault-expansion-schedule.entity';
 import { Vault } from '@/database/vault.entity';
 import { Vote } from '@/database/vote.entity';
 import { DexHunterPricingService } from '@/modules/dexhunter/dexhunter-pricing.service';
@@ -221,9 +224,7 @@ export class GovernanceService {
     this.poolAddress = this.configService.get<string>('POOL_ADDRESS');
     this.adminAddress = this.configService.get<string>('ADMIN_ADDRESS');
 
-    this.blockfrost = new BlockFrostAPI({
-      projectId: this.configService.get<string>('BLOCKFROST_API_KEY'),
-    });
+    this.blockfrost = createBlockfrostApi(this.configService);
     this.votingPowerCache = new NodeCache({
       stdTTL: this.CACHE_TTL.VOTING_POWER,
       checkperiod: 120,
@@ -422,6 +423,10 @@ export class GovernanceService {
               try {
                 await this.blockfrost.assetsById(assetId);
               } catch (assetError) {
+                // Only a real 404 means the asset is missing; 429/5xx must not be reported as "not found".
+                if (assetError?.status_code !== 404 && !assetError?.message?.includes('not been found')) {
+                  throw assetError;
+                }
                 this.logger.error(`Asset ${assetId} does not exist on blockchain: ${assetError.message}`);
                 throw new NotFoundException(
                   `Asset ${assetId} not found on blockchain. Check policy ID and asset name.`
@@ -2179,8 +2184,15 @@ export class GovernanceService {
         }
 
         // Validate price type
-        if (!acquireExpansionPriceType || !['limit', 'market'].includes(acquireExpansionPriceType)) {
-          throw new BadRequestException('Price type must be either "limit" or "market"');
+        if (!acquireExpansionPriceType || !['limit', 'market', 'nav'].includes(acquireExpansionPriceType)) {
+          throw new BadRequestException('Price type must be "limit", "market" or "nav"');
+        }
+        // NAV pricing reads the index basket at close: Robinhood index vaults only.
+        if (
+          acquireExpansionPriceType === 'nav' &&
+          (vault.chain_type !== ChainType.robinhood || vault.vault_archetype !== VaultArchetype.index_weighted)
+        ) {
+          throw new BadRequestException('NAV pricing is only available for Robinhood index vaults.');
         }
 
         // ── EVM acquire expansion ─────────────────────────────────────────────
@@ -2238,6 +2250,42 @@ export class GovernanceService {
               );
             }
           }
+          // Every round of a series reads the latest executed acquire-expansion proposal, so a
+          // one-off expansion during a series would change the terms of the rounds after it.
+          const activeSeries = await this.findActiveExpansionSchedule(vaultId);
+          if (activeSeries) {
+            throw new BadRequestException(
+              'This vault has a recurring expansion running. Stop it with a "Stop recurring expansion" proposal first.'
+            );
+          }
+          if (acquireExpansionPriceType === 'nav') {
+            // VT is sized at close; a round that raised more than the expansion cap allows would
+            // be clamped and buyers would overpay. A maximum, checked against today's NAV with a
+            // margin, keeps every round inside the cap.
+            if (acquireExpansionNoMax || !acquireExpansionMaxAda) {
+              throw new BadRequestException('NAV pricing needs a maximum ETH per round.');
+            }
+            const maxRaiseWei = await this.indexVaultService.maxNavRaiseWei(
+              await this.indexVaultService.requireIndexVault(vaultId),
+              8_000
+            );
+            const maxWei = BigInt(Math.round(acquireExpansionMaxAda)) * 10n ** 12n;
+            if (maxWei > maxRaiseWei) {
+              throw new BadRequestException(
+                `One round can raise at most about ${formatEther(maxRaiseWei)} ETH at the vault's current value. ` +
+                  'Lower the maximum.'
+              );
+            }
+          }
+          const recurring = createProposalReq.acquireExpansionRecurring;
+          if (recurring) {
+            if (acquireExpansionPriceType !== 'nav') {
+              throw new BadRequestException('A recurring expansion must use NAV pricing.');
+            }
+            if (recurring.intervalHours * 3_600_000 < acquireExpansionDuration) {
+              throw new BadRequestException('The time between rounds cannot be shorter than one round.');
+            }
+          }
           proposal.metadata.acquireExpansion = {
             duration: acquireExpansionNoLimit ? undefined : acquireExpansionDuration,
             noLimit: acquireExpansionNoLimit || false,
@@ -2246,6 +2294,9 @@ export class GovernanceService {
             priceType: acquireExpansionPriceType,
             limitPrice: acquireExpansionPriceType === 'limit' ? acquireExpansionLimitPrice : undefined,
             currentAdaRaised: 0,
+            ...(recurring
+              ? { recurring: { intervalHours: recurring.intervalHours, maxRounds: recurring.maxRounds ?? null } }
+              : {}),
           };
           break;
         }
@@ -2389,6 +2440,18 @@ export class GovernanceService {
           };
         }
 
+        break;
+      }
+
+      case ProposalType.STOP_RECURRING_EXPANSION: {
+        if (vault.chain_type !== ChainType.robinhood) {
+          throw new BadRequestException('Recurring expansions exist only on Robinhood vaults');
+        }
+        const series = await this.findActiveExpansionSchedule(vaultId);
+        if (!series) {
+          throw new BadRequestException('This vault has no recurring expansion to stop.');
+        }
+        proposal.metadata.stopRecurringExpansion = { scheduleId: series.id };
         break;
       }
 
@@ -2617,6 +2680,7 @@ export class GovernanceService {
     // The list must show the same "you voted" state as the detail view, which matches votes by
     // the user's address. One query for the whole page instead of one per proposal.
     const userVotes = new Map<string, VoteType>();
+    const snapshotsWithPower = new Set<string>();
     if (userId && proposals.length) {
       const user = await this.userRepository.findOne({
         where: { id: userId },
@@ -2635,6 +2699,35 @@ export class GovernanceService {
           })
           .getRawMany<{ proposalId: string; vote: VoteType }>();
         rows.forEach(row => userVotes.set(row.proposalId, row.vote));
+
+        // Snapshots where this user has voting power (same rule as the detail view's canVote:
+        // address + LP balances, keys compared lowercased). Computed in Postgres so the balance
+        // JSON never leaves the DB. Only active proposals the user hasn't voted on need it.
+        const activeSnapshotIds = [
+          ...new Set(
+            proposals
+              .filter(p => p.status === ProposalStatus.ACTIVE && !userVotes.has(p.id) && p.snapshotId)
+              .map(p => p.snapshotId)
+          ),
+        ];
+        if (activeSnapshotIds.length) {
+          const powerOf = (column: string): string =>
+            `COALESCE(CASE WHEN jsonb_typeof(${column}) = 'object' ` +
+            `THEN (SELECT SUM(e.value::numeric) FROM jsonb_each_text(${column}) e WHERE LOWER(e.key) = :addr) END, 0)`;
+          try {
+            const powerRows = await this.snapshotRepository
+              .createQueryBuilder('s')
+              .select('s.id', 'id')
+              .where('s.id IN (:...ids)', { ids: activeSnapshotIds })
+              .andWhere(`(${powerOf('s.address_balances')} + ${powerOf('s.lp_balances')}) > 0`, {
+                addr: this.normalizeAddress(user.address).toLowerCase(),
+              })
+              .getRawMany<{ id: string }>();
+            powerRows.forEach(row => snapshotsWithPower.add(row.id));
+          } catch (error) {
+            this.logger.warn(`Proposal list voting-power lookup failed: ${(error as Error)?.message}`);
+          }
+        }
       }
     }
 
@@ -2659,6 +2752,12 @@ export class GovernanceService {
           endDate: proposal.endDate ? proposal.endDate.toISOString() : null,
           abstain: proposal.abstain,
           selectedVote: userVotes.get(proposal.id) ?? null,
+          // Same meaning as the detail view: active, not voted yet, and voting power at the snapshot.
+          canVote:
+            proposal.status === ProposalStatus.ACTIVE &&
+            (!proposal.endDate || new Date() <= proposal.endDate) &&
+            !userVotes.has(proposal.id) &&
+            snapshotsWithPower.has(proposal.snapshotId),
           executionError: proposal.metadata?.executionError?.userFriendlyMessage
             ? proposal.metadata.executionError.userFriendlyMessage
             : proposal.metadata?.executionError?.message,
@@ -3038,7 +3137,7 @@ export class GovernanceService {
         }
 
         const cleanId = action.nftSnapshot?.image?.split('/').pop()?.split('?')[0];
-        const assetImg = cleanId ? `https://ipfs.blockfrost.dev/ipfs/${cleanId}` : undefined;
+        const assetImg = cleanId ? ipfsGatewayUrl(cleanId) : undefined;
 
         return {
           ...action,
@@ -3514,14 +3613,14 @@ export class GovernanceService {
       throw new BadRequestException('transaction is required to pay the governance fee for a Cardano vault');
     }
 
-    // Use originalStartDate from metadata (user's intended start date)
+    // Voting starts at the user's intended start date, or at payment if that date has passed:
+    // a late payment must not eat into the voting duration the proposal was created with.
     const now = new Date();
-    const startDate = new Date(pendingPayment.originalStartDate);
+    const intendedStart = new Date(pendingPayment.originalStartDate);
+    const startDate = intendedStart > now ? intendedStart : now;
     const endDate = new Date(startDate.getTime() + pendingPayment.duration);
 
-    // Update proposal status based on originalStartDate
-    // If originalStartDate is in the past or now, proposal is ACTIVE
-    // If originalStartDate is in the future, proposal is UPCOMING
+    // Future start → UPCOMING; otherwise voting is open from now → ACTIVE
     if (now >= startDate) {
       proposal.status = ProposalStatus.ACTIVE;
     } else {
@@ -3680,6 +3779,12 @@ export class GovernanceService {
    * once its payment window has passed, so an abandoned draft cannot freeze
    * re-weights for the vault forever.
    */
+  private async findActiveExpansionSchedule(vaultId: string): Promise<VaultExpansionSchedule | null> {
+    return this.proposalRepository.manager.getRepository(VaultExpansionSchedule).findOne({
+      where: { vaultId, status: In([ExpansionScheduleStatus.active, ExpansionScheduleStatus.paused]) },
+    });
+  }
+
   private async findOpenReweight(vaultId: string): Promise<Proposal | null> {
     const open = await this.proposalRepository.find({
       where: {

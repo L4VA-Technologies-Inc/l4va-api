@@ -40,14 +40,21 @@ import { EvmCycleCloseService } from '@/modules/vaults/processing-tx/onchain/evm
 import { EvmFeeWithdrawService } from '@/modules/vaults/processing-tx/onchain/evm-fee-withdraw.service';
 import { EvmLiquidityService } from '@/modules/vaults/processing-tx/onchain/evm-liquidity.service';
 import {
+  ContributionValueMap,
   EvmLockTimePricingService,
   MissingPriceError,
 } from '@/modules/vaults/processing-tx/onchain/evm-lock-time-pricing.service';
 import { EvmLpExitService } from '@/modules/vaults/processing-tx/onchain/evm-lp-exit.service';
 import { EvmRefundOrchestrator } from '@/modules/vaults/processing-tx/onchain/evm-refund-orchestrator.service';
 import { EvmTerminationService } from '@/modules/vaults/processing-tx/onchain/evm-termination.service';
-import { v13ExpansionEarliestClose } from '@/modules/vaults/processing-tx/onchain/evm-v13';
+import {
+  toV13CycleView,
+  type V13CycleView,
+  v13ExpansionEarliestClose,
+  VAULT_V13_ABI,
+} from '@/modules/vaults/processing-tx/onchain/evm-v13';
 import { MetadataRegistryApiService } from '@/modules/vaults/processing-tx/onchain/metadata-register.service';
+import { ProtocolFeeType } from '@/modules/vaults/processing-tx/onchain/protocol-fee-config.abi';
 import { VaultManagingService } from '@/modules/vaults/processing-tx/onchain/vault-managing.service';
 import { EvmCycleStatus, VAULT_ABI } from '@/modules/vaults/processing-tx/onchain/vault.abi';
 import { TreasuryWalletService } from '@/modules/vaults/treasure/treasure-wallet.service';
@@ -120,6 +127,69 @@ export class LifecycleService {
     private readonly evmLpExitService: EvmLpExitService,
     private readonly evmV13LpSaleService: EvmV13LpSaleService
   ) {}
+
+  /**
+   * NAV pricing for a Robinhood index-vault acquire expansion: buyers get VT at the vault's
+   * pre-money NAV per VT, so holders are not diluted. Net of the protocol contribution fee (the
+   * contract keeps it), and never above the cycle's VT room — a root over it makes closeCycle
+   * revert. If the room clamps the round, the extra ETH stays in the vault (holders gain).
+   * Throws on any failed read; the snapshot cron retries on the next tick.
+   */
+  private async navAcquireExpansionOverride(
+    vaultId: string,
+    cycleId: bigint,
+    contributionValues: ContributionValueMap
+  ): Promise<Map<string, bigint>> {
+    const vault = await this.vaultRepository.findOneOrFail({
+      where: { id: vaultId },
+    });
+    if (vault.vault_archetype !== VaultArchetype.index_weighted) {
+      throw new Error(`NAV pricing is only available for index vaults (vault ${vault.id})`);
+    }
+    const vaultAddress = vault.contract_address as `0x${string}`;
+    const [{ navNative, vtOutstanding }, feeBps, rawCycle] = await Promise.all([
+      this.indexVaultService.readNavForPricing(vault),
+      this.evmContractReader.protocolFeeBps(vaultAddress, ProtocolFeeType.Contribution),
+      this.evmContractReader.publicClient.readContract({
+        address: vaultAddress,
+        abi: VAULT_V13_ABI,
+        functionName: 'cycleV13',
+        args: [cycleId],
+      }),
+    ]);
+    const cycleView: V13CycleView = toV13CycleView(rawCycle as readonly unknown[]);
+    if (navNative <= 0n || vtOutstanding <= 0n) {
+      throw new Error(`NAV pricing: vault ${vault.id} has nav=${navNative} vtOutstanding=${vtOutstanding}`);
+    }
+
+    const totalWei = [...contributionValues.values()].reduce<bigint>((sum, v) => sum + BigInt(v.valueNative), 0n);
+    const netWei = (totalWei * BigInt(10_000 - feeBps)) / 10_000n;
+    let totalVt: bigint = (netWei * vtOutstanding) / navNative;
+    const room: bigint = cycleView.vtCap > cycleView.fixedVtTotal ? cycleView.vtCap - cycleView.fixedVtTotal : 0n;
+    if (totalVt > room) {
+      this.logger.warn(
+        `NAV pricing: vault=${vault.id} cycle=${cycleId} VT ${totalVt} above cycle room ${room}; clamped`
+      );
+      totalVt = room;
+    }
+    // Zero VT for real contributions would reach EmptyAllocationError, which cancels the whole
+    // vault. Fail loudly instead and leave the cycle for an operator.
+    if (totalVt === 0n && netWei > 0n) {
+      throw new Error(`NAV pricing: vault ${vault.id} cycle ${cycleId} has no VT room for ${netWei} wei`);
+    }
+
+    // Native rows are split pro rata by ETH downstream; per-row values keep the same shares.
+    const override = new Map<string, bigint>();
+    if (totalWei === 0n) return override;
+    for (const [contribId, v] of contributionValues) {
+      override.set(contribId, (BigInt(v.valueNative) * totalVt) / totalWei);
+    }
+    this.logger.log(
+      `EVM acquire-expansion NAV override: vault=${vault.id} cycle=${cycleId} nav=${navNative} ` +
+        `vtOutstanding=${vtOutstanding} raisedWei=${totalWei} feeBps=${feeBps} totalVt=${totalVt}`
+    );
+    return override;
+  }
 
   @Cron(CronExpression.EVERY_MINUTE)
   async handleVaultLifecycleTransitions(): Promise<void> {
@@ -1149,6 +1219,7 @@ export class LifecycleService {
           await this.executePhaseTransition({
             vaultId: vault.id,
             newStatus: VaultStatus.failed,
+            newScStatus: SmartContractVaultStatus.CANCELLED,
             txHash: cancellationResponse.txHash,
             failureReason: VaultFailureReason.INSUFFICIENT_LP_LIQUIDITY,
             failureDetails: {
@@ -3108,6 +3179,8 @@ export class LifecycleService {
               `EVM acquire-expansion limit-price override: vault=${vault.id} limitPrice=${expCfg.limitPrice} contributions=${expansionVtOverride.size} ` +
                 `totalVt=${[...expansionVtOverride.values()].reduce((a, b) => a + b, 0n)} base units`
             );
+          } else if (expCfg?.priceType === 'nav') {
+            expansionVtOverride = await this.navAcquireExpansionOverride(vault.id, cycleId, pricing.contributionValues);
           }
         }
 

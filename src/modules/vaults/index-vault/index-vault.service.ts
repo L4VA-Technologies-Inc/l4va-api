@@ -44,6 +44,7 @@ import { EvmLiquidityService } from '@/modules/vaults/processing-tx/onchain/evm-
 import { EvmAssetKind } from '@/modules/vaults/processing-tx/onchain/evm-position.service';
 import { basketAssetCapFor, currentEvmVersionRef } from '@/modules/vaults/processing-tx/onchain/evm-protocol-versions';
 import { EvmSwapService, SwapNotBroadcastError } from '@/modules/vaults/processing-tx/onchain/evm-swap.service';
+import { VAULT_V13_ABI } from '@/modules/vaults/processing-tx/onchain/evm-v13';
 import { VAULT_ABI } from '@/modules/vaults/processing-tx/onchain/vault.abi';
 import {
   INDEX_DEFAULT_DRIFT_TOLERANCE_BPS,
@@ -95,6 +96,7 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, index: nu
 }
 /** Statuses in which an index vault holds its basket. */
 const ERC20_BALANCE_ABI = parseAbi(['function balanceOf(address) view returns (uint256)']);
+const ERC20_SUPPLY_ABI = parseAbi(['function totalSupply() view returns (uint256)']);
 
 const HOLDING_STATUSES = [
   VaultStatus.locked,
@@ -798,6 +800,78 @@ export class IndexVaultService implements OnApplicationBootstrap {
     const run = this.loadPortfolio(vault).finally(() => this.portfolioInFlight.delete(vault.id));
     this.portfolioInFlight.set(vault.id, run);
     return run;
+  }
+
+  /**
+   * Pre-money NAV for pricing an acquire-expansion round, read fresh (no cache) and strict: any
+   * failed read throws, because a NAV that is too low would sell VT cheap and dilute holders.
+   *
+   * - `navNative`: free native + basket + LP value. Free native already excludes the open cycle's
+   *   refundable ETH, fees and every reserved liability, so it is the value before this round.
+   * - `vtOutstanding`: VT supply + VT owed by roots not yet claimed (their ETH is already in the
+   *   vault), minus VT the vault holds itself (not a holder claim; its value is not in the NAV).
+   */
+  async readNavForPricing(vault: Vault): Promise<{ navNative: bigint; vtOutstanding: bigint }> {
+    const targets = vault.index_config?.targets ?? [];
+    const vaultAddress = vault.contract_address as Address;
+    const client = this.contractReader.publicClient;
+    const [state, lp, vaultToken, outstandingClaimVt] = await Promise.all([
+      this.readState(
+        vault,
+        targets.map(t => t.assetAddress as Address)
+      ),
+      this.liquidityService.getVaultLp(vault.id),
+      client.readContract({
+        address: vaultAddress,
+        abi: VAULT_ABI,
+        functionName: 'vaultToken',
+      }) as Promise<Address>,
+      client.readContract({
+        address: vaultAddress,
+        abi: VAULT_ABI,
+        functionName: 'totalOutstandingClaimVt',
+      }) as Promise<bigint>,
+    ]);
+    const [totalSupply, ownVt] = (await Promise.all([
+      client.readContract({
+        address: vaultToken,
+        abi: ERC20_SUPPLY_ABI,
+        functionName: 'totalSupply',
+      }),
+      client.readContract({
+        address: vaultToken,
+        abi: ERC20_BALANCE_ABI,
+        functionName: 'balanceOf',
+        args: [vaultAddress],
+      }),
+    ])) as [bigint, bigint];
+
+    const lpValue = lp?.lpToken && lp.vaultValueNative ? BigInt(lp.vaultValueNative) : 0n;
+    const navNative = state.nativeAvailable + state.holdings.reduce((sum, h) => sum + h.valueNative, 0n) + lpValue;
+    const supplyPlusOwed = totalSupply + outstandingClaimVt;
+    const vtOutstanding = supplyPlusOwed > ownVt ? supplyPlusOwed - ownVt : 0n;
+    return { navNative, vtOutstanding };
+  }
+
+  /**
+   * The most ETH one NAV-priced round can take without its VT going over the expansion cap
+   * (`maxExpansionBps` of supply + owed VT, as the contract sizes it at open), at today's NAV.
+   * `marginBps` leaves room for the NAV moving before close (8000 = 80% of the exact figure).
+   * 0 when the vault cannot expand or has no value yet.
+   */
+  async maxNavRaiseWei(vault: Vault, marginBps: number): Promise<bigint> {
+    const vaultAddress = vault.contract_address as Address;
+    const [{ navNative, vtOutstanding }, economics] = await Promise.all([
+      this.readNavForPricing(vault),
+      this.contractReader.publicClient.readContract({
+        address: vaultAddress,
+        abi: VAULT_V13_ABI,
+        functionName: 'economics',
+      }) as Promise<{ maxExpansionBps: number }>,
+    ]);
+    if (navNative === 0n || vtOutstanding === 0n) return 0n;
+    const capVt = (vtOutstanding * BigInt(economics.maxExpansionBps)) / 10_000n;
+    return (((capVt * navNative) / vtOutstanding) * BigInt(marginBps)) / 10_000n;
   }
 
   private async loadPortfolio(vault: Vault): Promise<IndexPortfolio> {

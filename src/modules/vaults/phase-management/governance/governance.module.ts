@@ -20,6 +20,7 @@ import { GovernanceController } from './governance.controller';
 import GovernanceService from './governance.service';
 import { ProposalHealthService } from './proposal-health.service';
 import { ProposalSchedulerService } from './proposal-scheduler.service';
+import { RecurringExpansionService } from './recurring-expansion.service';
 import { SnapshotModule } from './snapshot.module';
 import { TerminationController } from './termination.controller';
 import { TerminationService } from './termination.service';
@@ -34,6 +35,7 @@ import { Snapshot } from '@/database/snapshot.entity';
 import { TokenVerification } from '@/database/token-verification.entity';
 import { Transaction } from '@/database/transaction.entity';
 import { User } from '@/database/user.entity';
+import { VaultExpansionSchedule } from '@/database/vault-expansion-schedule.entity';
 import { Vault } from '@/database/vault.entity';
 import { VaultTreasuryWallet } from '@/database/vaultTreasuryWallet.entity';
 import { Vote } from '@/database/vote.entity';
@@ -52,6 +54,7 @@ import { WayUpModule } from '@/modules/wayup/wayup.module';
 @Module({
   imports: [
     TypeOrmModule.forFeature([
+      VaultExpansionSchedule,
       Vault,
       Asset,
       Snapshot,
@@ -87,6 +90,7 @@ import { WayUpModule } from '@/modules/wayup/wayup.module';
     GovernanceFeeService,
     GovernanceExecutionService,
     EvmGovernanceExecutionService,
+    RecurringExpansionService,
     EvmSnapshotService,
     EvmLpVotingService,
     EvmDistributionService,

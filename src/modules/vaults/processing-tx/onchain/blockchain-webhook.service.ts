@@ -117,7 +117,25 @@ export class BlockchainWebhookService {
    */
   private async processTransaction({ tx }: BlockfrostTransactionEvent): Promise<string> {
     const internalStatus = this.determineInternalTransactionStatus(tx);
-    return this.applyTransactionStatus(tx.hash, tx.index, internalStatus);
+    return this.applyTransactionStatus(tx.hash, tx.index, internalStatus, { onlyOnChange: true });
+  }
+
+  /**
+   * Polling path for Cardano (replaces the Blockfrost webhook): apply a tx fetched from the
+   * Blockfrost-compatible API (`txs(hash)`). Only final states (in a block) are applied, so a tx
+   * not yet in a block stays `submitted` and is polled again.
+   */
+  async applyCardanoTransaction(tx: {
+    hash: string;
+    index: number;
+    block?: string | null;
+    block_height?: number | null;
+    valid_contract?: boolean;
+  }): Promise<string | null> {
+    if (!tx.block || !tx.block_height) return null;
+    const status = this.determineInternalTransactionStatus(tx as unknown as BlockfrostTransaction);
+    if (status !== TransactionStatus.confirmed && status !== TransactionStatus.failed) return null;
+    return this.applyTransactionStatus(tx.hash, tx.index, status, { onlyOnChange: true });
   }
 
   /**
@@ -131,15 +149,20 @@ export class BlockchainWebhookService {
    * @param txHash On-chain transaction hash
    * @param txIndex Transaction index within its block
    * @param internalStatus Resolved internal transaction status
-   * @returns Updated local transaction id, or null if no matching transaction
+   * @param opts.onlyOnChange Cardano paths (webhook + poller, which can race each other or another
+   *   replica): flip the status atomically and skip side effects when it already had this status.
+   * @returns Updated local transaction id, or null if no matching transaction (or nothing changed)
    */
   async applyTransactionStatus(
     txHash: string,
     txIndex: number,
-    internalStatus: TransactionStatus
+    internalStatus: TransactionStatus,
+    opts: { onlyOnChange?: boolean } = {}
   ): Promise<string | null> {
     try {
-      const transaction = await this.transactionsService.updateTransactionStatusByHash(txHash, txIndex, internalStatus);
+      const transaction = opts.onlyOnChange
+        ? await this.transactionsService.transitionStatusByHash(txHash, txIndex, internalStatus)
+        : await this.transactionsService.updateTransactionStatusByHash(txHash, txIndex, internalStatus);
 
       if (!transaction) {
         return null;

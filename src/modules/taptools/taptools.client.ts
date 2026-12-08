@@ -6,6 +6,7 @@ import NodeCache from 'node-cache';
 
 import { TapToolsTokenPoolDto } from './interfaces/taptools.interface';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { DexHunterPricingClient } from '@/modules/dexhunter/dexhunter-pricing.client';
 import { MarketOhlcvSeries } from '@/modules/market/dto/market-ohlcv.dto';
 import { NexusClient } from '@/modules/nexus/nexus.client';
@@ -130,9 +131,7 @@ export class TapToolsClient {
     @Inject(REDIS_CLIENT) private readonly redis: Redis
   ) {
     this.isMainnet = this.configService.get<string>('CARDANO_NETWORK') === 'mainnet';
-    this.blockfrost = new BlockFrostAPI({
-      projectId: this.configService.get<string>('BLOCKFROST_API_KEY'),
-    });
+    this.blockfrost = createBlockfrostApi(this.configService);
     this.dexHunterBaseUrl = this.configService.get<string>('DEXHUNTER_BASE_URL') || 'https://api.dexhunter.io';
     this.dexHunterApiKey = this.configService.get<string>('DEXHUNTER_API_KEY') || '';
     this.minswapBaseUrl = 'https://api-mainnet-prod.minswap.org';

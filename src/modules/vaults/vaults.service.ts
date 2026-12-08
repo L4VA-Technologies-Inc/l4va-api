@@ -1,11 +1,18 @@
 import { randomBytes } from 'crypto';
 
-import { BadRequestException, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { instanceToPlain, plainToInstance } from 'class-transformer';
 import * as csv from 'csv-parse';
-import { Brackets, In, Not, Repository } from 'typeorm';
+import { Brackets, FindOperator, In, Not, Raw, Repository } from 'typeorm';
 import { keccak256, encodePacked, formatEther, parseEther, createPublicClient, parseAbi, type Address } from 'viem';
 
 import { DexHunterService } from '../dexhunter/dexhunter.service';
@@ -81,6 +88,7 @@ import { TagEntity } from '@/database/tag.entity';
 import { TokenVerification, VerificationPlatform } from '@/database/token-verification.entity';
 import { Transaction } from '@/database/transaction.entity';
 import { User } from '@/database/user.entity';
+import { ExpansionScheduleStatus, VaultExpansionSchedule } from '@/database/vault-expansion-schedule.entity';
 import { Vault } from '@/database/vault.entity';
 import { transformToSnakeCase } from '@/helpers';
 import {
@@ -109,6 +117,10 @@ import {
   SmartContractVaultStatus,
   ChainType,
 } from '@/types/vault.types';
+
+/** Case-insensitive match for whitelist wallet addresses: EVM addresses arrive checksummed or lowercase. */
+const sameAddress = (address: string): FindOperator<string> =>
+  Raw(alias => `LOWER(${alias}) = LOWER(:address)`, { address });
 
 /**
  * VaultsService
@@ -1262,6 +1274,37 @@ export class VaultsService {
    * @param userId - (Optional) User ID for access control
    * @returns Full vault response
    */
+  /**
+   * A private vault is shown only to a signed-in user who is part of it: the owner, a wallet on
+   * its contributor or acquirer whitelist, or a holder (contributed assets, VT or LP in a snapshot).
+   */
+  private async assertPrivateVaultAccess(vault: Vault, userId?: string): Promise<void> {
+    if (vault.privacy !== VaultPrivacy.private) return;
+    if (!userId) throw new UnauthorizedException('Sign in to view this private vault');
+
+    const ownerId = typeof vault.owner === 'string' ? vault.owner : vault.owner?.id;
+    if (ownerId === userId) return;
+
+    const user = await this.usersRepository.findOne({ where: { id: userId }, select: ['id', 'address'] });
+    if (user?.address) {
+      const where = { vault: { id: vault.id }, wallet_address: sameAddress(user.address) };
+      const [isContributor, isAcquirer] = await Promise.all([
+        this.contributorWhitelistRepository.exists({ where }),
+        this.acquirerWhitelistRepository.exists({ where }),
+      ]);
+      if (isContributor || isAcquirer) return;
+    }
+
+    const isMember = await this.vaultsRepository
+      .createQueryBuilder('vault')
+      .where('vault.id = :vaultId', { vaultId: vault.id })
+      .andWhere(userVaultMembership(userId, user?.address))
+      .getExists();
+    if (isMember) return;
+
+    throw new ForbiddenException('This vault is private');
+  }
+
   async getVaultById(vaultId: string, userId?: string): Promise<VaultFullResponse> {
     const vault = await this.vaultsRepository.findOne({
       where: { id: vaultId, deleted: false, vault_status: Not(VaultStatus.draft) },
@@ -1281,6 +1324,8 @@ export class VaultsService {
     if (!vault) {
       throw new BadRequestException('Vault not found');
     }
+
+    await this.assertPrivateVaultAccess(vault, userId);
 
     // Load only necessary fields from whitelists
     const [assetsWhitelist, acquirerWhitelist] = await Promise.all([
@@ -1404,7 +1449,7 @@ export class VaultsService {
     let acquireExpansionCurrentAdaLovelace: number | undefined;
     let acquireExpansionMaxAdaLovelace: number | undefined;
     let acquireExpansionNoMax: boolean | undefined;
-    let acquireExpansionPriceType: 'limit' | 'market' | undefined;
+    let acquireExpansionPriceType: 'limit' | 'market' | 'nav' | undefined;
     let acquireExpansionLimitPrice: number | undefined;
     let acquireExpansionMarketPrice: number | undefined;
 
@@ -1536,6 +1581,9 @@ export class VaultsService {
         acquireExpansionMarketPrice = config.marketPriceSnapshot;
       }
     }
+
+    const expansionSchedule =
+      vault.chain_type === ChainType.robinhood ? await this.expansionScheduleView(vault.id) : null;
 
     const rawStats = await this.transactionRepository
       .createQueryBuilder('transaction')
@@ -1725,6 +1773,7 @@ export class VaultsService {
       acquireExpansionPriceType,
       acquireExpansionLimitPrice,
       acquireExpansionMarketPrice,
+      expansionSchedule,
       // Protocol fees
       // Per-asset rate: total fee = assetCount × protocolFeePerAssetLovelace
       protocolFeePerAssetLovelace: this.systemSettingsService.protocolFeePerAsset,
@@ -1779,13 +1828,13 @@ export class VaultsService {
       if (user) {
         if (!semiPrivateContribOpen) {
           isWhitelistedContributor = await this.contributorWhitelistRepository.exists({
-            where: { vault: { id: vaultId }, wallet_address: user.address },
+            where: { vault: { id: vaultId }, wallet_address: sameAddress(user.address) },
           });
         }
 
         if (!semiPrivateAcquireOpen) {
           isWhitelistedAcquirer = await this.acquirerWhitelistRepository.exists({
-            where: { vault: { id: vaultId }, wallet_address: user.address },
+            where: { vault: { id: vaultId }, wallet_address: sameAddress(user.address) },
           });
         }
       }
@@ -2053,7 +2102,7 @@ export class VaultsService {
                   AND vault.vault_status IN (:...contribStatuses)
                   AND (
                     NOT EXISTS (SELECT 1 FROM contributor_whitelist cw2 WHERE cw2.vault_id = vault.id)
-                    OR EXISTS (SELECT 1 FROM contributor_whitelist cw3 WHERE cw3.vault_id = vault.id AND cw3.wallet_address = :userWalletAddress)
+                    OR EXISTS (SELECT 1 FROM contributor_whitelist cw3 WHERE cw3.vault_id = vault.id AND LOWER(cw3.wallet_address) = LOWER(:userWalletAddress))
                   ))`,
                 {
                   semiPrivate: VaultPrivacy.semiPrivate,
@@ -2067,7 +2116,7 @@ export class VaultsService {
                   AND vault.vault_status IN (:...acquireStatuses)
                   AND (
                     NOT EXISTS (SELECT 1 FROM acquirer_whitelist aw2 WHERE aw2.vault_id = vault.id)
-                    OR EXISTS (SELECT 1 FROM acquirer_whitelist aw3 WHERE aw3.vault_id = vault.id AND aw3.wallet_address = :userWalletAddress)
+                    OR EXISTS (SELECT 1 FROM acquirer_whitelist aw3 WHERE aw3.vault_id = vault.id AND LOWER(aw3.wallet_address) = LOWER(:userWalletAddress))
                   ))`,
                 {
                   semiPrivate: VaultPrivacy.semiPrivate,
@@ -2084,11 +2133,11 @@ export class VaultsService {
               )
               // private vaults: user must be in contributor or acquirer whitelist
               .orWhere(
-                '(vault.privacy != :publicPrivacy AND vault.privacy != :semiPrivate AND EXISTS (SELECT 1 FROM contributor_whitelist cw WHERE cw.vault_id = vault.id AND cw.wallet_address = :userWalletAddress))',
+                '(vault.privacy != :publicPrivacy AND vault.privacy != :semiPrivate AND EXISTS (SELECT 1 FROM contributor_whitelist cw WHERE cw.vault_id = vault.id AND LOWER(cw.wallet_address) = LOWER(:userWalletAddress)))',
                 { publicPrivacy: VaultPrivacy.public, semiPrivate: VaultPrivacy.semiPrivate, userWalletAddress }
               )
               .orWhere(
-                '(vault.privacy != :publicPrivacy AND vault.privacy != :semiPrivate AND EXISTS (SELECT 1 FROM acquirer_whitelist aw WHERE aw.vault_id = vault.id AND aw.wallet_address = :userWalletAddress))',
+                '(vault.privacy != :publicPrivacy AND vault.privacy != :semiPrivate AND EXISTS (SELECT 1 FROM acquirer_whitelist aw WHERE aw.vault_id = vault.id AND LOWER(aw.wallet_address) = LOWER(:userWalletAddress)))',
                 { publicPrivacy: VaultPrivacy.public, semiPrivate: VaultPrivacy.semiPrivate, userWalletAddress }
               );
           })
@@ -3339,6 +3388,34 @@ export class VaultsService {
    * Cardano in lovelace; EVM raised = wei × 1e6 and max = ETH × 1e6 (the proposal form's scale).
    * On EVM the ETH values are the real amounts, so USD uses the ETH price and ADA is derived.
    */
+  /** The vault's recurring expansion for the vault page: the running one, else the last one. */
+  private async expansionScheduleView(vaultId: string): Promise<VaultFullResponse['expansionSchedule']> {
+    const schedule = await this.proposalRepository.manager.getRepository(VaultExpansionSchedule).findOne({
+      where: { vaultId },
+      order: { createdAt: 'DESC' },
+    });
+    if (!schedule) return null;
+    const proposal = await this.proposalRepository.findOne({ where: { id: schedule.proposalId } });
+    const cfg = proposal?.metadata?.acquireExpansion;
+    const due = !!schedule.nextRunAt && schedule.nextRunAt.getTime() <= Date.now();
+    return {
+      status: schedule.status,
+      intervalHours: schedule.intervalHours,
+      maxRounds: schedule.maxRounds,
+      roundsOpened: schedule.roundsOpened,
+      nextRunAt: schedule.nextRunAt ? schedule.nextRunAt.toISOString() : null,
+      roundDurationMs: cfg?.duration ?? null,
+      // The form stores the ETH maximum × 1e6 (the lovelace scale), so × 1e12 gives wei.
+      roundMaxWei:
+        cfg && !cfg.noMax && cfg.maxAda ? (BigInt(Math.round(Number(cfg.maxAda))) * 10n ** 12n).toString() : null,
+      // Internal errors stay in the DB and logs; the page only learns that the round is waiting.
+      waitingReason:
+        due && schedule.status === ExpansionScheduleStatus.active
+          ? 'The next round opens as soon as the previous one has closed and the vault is ready.'
+          : null,
+    };
+  }
+
   private acquireExpansionAmounts(
     isEvm: boolean,
     currentScaled: number | undefined,

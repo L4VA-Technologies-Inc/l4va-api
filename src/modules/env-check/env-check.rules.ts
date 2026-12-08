@@ -73,6 +73,8 @@ const URL_KEYS = [
   'DEXHUNTER_BASE_URL',
   'ROBINHOOD_HOLDERS_API_BASE_URL',
   'IPFS_GATEWAY',
+  'CARDANO_API_URL',
+  'CARDANO_API_URL_MAINNET',
 ];
 
 /** App config keys worth hygiene-checking (skips unrelated OS/shell vars). */
@@ -147,16 +149,19 @@ export function checkEnv(env: EnvMap): EnvIssue[] {
   }
 
   const bfKey = val(env, 'BLOCKFROST_API_KEY');
+  // A custom Blockfrost-compatible host (e.g. Demeter) may embed its key in the URL and uses
+  // its own key format, so the hosted-Blockfrost key checks apply only without CARDANO_API_URL.
+  const customCardanoApi = !!val(env, 'CARDANO_API_URL');
   if (!bfKey) {
-    err('BLOCKFROST_API_KEY', 'is missing');
-  } else if (cardanoNet) {
+    if (!customCardanoApi) err('BLOCKFROST_API_KEY', 'is missing');
+  } else if (cardanoNet && !customCardanoApi) {
     if (!bfKey.startsWith(cardanoNet)) {
       const actual = CARDANO_NETWORKS.find(n => bfKey.startsWith(n)) ?? 'unknown';
       err('BLOCKFROST_API_KEY', `is a ${actual} key but CARDANO_NETWORK=${cardanoNet}`);
     }
   }
   const bfMainnet = val(env, 'BLOCKFROST_API_KEY_MAINNET');
-  if (bfMainnet && !bfMainnet.startsWith('mainnet')) {
+  if (bfMainnet && !val(env, 'CARDANO_API_URL_MAINNET') && !bfMainnet.startsWith('mainnet')) {
     err('BLOCKFROST_API_KEY_MAINNET', 'is not a mainnet Blockfrost key');
   }
 

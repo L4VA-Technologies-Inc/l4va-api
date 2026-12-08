@@ -17,6 +17,9 @@ export class PriceService {
   private readonly dexHunterBaseUrl: string;
   private readonly coinGeckoApiKey: string;
   private readonly coinGeckoApiUrl: string;
+  /** Source name → epoch ms until which it is skipped after a 429. */
+  private readonly geckoCooldownUntil = new Map<string, number>();
+  private readonly geckoInFlight = new Map<string, Promise<{ data: any }>>();
 
   constructor(
     private readonly configService: ConfigService,
@@ -445,14 +448,82 @@ export class PriceService {
       }))
     );
 
-    this.cache.set(cacheKey, mapped, 120);
+    // Daily candles barely change within the hour; the public GT quota is ~30 req/min per IP.
+    const ttl = timeframe === 'day' ? 1800 : timeframe === 'hour' ? 300 : 120;
+    this.cache.set(cacheKey, mapped, ttl);
     this.cache.set(`${cacheKey}_stale`, mapped, 86400);
     return mapped;
   }
 
   /**
-   * ETH/USD candles over the last `days` (ascending): the deepest WETH/USDG pool on Robinhood via
-   * GeckoTerminal (fine-grained), CoinGecko as fallback. Empty when both fail.
+   * ETH/USD candles from exchanges (no key, generous limits): Kraken (last 720 candles), then
+   * Coinbase (last 300). `intervalMin` is 1 | 15 | 60 | 1440. Ascending, empty on failure.
+   */
+  private async getExchangeEthUsdCandles(
+    intervalMin: 1 | 15 | 60 | 1440
+  ): Promise<Array<{ time: number; open: number; high: number; low: number; close: number }>> {
+    const cacheKey = `eth_usd_candles_${intervalMin}`;
+    const cached = this.cache.get<any[]>(cacheKey);
+    if (cached) return cached;
+
+    const sources: Array<{ name: string; fetch: () => Promise<Array<any>> }> = [
+      {
+        name: 'Kraken',
+        fetch: async () => {
+          const { data } = await axios.get('https://api.kraken.com/0/public/OHLC', {
+            params: { pair: 'ETHUSD', interval: intervalMin },
+            timeout: 8000,
+          });
+          if (data?.error?.length) throw new Error(String(data.error[0]));
+          const rows = data?.result ? (Object.entries(data.result).find(([k]) => k !== 'last')?.[1] as any[][]) : null;
+          // [time, open, high, low, close, vwap, volume, count]
+          return (rows ?? []).map(r => ({
+            time: Number(r[0]),
+            open: Number(r[1]),
+            high: Number(r[2]),
+            low: Number(r[3]),
+            close: Number(r[4]),
+          }));
+        },
+      },
+      {
+        name: 'Coinbase',
+        fetch: async () => {
+          const { data } = await axios.get('https://api.exchange.coinbase.com/products/ETH-USD/candles', {
+            params: { granularity: intervalMin * 60 },
+            timeout: 8000,
+          });
+          // [time, low, high, open, close, volume], newest first
+          return (Array.isArray(data) ? data : []).map((r: number[]) => ({
+            time: Number(r[0]),
+            open: Number(r[3]),
+            high: Number(r[2]),
+            low: Number(r[1]),
+            close: Number(r[4]),
+          }));
+        },
+      },
+    ];
+
+    for (const source of sources) {
+      try {
+        const candles = this.normalizeOhlcCandles(await source.fetch());
+        if (candles.length < 2) throw new Error('no candles');
+        const ttl = intervalMin >= 1440 ? 1800 : intervalMin >= 60 ? 300 : 60;
+        this.cache.set(cacheKey, candles, ttl);
+        this.cache.set(`${cacheKey}_stale`, candles, 86400);
+        return candles;
+      } catch (error) {
+        this.logger.warn(`ETH/USD candles from ${source.name} failed: ${(error as Error).message}`);
+      }
+    }
+    return this.cache.get<any[]>(`${cacheKey}_stale`) ?? [];
+  }
+
+  /**
+   * ETH/USD candles over the last `days` (ascending): exchange candles (Kraken/Coinbase) first, so
+   * charts don't spend the GeckoTerminal quota on ETH; then the deepest WETH/USDG pool on Robinhood via
+   * GeckoTerminal, then CoinGecko. Empty when all fail.
    */
   async getEthUsdSeries(
     days: number
@@ -466,6 +537,14 @@ export class PriceService {
             ? ['hour', 1, Math.ceil(days * 24)]
             : ['day', 1, Math.ceil(days)];
     const from = Math.floor(Date.now() / 1000) - Math.round(days * 86400);
+    const intervalMin: 1 | 15 | 60 | 1440 =
+      timeframe === 'minute' ? (aggregate === 1 ? 1 : 15) : timeframe === 'hour' ? 60 : 1440;
+    const exchange = await this.getExchangeEthUsdCandles(intervalMin);
+    const exchangeInWindow = exchange.filter(c => c.time >= from - intervalMin * 60);
+    // Use it only if it reaches back to the window start (Coinbase caps at 300 candles).
+    if (exchangeInWindow.length >= 2 && exchangeInWindow[0].time <= from + intervalMin * 60) {
+      return exchangeInWindow;
+    }
     try {
       const candles = await this.getGeckoTerminalOhlc(ROBINHOOD_WETH_USDG_POOL, {
         timeframe,
@@ -594,23 +673,49 @@ export class PriceService {
       else sources.push(coinGecko);
     }
 
-    let lastError: unknown;
-    for (const source of sources) {
-      try {
-        return await axios.get(source.url, {
-          params,
-          headers: { Accept: 'application/json', ...source.headers },
-          timeout: 15000,
-        });
-      } catch (error) {
-        lastError = error;
-        const status = (error as any)?.response?.status;
-        // 404 = pool not indexed; the other source uses the same index, so don't retry.
-        if (status === 404) throw error;
-        this.logger.warn(`${source.name} ${path} failed (${status ?? (error as Error).message}), trying next source`);
+    // Identical concurrent requests (chart + ETH series opened by several users at once) share one call.
+    const flightKey = `${path}?${JSON.stringify(params)}`;
+    const inFlight = this.geckoInFlight.get(flightKey);
+    if (inFlight) return inFlight;
+
+    const run = async (): Promise<{ data: any }> => {
+      let lastError: unknown;
+      for (const source of sources) {
+        const coolingUntil = this.geckoCooldownUntil.get(source.name) ?? 0;
+        if (coolingUntil > Date.now()) {
+          lastError = lastError ?? new Error(`${source.name} rate-limited, cooling down`);
+          continue;
+        }
+        try {
+          return await axios.get(source.url, {
+            params,
+            headers: { Accept: 'application/json', ...source.headers },
+            timeout: 15000,
+          });
+        } catch (error) {
+          lastError = error;
+          const status = (error as any)?.response?.status;
+          // 404 = pool not indexed; the other source uses the same index, so don't retry.
+          if (status === 404) throw error;
+          if (status === 429) {
+            // Stop hitting a rate-limited source for a while: retrying immediately only extends the ban.
+            const retryAfter = Number((error as any)?.response?.headers?.['retry-after']);
+            const ms = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter, 300) * 1000 : 60_000;
+            this.geckoCooldownUntil.set(source.name, Date.now() + ms);
+            this.logger.warn(`${source.name} rate-limited (429) — skipping it for ${Math.round(ms / 1000)}s`);
+          } else {
+            this.logger.warn(
+              `${source.name} ${path} failed (${status ?? (error as Error).message}), trying next source`
+            );
+          }
+        }
       }
-    }
-    throw lastError;
+      throw lastError;
+    };
+
+    const promise = run().finally(() => this.geckoInFlight.delete(flightKey));
+    this.geckoInFlight.set(flightKey, promise);
+    return promise;
   }
 
   /** Most liquid Robinhood pool for a token per GeckoTerminal — fallback when DexScreener has no pair. */
