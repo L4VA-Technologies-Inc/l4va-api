@@ -15,7 +15,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { plainToInstance } from 'class-transformer';
 import NodeCache from 'node-cache';
 import { Brackets, In, IsNull, Not, Repository } from 'typeorm';
-import { parseAbi, formatUnits } from 'viem';
+import { parseAbi, formatEther, formatUnits } from 'viem';
 
 import { TransactionsService } from '../../processing-tx/offchain-tx/transactions.service';
 import { BlockchainService } from '../../processing-tx/onchain/blockchain.service';
@@ -49,6 +49,7 @@ import { Snapshot } from '@/database/snapshot.entity';
 import { TokenVerification } from '@/database/token-verification.entity';
 import { Transaction } from '@/database/transaction.entity';
 import { User } from '@/database/user.entity';
+import { ExpansionScheduleStatus, VaultExpansionSchedule } from '@/database/vault-expansion-schedule.entity';
 import { Vault } from '@/database/vault.entity';
 import { Vote } from '@/database/vote.entity';
 import { DexHunterPricingService } from '@/modules/dexhunter/dexhunter-pricing.service';
@@ -2183,8 +2184,15 @@ export class GovernanceService {
         }
 
         // Validate price type
-        if (!acquireExpansionPriceType || !['limit', 'market'].includes(acquireExpansionPriceType)) {
-          throw new BadRequestException('Price type must be either "limit" or "market"');
+        if (!acquireExpansionPriceType || !['limit', 'market', 'nav'].includes(acquireExpansionPriceType)) {
+          throw new BadRequestException('Price type must be "limit", "market" or "nav"');
+        }
+        // NAV pricing reads the index basket at close: Robinhood index vaults only.
+        if (
+          acquireExpansionPriceType === 'nav' &&
+          (vault.chain_type !== ChainType.robinhood || vault.vault_archetype !== VaultArchetype.index_weighted)
+        ) {
+          throw new BadRequestException('NAV pricing is only available for Robinhood index vaults.');
         }
 
         // ── EVM acquire expansion ─────────────────────────────────────────────
@@ -2242,6 +2250,42 @@ export class GovernanceService {
               );
             }
           }
+          // Every round of a series reads the latest executed acquire-expansion proposal, so a
+          // one-off expansion during a series would change the terms of the rounds after it.
+          const activeSeries = await this.findActiveExpansionSchedule(vaultId);
+          if (activeSeries) {
+            throw new BadRequestException(
+              'This vault has a recurring expansion running. Stop it with a "Stop recurring expansion" proposal first.'
+            );
+          }
+          if (acquireExpansionPriceType === 'nav') {
+            // VT is sized at close; a round that raised more than the expansion cap allows would
+            // be clamped and buyers would overpay. A maximum, checked against today's NAV with a
+            // margin, keeps every round inside the cap.
+            if (acquireExpansionNoMax || !acquireExpansionMaxAda) {
+              throw new BadRequestException('NAV pricing needs a maximum ETH per round.');
+            }
+            const maxRaiseWei = await this.indexVaultService.maxNavRaiseWei(
+              await this.indexVaultService.requireIndexVault(vaultId),
+              8_000
+            );
+            const maxWei = BigInt(Math.round(acquireExpansionMaxAda)) * 10n ** 12n;
+            if (maxWei > maxRaiseWei) {
+              throw new BadRequestException(
+                `One round can raise at most about ${formatEther(maxRaiseWei)} ETH at the vault's current value. ` +
+                  'Lower the maximum.'
+              );
+            }
+          }
+          const recurring = createProposalReq.acquireExpansionRecurring;
+          if (recurring) {
+            if (acquireExpansionPriceType !== 'nav') {
+              throw new BadRequestException('A recurring expansion must use NAV pricing.');
+            }
+            if (recurring.intervalHours * 3_600_000 < acquireExpansionDuration) {
+              throw new BadRequestException('The time between rounds cannot be shorter than one round.');
+            }
+          }
           proposal.metadata.acquireExpansion = {
             duration: acquireExpansionNoLimit ? undefined : acquireExpansionDuration,
             noLimit: acquireExpansionNoLimit || false,
@@ -2250,6 +2294,9 @@ export class GovernanceService {
             priceType: acquireExpansionPriceType,
             limitPrice: acquireExpansionPriceType === 'limit' ? acquireExpansionLimitPrice : undefined,
             currentAdaRaised: 0,
+            ...(recurring
+              ? { recurring: { intervalHours: recurring.intervalHours, maxRounds: recurring.maxRounds ?? null } }
+              : {}),
           };
           break;
         }
@@ -2393,6 +2440,18 @@ export class GovernanceService {
           };
         }
 
+        break;
+      }
+
+      case ProposalType.STOP_RECURRING_EXPANSION: {
+        if (vault.chain_type !== ChainType.robinhood) {
+          throw new BadRequestException('Recurring expansions exist only on Robinhood vaults');
+        }
+        const series = await this.findActiveExpansionSchedule(vaultId);
+        if (!series) {
+          throw new BadRequestException('This vault has no recurring expansion to stop.');
+        }
+        proposal.metadata.stopRecurringExpansion = { scheduleId: series.id };
         break;
       }
 
@@ -3720,6 +3779,12 @@ export class GovernanceService {
    * once its payment window has passed, so an abandoned draft cannot freeze
    * re-weights for the vault forever.
    */
+  private async findActiveExpansionSchedule(vaultId: string): Promise<VaultExpansionSchedule | null> {
+    return this.proposalRepository.manager.getRepository(VaultExpansionSchedule).findOne({
+      where: { vaultId, status: In([ExpansionScheduleStatus.active, ExpansionScheduleStatus.paused]) },
+    });
+  }
+
   private async findOpenReweight(vaultId: string): Promise<Proposal | null> {
     const open = await this.proposalRepository.find({
       where: {

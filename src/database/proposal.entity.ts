@@ -171,14 +171,23 @@ export class Proposal {
       /** No max ADA limit */
       noMax?: boolean;
       /** Pricing mode */
-      priceType: 'limit' | 'market';
+      /** `nav`: Robinhood index vaults only — VT at pre-money NAV per VT, sized at close. */
+      priceType: 'limit' | 'market' | 'nav';
       /** For limit: VT per 1 ADA */
       limitPrice?: number;
       /** Track progress during expansion */
       currentAdaRaised?: number;
       /** For market: VT/ADA price at proposal creation (for display) */
       marketPriceSnapshot?: number;
+      /**
+       * Robinhood index vaults: repeat this round every `intervalHours` (NAV pricing only).
+       * Every round uses this metadata; the series lives in `vault_expansion_schedules`.
+       */
+      recurring?: { intervalHours: number; maxRounds: number | null };
     };
+
+    /** STOP_RECURRING_EXPANSION: the series this proposal ends. */
+    stopRecurringExpansion?: { scheduleId: string };
 
     // Asset whitelist update data
     assetsWhitelist?: Array<{

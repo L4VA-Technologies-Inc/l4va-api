@@ -1069,7 +1069,31 @@ export class VaultFullResponse extends VaultShortResponse {
     transform: false,
     expose: { name: 'acquireExpansionPriceType' },
   })
-  acquireExpansionPriceType?: 'limit' | 'market';
+  acquireExpansionPriceType?: 'limit' | 'market' | 'nav';
+
+  @ApiProperty({
+    description:
+      'Robinhood index vaults: the recurring acquire expansion (active, paused or the last ended one); null if none',
+    required: false,
+    nullable: true,
+  })
+  @DtoRepresent({
+    transform: false,
+    expose: { name: 'expansionSchedule' },
+  })
+  expansionSchedule?: {
+    status: 'active' | 'paused' | 'finished' | 'cancelled';
+    intervalHours: number;
+    maxRounds: number | null;
+    roundsOpened: number;
+    nextRunAt: string | null;
+    /** Each round's window length, ms. */
+    roundDurationMs: number | null;
+    /** Each round's ETH maximum in wei; null = no maximum. */
+    roundMaxWei: string | null;
+    /** Why the next round has not opened yet, when it is due. */
+    waitingReason: string | null;
+  } | null;
 
   @ApiProperty({ description: 'Acquire expansion fixed price: VT per 1 native unit (ETH/ADA)', required: false })
   @DtoRepresent({

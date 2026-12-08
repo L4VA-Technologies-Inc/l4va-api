@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { parseAbi, zeroAddress, type Address } from 'viem';
 
 import { EvmAdapterRegistryService } from '../../processing-tx/onchain/evm-adapter-registry.service';
@@ -25,6 +25,7 @@ import { ProposalConditionsChangedError } from './proposal-errors';
 import { isRpcRateLimitError } from '@/common/evm/evm-transport';
 import { EvmExternalPosition } from '@/database/evm-external-position.entity';
 import { Proposal } from '@/database/proposal.entity';
+import { ExpansionScheduleStatus, VaultExpansionSchedule } from '@/database/vault-expansion-schedule.entity';
 import { Vault } from '@/database/vault.entity';
 import { IndexSwapRouteService } from '@/modules/vaults/index-vault/index-swap-route.service';
 import { IndexVaultService } from '@/modules/vaults/index-vault/index-vault.service';
@@ -231,6 +232,9 @@ export class EvmGovernanceExecutionService implements OnModuleInit {
 
       case ProposalType.INDEX_REWEIGHT:
         return this.indexVaultService.executeReweightProposal(proposal);
+
+      case ProposalType.STOP_RECURRING_EXPANSION:
+        return this.executeStopRecurringExpansion(proposal);
 
       default:
         this.logger.warn(`Proposal ${proposal.id}: unknown type ${proposal.proposalType} for EVM execution`);
@@ -446,7 +450,64 @@ export class EvmGovernanceExecutionService implements OnModuleInit {
       this.logger.warn(`Proposal ${proposal.id}: missing acquireExpansion metadata`);
       return false;
     }
+    const scheduleRepo = this.proposalRepository.manager.getRepository(VaultExpansionSchedule);
+    // Every round of a running series reads the latest executed acquire expansion, so no other
+    // one may execute while a series runs (it may have been created before the series started).
+    if (
+      (await scheduleRepo.exist({
+        where: {
+          vaultId: vault.id,
+          status: In([ExpansionScheduleStatus.active, ExpansionScheduleStatus.paused]),
+        },
+      }))
+    ) {
+      throw new ProposalConditionsChangedError(
+        'A recurring expansion started on this vault after this proposal was created. Stop it first.'
+      );
+    }
 
+    try {
+      const { txHash, cycleId } = await this.openAcquireExpansionRound(vault.id, cfg);
+      if (cfg.recurring) {
+        // The round is open on-chain: a failed insert must not mark the proposal failed (a retry
+        // would open a second cycle). Alert instead; the series can be inserted by hand.
+        try {
+          await scheduleRepo.save(
+            scheduleRepo.create({
+              vaultId: vault.id,
+              proposalId: proposal.id,
+              status: ExpansionScheduleStatus.active,
+              intervalHours: cfg.recurring.intervalHours,
+              maxRounds: cfg.recurring.maxRounds,
+              roundsOpened: 1,
+              lastCycleId: cycleId.toString(),
+              nextRunAt: new Date(Date.now() + cfg.recurring.intervalHours * 3_600_000),
+            })
+          );
+        } catch (err) {
+          this.logger.error(
+            `Proposal ${proposal.id}: round 1 opened (cycle ${cycleId}) but the recurring schedule was not saved — ${(err as Error).message}`
+          );
+        }
+      }
+      this.logger.log(`EVM acquire expansion cycle opened for vault ${vault.id} cycleId=${cycleId} tx=${txHash}`);
+      return true;
+    } catch (err) {
+      return this.fail(
+        proposal,
+        `EVM acquire expansion openCycle failed for proposal ${proposal.id}: ${(err as Error).message}`
+      );
+    }
+  }
+
+  /**
+   * Opens one acquire-expansion window on-chain and moves the vault to acquire_expansion. Shared by
+   * the proposal and by RecurringExpansionService, which opens the later rounds of a series.
+   */
+  async openAcquireExpansionRound(
+    vaultId: string,
+    cfg: NonNullable<Proposal['metadata']['acquireExpansion']>
+  ): Promise<{ txHash: string; cycleId: bigint }> {
     const nowSec = BigInt(Math.floor(Date.now() / 1000));
     const ONE_YEAR_S = BigInt(365 * 24 * 3600);
     const durationS = cfg.noLimit ? ONE_YEAR_S : BigInt(Math.floor((cfg.duration ?? 0) / 1000));
@@ -460,29 +521,37 @@ export class EvmGovernanceExecutionService implements OnModuleInit {
       contributorWhitelist: [],
     };
 
-    try {
-      const { txHash, cycleId } = await this.evmOpenCycleService.openCycleForVault(vault.id, cycleCfg);
+    const { txHash, cycleId } = await this.evmOpenCycleService.openCycleForVault(vaultId, cycleCfg);
+    await this.vaultRepository.update(
+      { id: vaultId },
+      {
+        vault_status: VaultStatus.acquire_expansion,
+        expansion_phase_start: new Date(),
+        expansion_duration: cfg.noLimit ? 365 * 24 * 3600 * 1000 : cfg.duration,
+        evm_current_cycle_id: cycleId.toString(),
+        evm_root_committed_at: null,
+        evm_close_cycle_tx_hash: null,
+      }
+    );
+    return { txHash, cycleId };
+  }
 
-      await this.vaultRepository.update(
-        { id: vault.id },
-        {
-          vault_status: VaultStatus.acquire_expansion,
-          expansion_phase_start: new Date(),
-          expansion_duration: cfg.noLimit ? 365 * 24 * 3600 * 1000 : cfg.duration,
-          evm_current_cycle_id: cycleId.toString(),
-          evm_root_committed_at: null,
-          evm_close_cycle_tx_hash: null,
-        }
-      );
+  /** Waits for the vault to be locked and its post-lock work done, as a proposal would. */
+  async acquireExpansionWaitReason(vaultId: string): Promise<string | null> {
+    const wait = await this.waitReason({ proposalType: ProposalType.ACQUIRE_EXPANSION } as Proposal, vaultId);
+    return wait?.reason ?? null;
+  }
 
-      this.logger.log(`EVM acquire expansion cycle opened for vault ${vault.id} cycleId=${cycleId} tx=${txHash}`);
-      return true;
-    } catch (err) {
-      return this.fail(
-        proposal,
-        `EVM acquire expansion openCycle failed for proposal ${proposal.id}: ${(err as Error).message}`
-      );
-    }
+  private async executeStopRecurringExpansion(proposal: Proposal): Promise<boolean> {
+    const scheduleId = proposal.metadata?.stopRecurringExpansion?.scheduleId;
+    const repo = this.proposalRepository.manager.getRepository(VaultExpansionSchedule);
+    // A series that already ended (last round, termination) has nothing left to stop.
+    await repo.update(
+      { id: scheduleId, status: In([ExpansionScheduleStatus.active, ExpansionScheduleStatus.paused]) },
+      { status: ExpansionScheduleStatus.cancelled, nextRunAt: null, stoppedByProposalId: proposal.id }
+    );
+    this.logger.log(`Recurring expansion ${scheduleId} stopped by proposal ${proposal.id}`);
+    return true;
   }
 
   // ---------------------------------------------------------------------------
