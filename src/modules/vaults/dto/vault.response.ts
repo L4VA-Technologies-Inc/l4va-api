@@ -1095,6 +1095,16 @@ export class VaultFullResponse extends VaultShortResponse {
     waitingReason: string | null;
   } | null;
 
+  @ApiProperty({
+    description: 'Shortest proposal voting window for this vault, ms (depends on holder count)',
+    required: false,
+  })
+  @DtoRepresent({
+    transform: false,
+    expose: { name: 'minVotingDurationMs' },
+  })
+  minVotingDurationMs?: number;
+
   @ApiProperty({ description: 'Acquire expansion fixed price: VT per 1 native unit (ETH/ADA)', required: false })
   @DtoRepresent({
     transform: false,
