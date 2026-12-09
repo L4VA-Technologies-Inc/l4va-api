@@ -1,4 +1,4 @@
-import { BlockFrostAPI } from "@blockfrost/blockfrost-js";
+import { BlockFrostAPI } from '@blockfrost/blockfrost-js';
 import {
   BadRequestException,
   ForbiddenException,
@@ -7,72 +7,63 @@ import {
   InternalServerErrorException,
   Logger,
   NotFoundException,
-} from "@nestjs/common";
-import { ConfigService } from "@nestjs/config";
-import { EventEmitter2 } from "@nestjs/event-emitter";
-import { Cron, CronExpression } from "@nestjs/schedule";
-import { InjectRepository } from "@nestjs/typeorm";
-import { plainToInstance } from "class-transformer";
-import NodeCache from "node-cache";
-import { Brackets, In, IsNull, Not, Repository } from "typeorm";
-import { parseAbi, formatEther, formatUnits } from "viem";
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { Cron, CronExpression } from '@nestjs/schedule';
+import { InjectRepository } from '@nestjs/typeorm';
+import { plainToInstance } from 'class-transformer';
+import NodeCache from 'node-cache';
+import { Brackets, In, IsNull, Not, Repository } from 'typeorm';
+import { parseAbi, formatEther, formatUnits } from 'viem';
 
-import { TransactionsService } from "../../processing-tx/offchain-tx/transactions.service";
-import { BlockchainService } from "../../processing-tx/onchain/blockchain.service";
-import { VAULT_ABI } from "../../processing-tx/onchain/vault.abi";
+import { TransactionsService } from '../../processing-tx/offchain-tx/transactions.service';
+import { BlockchainService } from '../../processing-tx/onchain/blockchain.service';
+import { VAULT_ABI } from '../../processing-tx/onchain/vault.abi';
 
-import { DistributionService } from "./distribution.service";
-import { CreateProposalReq, ExecType } from "./dto/create-proposal.req";
-import { CreateProposalRes } from "./dto/create-proposal.res";
-import { AssetBuySellDto, GetTerminationAssetsDto } from "./dto/get-assets.dto";
-import { GetProposalDetailRes } from "./dto/get-proposal-detail.res";
-import { GetProposalsResItem } from "./dto/get-proposal.dto";
-import { VoteReq } from "./dto/vote.req";
-import { VoteRes } from "./dto/vote.res";
-import { EvmDistributionService } from "./evm-distribution.service";
-import {
-  EvmGovernanceFeeService,
-  FeePaymentNotVisibleError,
-} from "./evm-governance-fee.service";
-import { EvmSnapshotService } from "./evm-snapshot.service";
-import { GovernanceFeeService } from "./governance-fee.service";
-import { GovernanceRefundService } from "./governance-refund.service";
-import { SnapshotService } from "./snapshot.service";
-import { VoteCountingService } from "./vote-counting.service";
-import {
-  totalVotingPower as snapshotVotingPower,
-  votingBalances,
-} from "./voting-power.util";
+import { DistributionService } from './distribution.service';
+import { CreateProposalReq, ExecType } from './dto/create-proposal.req';
+import { CreateProposalRes } from './dto/create-proposal.res';
+import { AssetBuySellDto, GetTerminationAssetsDto } from './dto/get-assets.dto';
+import { GetProposalDetailRes } from './dto/get-proposal-detail.res';
+import { GetProposalsResItem } from './dto/get-proposal.dto';
+import { VoteReq } from './dto/vote.req';
+import { VoteRes } from './dto/vote.res';
+import { EvmDistributionService } from './evm-distribution.service';
+import { EvmGovernanceFeeService, FeePaymentNotVisibleError } from './evm-governance-fee.service';
+import { EvmSnapshotService } from './evm-snapshot.service';
+import { GovernanceFeeService } from './governance-fee.service';
+import { GovernanceRefundService } from './governance-refund.service';
+import { SnapshotService } from './snapshot.service';
+import { VoteCountingService } from './vote-counting.service';
+import { totalVotingPower as snapshotVotingPower, votingBalances } from './voting-power.util';
 
-import { createBlockfrostApi } from "@/common/cardano/blockfrost-api";
-import { ipfsGatewayUrl } from "@/common/cardano/ipfs-gateway";
-import { MIN_LP_LIQUIDITY_FOR_MARKET_EXPANSION } from "@/constants/expansion.constants";
-import { Asset } from "@/database/asset.entity";
-import { AssetsWhitelistEntity } from "@/database/assetsWhitelist.entity";
-import { Claim } from "@/database/claim.entity";
-import { Proposal } from "@/database/proposal.entity";
-import { Snapshot } from "@/database/snapshot.entity";
-import { TokenVerification } from "@/database/token-verification.entity";
-import { Transaction } from "@/database/transaction.entity";
-import { User } from "@/database/user.entity";
-import {
-  ExpansionScheduleStatus,
-  VaultExpansionSchedule,
-} from "@/database/vault-expansion-schedule.entity";
-import { Vault } from "@/database/vault.entity";
-import { Vote } from "@/database/vote.entity";
-import { DexHunterPricingService } from "@/modules/dexhunter/dexhunter-pricing.service";
-import { DexHunterService } from "@/modules/dexhunter/dexhunter.service";
-import { SystemSettingsService } from "@/modules/globals/system-settings/system-settings.service";
-import { RewardEventProducer } from "@/modules/rewards/services/reward-event-producer.service";
-import { TapToolsClient } from "@/modules/taptools/taptools.client";
-import { PaginatedResponseDto } from "@/modules/vaults/dto/paginated-response.dto";
-import { IndexVaultService } from "@/modules/vaults/index-vault/index-vault.service";
-import { GetAssetsToListRes } from "@/modules/vaults/phase-management/governance/dto/get-assets-to-list.res";
-import { EvmContractReader } from "@/modules/vaults/processing-tx/onchain/evm-contract-reader.service";
-import { EvmLiquidityService } from "@/modules/vaults/processing-tx/onchain/evm-liquidity.service";
-import { EvmLpStatus } from "@/modules/vaults/processing-tx/onchain/evm-lp.config";
-import { buildOperationId } from "@/modules/vaults/processing-tx/onchain/evm-position.service";
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
+import { ipfsGatewayUrl } from '@/common/cardano/ipfs-gateway';
+import { MIN_LP_LIQUIDITY_FOR_MARKET_EXPANSION } from '@/constants/expansion.constants';
+import { Asset } from '@/database/asset.entity';
+import { AssetsWhitelistEntity } from '@/database/assetsWhitelist.entity';
+import { Claim } from '@/database/claim.entity';
+import { Proposal } from '@/database/proposal.entity';
+import { Snapshot } from '@/database/snapshot.entity';
+import { TokenVerification } from '@/database/token-verification.entity';
+import { Transaction } from '@/database/transaction.entity';
+import { User } from '@/database/user.entity';
+import { ExpansionScheduleStatus, VaultExpansionSchedule } from '@/database/vault-expansion-schedule.entity';
+import { Vault } from '@/database/vault.entity';
+import { Vote } from '@/database/vote.entity';
+import { DexHunterPricingService } from '@/modules/dexhunter/dexhunter-pricing.service';
+import { DexHunterService } from '@/modules/dexhunter/dexhunter.service';
+import { SystemSettingsService } from '@/modules/globals/system-settings/system-settings.service';
+import { RewardEventProducer } from '@/modules/rewards/services/reward-event-producer.service';
+import { TapToolsClient } from '@/modules/taptools/taptools.client';
+import { PaginatedResponseDto } from '@/modules/vaults/dto/paginated-response.dto';
+import { IndexVaultService } from '@/modules/vaults/index-vault/index-vault.service';
+import { GetAssetsToListRes } from '@/modules/vaults/phase-management/governance/dto/get-assets-to-list.res';
+import { EvmContractReader } from '@/modules/vaults/processing-tx/onchain/evm-contract-reader.service';
+import { EvmLiquidityService } from '@/modules/vaults/processing-tx/onchain/evm-liquidity.service';
+import { EvmLpStatus } from '@/modules/vaults/processing-tx/onchain/evm-lp.config';
+import { buildOperationId } from '@/modules/vaults/processing-tx/onchain/evm-position.service';
 import {
   acquireExpansionVtForWei,
   readV13DistributionTiming,
@@ -80,23 +71,18 @@ import {
   VAULT_V13_ABI,
   vaultIsV13,
   type V13DistributionTiming,
-} from "@/modules/vaults/processing-tx/onchain/evm-v13";
-import { UniswapQuoteService } from "@/modules/vaults/processing-tx/onchain/uniswap-quote.service";
-import { TreasuryWalletService } from "@/modules/vaults/treasure/treasure-wallet.service";
-import { WayUpPricingService } from "@/modules/wayup/wayup-pricing.service";
-import {
-  AssetOriginType,
-  AssetStatus,
-  AssetType,
-  AssetValuationMethod,
-} from "@/types/asset.types";
-import { ClaimStatus, ClaimType } from "@/types/claim.types";
-import { VaultArchetype } from "@/types/index-vault.types";
-import { ProposalStatus, ProposalType } from "@/types/proposal.types";
-import { RewardActivityType } from "@/types/rewards.types";
-import { TransactionStatus, TransactionType } from "@/types/transaction.types";
-import { ChainType, VaultStatus } from "@/types/vault.types";
-import { VoteType } from "@/types/vote.types";
+} from '@/modules/vaults/processing-tx/onchain/evm-v13';
+import { UniswapQuoteService } from '@/modules/vaults/processing-tx/onchain/uniswap-quote.service';
+import { TreasuryWalletService } from '@/modules/vaults/treasure/treasure-wallet.service';
+import { WayUpPricingService } from '@/modules/wayup/wayup-pricing.service';
+import { AssetOriginType, AssetStatus, AssetType, AssetValuationMethod } from '@/types/asset.types';
+import { ClaimStatus, ClaimType } from '@/types/claim.types';
+import { VaultArchetype } from '@/types/index-vault.types';
+import { ProposalStatus, ProposalType } from '@/types/proposal.types';
+import { RewardActivityType } from '@/types/rewards.types';
+import { TransactionStatus, TransactionType } from '@/types/transaction.types';
+import { ChainType, VaultStatus } from '@/types/vault.types';
+import { VoteType } from '@/types/vote.types';
 
 /*
         .-""""-.
@@ -124,10 +110,10 @@ import { VoteType } from "@/types/vote.types";
 */
 
 /** `address(0)` — native asset sentinel on EVM vaults. */
-const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
+const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
 const EMPTY_VAULT_TERMINATION_REASON =
-  "The vault holds nothing to distribute, so there is nothing to terminate. " +
-  "Holders can open an expansion to bring new assets in, if the vault allows it.";
+  'The vault holds nothing to distribute, so there is nothing to terminate. ' +
+  'Holders can open an expansion to bring new assets in, if the vault allows it.';
 
 /**
  * How long an unpaid index re-weight keeps the vault's single re-weight slot.
@@ -156,7 +142,7 @@ export class GovernanceService {
   private readonly logger = new Logger(GovernanceService.name);
 
   private normalizeAddress(address?: string | null): string {
-    return (address || "").toLowerCase();
+    return (address || '').toLowerCase();
   }
   private blockfrost: BlockFrostAPI;
   private readonly isMainnet: boolean;
@@ -177,7 +163,7 @@ export class GovernanceService {
    * of burning them. A real user LP position never approaches this — any holder at or above
    * 2^62 is the DEX contract itself, not a user, so it's excluded from voting power.
    */
-  private readonly LP_DEX_CONTRACT_THRESHOLD = BigInt("4611686018427387904");
+  private readonly LP_DEX_CONTRACT_THRESHOLD = BigInt('4611686018427387904');
 
   // private readonly snapshotCache: NodeCache;
 
@@ -232,12 +218,11 @@ export class GovernanceService {
     private readonly uniswapQuoteService: UniswapQuoteService,
     private readonly indexVaultService: IndexVaultService,
     private readonly evmLiquidityService: EvmLiquidityService,
-    private readonly evmContractReader: EvmContractReader,
+    private readonly evmContractReader: EvmContractReader
   ) {
-    this.isMainnet =
-      this.configService.get<string>("CARDANO_NETWORK") === "mainnet";
-    this.poolAddress = this.configService.get<string>("POOL_ADDRESS");
-    this.adminAddress = this.configService.get<string>("ADMIN_ADDRESS");
+    this.isMainnet = this.configService.get<string>('CARDANO_NETWORK') === 'mainnet';
+    this.poolAddress = this.configService.get<string>('POOL_ADDRESS');
+    this.adminAddress = this.configService.get<string>('ADMIN_ADDRESS');
 
     this.blockfrost = createBlockfrostApi(this.configService);
     this.votingPowerCache = new NodeCache({
@@ -267,7 +252,7 @@ export class GovernanceService {
 
     this.isDailySnapshotJobRunning = true;
     const startedAt = Date.now();
-    this.logger.log("Starting daily snapshot creation");
+    this.logger.log('Starting daily snapshot creation');
 
     try {
       // Include both locked and expansion vaults for snapshot creation
@@ -286,36 +271,27 @@ export class GovernanceService {
             distribution_processed: true,
           },
         ],
-        select: ["id", "asset_vault_name", "script_hash"],
+        select: ['id', 'asset_vault_name', 'script_hash'],
       });
 
       if (lockedVaults.length === 0) {
-        this.logger.log("No eligible vaults found for snapshot creation");
+        this.logger.log('No eligible vaults found for snapshot creation');
       } else {
-        this.logger.log(
-          `Found ${lockedVaults.length} locked/expansion vaults for snapshots`,
-        );
+        this.logger.log(`Found ${lockedVaults.length} locked/expansion vaults for snapshots`);
 
         const results = await Promise.allSettled(
           lockedVaults.map(async (vault, index) => {
             if (index > 0) {
-              await new Promise((resolve) => setTimeout(resolve, 1000)); //  Add delay between requests to avoid overwhelming BlockFrost
+              await new Promise(resolve => setTimeout(resolve, 1000)); //  Add delay between requests to avoid overwhelming BlockFrost
             }
-            return await this.createAutomaticSnapshot(
-              vault.id,
-              `${vault.script_hash}${vault.asset_vault_name}`,
-            );
-          }),
+            return await this.createAutomaticSnapshot(vault.id, `${vault.script_hash}${vault.asset_vault_name}`);
+          })
         );
 
-        const successful = results.filter(
-          (r) => r.status === "fulfilled",
-        ).length;
-        const failed = results.filter((r) => r.status === "rejected").length;
+        const successful = results.filter(r => r.status === 'fulfilled').length;
+        const failed = results.filter(r => r.status === 'rejected').length;
 
-        this.logger.log(
-          `Daily snapshot creation completed: ${successful} successful, ${failed} failed`,
-        );
+        this.logger.log(`Daily snapshot creation completed: ${successful} successful, ${failed} failed`);
       }
 
       // EVM vaults: scan VaultToken Transfer events to build holder snapshots.
@@ -333,14 +309,12 @@ export class GovernanceService {
 
   private async createDailyEvmSnapshots(): Promise<void> {
     const sweepStartedAt = Date.now();
-    this.logger.log("[EVM Snapshot] Daily EVM snapshot sweep started");
+    this.logger.log('[EVM Snapshot] Daily EVM snapshot sweep started');
 
     try {
       const evmVaults = await this.evmSnapshotService.findEligibleVaults();
       if (evmVaults.length === 0) {
-        this.logger.log(
-          "[EVM Snapshot] No eligible EVM vaults found for snapshot sweep",
-        );
+        this.logger.log('[EVM Snapshot] No eligible EVM vaults found for snapshot sweep');
         return;
       }
 
@@ -355,25 +329,21 @@ export class GovernanceService {
           successful++;
         } catch (error) {
           failed++;
-          const message =
-            error instanceof Error ? error.message : String(error);
+          const message = error instanceof Error ? error.message : String(error);
           this.logger.error(
-            `[EVM Snapshot] [${index + 1}/${evmVaults.length}] Snapshot failed for vault ${vault.id}: ${message}`,
+            `[EVM Snapshot] [${index + 1}/${evmVaults.length}] Snapshot failed for vault ${vault.id}: ${message}`
           );
         }
       }
 
       const durationMs = Date.now() - sweepStartedAt;
       this.logger.log(
-        `[EVM Snapshot] Sweep finished: ${successful} successful, ${failed} failed, totalVaults=${evmVaults.length}, durationMs=${durationMs}`,
+        `[EVM Snapshot] Sweep finished: ${successful} successful, ${failed} failed, totalVaults=${evmVaults.length}, durationMs=${durationMs}`
       );
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const stack = err instanceof Error ? err.stack : undefined;
-      this.logger.error(
-        `[EVM Snapshot] Daily EVM snapshot sweep failed: ${message}`,
-        stack,
-      );
+      this.logger.error(`[EVM Snapshot] Daily EVM snapshot sweep failed: ${message}`, stack);
     }
   }
 
@@ -383,29 +353,14 @@ export class GovernanceService {
    * @param assetId - Concatenation of the policy ID and hex-encoded asset name
    * @returns - List of a addresses containing a specific asset.
    */
-  async createAutomaticSnapshot(
-    vaultId: string,
-    assetId: string,
-  ): Promise<Snapshot> {
+  async createAutomaticSnapshot(vaultId: string, assetId: string): Promise<Snapshot> {
     try {
       // Fetch vault info including token unit for LP detection
-      const vault: Pick<
-        Vault,
-        | "id"
-        | "ft_token_decimals"
-        | "policy_id"
-        | "asset_vault_name"
-        | "has_active_lp"
-      > = await this.vaultRepository.findOne({
-        where: { id: vaultId },
-        select: [
-          "id",
-          "ft_token_decimals",
-          "policy_id",
-          "asset_vault_name",
-          "has_active_lp",
-        ],
-      });
+      const vault: Pick<Vault, 'id' | 'ft_token_decimals' | 'policy_id' | 'asset_vault_name' | 'has_active_lp'> =
+        await this.vaultRepository.findOne({
+          where: { id: vaultId },
+          select: ['id', 'ft_token_decimals', 'policy_id', 'asset_vault_name', 'has_active_lp'],
+        });
 
       if (!vault) {
         throw new NotFoundException(`Vault ${vaultId} not found`);
@@ -422,7 +377,7 @@ export class GovernanceService {
 
       if (claimedContributions === 0) {
         throw new BadRequestException(
-          `No claimed contributions or acquisitions found for vault ${vaultId}. Cannot create snapshot.`,
+          `No claimed contributions or acquisitions found for vault ${vaultId}. Cannot create snapshot.`
         );
       }
 
@@ -438,7 +393,7 @@ export class GovernanceService {
         try {
           const response = await this.blockfrost.assetsAddresses(assetId, {
             page,
-            order: "desc",
+            order: 'desc',
           });
 
           if (response.length === 0) {
@@ -450,44 +405,31 @@ export class GovernanceService {
               totalSupplyRaw += BigInt(item.quantity);
 
               // Only add to snapshot if NOT an LP-related address (exclude LP from voting power)
-              if (
-                item.address !== this.poolAddress &&
-                item.address !== this.adminAddress
-              ) {
+              if (item.address !== this.poolAddress && item.address !== this.adminAddress) {
                 addressBalances[item.address] = BigInt(item.quantity);
               } else {
                 this.logger.log(
-                  `Excluded LP address ${item.address} from snapshot (${item.quantity} VT in liquidity pool)`,
+                  `Excluded LP address ${item.address} from snapshot (${item.quantity} VT in liquidity pool)`
                 );
               }
             }
             page++;
           }
         } catch (error) {
-          if (
-            error.message.includes("not been found") ||
-            error.status_code === 404
-          ) {
-            this.logger.warn(
-              `Asset ${assetId} not found on blockchain. Verify policy ID and asset name are correct.`,
-            );
+          if (error.message.includes('not been found') || error.status_code === 404) {
+            this.logger.warn(`Asset ${assetId} not found on blockchain. Verify policy ID and asset name are correct.`);
 
             if (Object.keys(addressBalances).length === 0) {
               try {
                 await this.blockfrost.assetsById(assetId);
               } catch (assetError) {
                 // Only a real 404 means the asset is missing; 429/5xx must not be reported as "not found".
-                if (
-                  assetError?.status_code !== 404 &&
-                  !assetError?.message?.includes("not been found")
-                ) {
+                if (assetError?.status_code !== 404 && !assetError?.message?.includes('not been found')) {
                   throw assetError;
                 }
-                this.logger.error(
-                  `Asset ${assetId} does not exist on blockchain: ${assetError.message}`,
-                );
+                this.logger.error(`Asset ${assetId} does not exist on blockchain: ${assetError.message}`);
                 throw new NotFoundException(
-                  `Asset ${assetId} not found on blockchain. Check policy ID and asset name.`,
+                  `Asset ${assetId} not found on blockchain. Check policy ID and asset name.`
                 );
               }
             }
@@ -500,9 +442,7 @@ export class GovernanceService {
 
       if (vault.has_active_lp) {
         const pools = await this.tapToolsClient.getTokenPools(assetId);
-        this.logger.debug(
-          `[LP] Fetched ${pools.length} pool(s) from TapTools for asset ${assetId.slice(0, 16)}...`,
-        );
+        this.logger.debug(`[LP] Fetched ${pools.length} pool(s) from TapTools for asset ${assetId.slice(0, 16)}...`);
 
         // Real DEX pool/order contract addresses, detected by TWO complementary strategies
         // instead of guessing after the fact by matching balance values:
@@ -516,10 +456,8 @@ export class GovernanceService {
         if (this.poolAddress) dexContractAddresses.add(this.poolAddress);
         if (this.adminAddress) dexContractAddresses.add(this.adminAddress);
         for (const pool of pools) {
-          if (pool.poolValidatorAddress)
-            dexContractAddresses.add(pool.poolValidatorAddress);
-          if (pool.orderValidatorAddress)
-            dexContractAddresses.add(pool.orderValidatorAddress);
+          if (pool.poolValidatorAddress) dexContractAddresses.add(pool.poolValidatorAddress);
+          if (pool.orderValidatorAddress) dexContractAddresses.add(pool.orderValidatorAddress);
         }
 
         for (const pool of pools) {
@@ -529,13 +467,13 @@ export class GovernanceService {
             // Convert TapTools float (human-readable) to raw bigint units without floating-point drift
             const lockedVaultTokensRaw = this.floatToRawBigInt(
               pool.tokenA === assetId ? pool.tokenALocked : pool.tokenBLocked,
-              decimals,
+              decimals
             );
 
             this.logger.debug(
               `[LP] Pool ${pool.exchange} (onchainID=${pool.onchainID?.slice(0, 10)}...): ` +
                 `lockedVaultTokensRaw=${lockedVaultTokensRaw}n, lpTokenUnit=${lpAssetId?.slice(0, 16)}..., ` +
-                `knownPoolAddress=${pool.poolValidatorAddress ?? "UNKNOWN (relying on quantity-based detection)"}`,
+                `knownPoolAddress=${pool.poolValidatorAddress ?? 'UNKNOWN (relying on quantity-based detection)'}`
             );
 
             let lpPage = 1;
@@ -546,10 +484,7 @@ export class GovernanceService {
             const realLpHolders: { address: string; lpBalance: bigint }[] = [];
 
             while (lpHasMore) {
-              const lpHolders = await this.blockfrost.assetsAddresses(
-                lpAssetId,
-                { page: lpPage, order: "desc" },
-              );
+              const lpHolders = await this.blockfrost.assetsAddresses(lpAssetId, { page: lpPage, order: 'desc' });
 
               if (lpHolders.length === 0) {
                 lpHasMore = false;
@@ -562,7 +497,7 @@ export class GovernanceService {
                     quantityDetectedCount++;
                     dexContractAddresses.add(holder.address);
                     this.logger.debug(
-                      `[LP] Pool ${pool.exchange}: quantity-based filter matched DEX contract ${holder.address} (${holderLpBalance}n LP tokens >= ${this.LP_DEX_CONTRACT_THRESHOLD}n)`,
+                      `[LP] Pool ${pool.exchange}: quantity-based filter matched DEX contract ${holder.address} (${holderLpBalance}n LP tokens >= ${this.LP_DEX_CONTRACT_THRESHOLD}n)`
                     );
                     continue;
                   }
@@ -580,24 +515,19 @@ export class GovernanceService {
             // Defensive: drop any holder that's since been identified as a DEX contract address
             // (address-based detection above, or quantity-based detection from another pool
             // sharing the same script address) before computing supply and distributing.
-            const filteredHolders = realLpHolders.filter(
-              (h) => !dexContractAddresses.has(h.address),
-            );
+            const filteredHolders = realLpHolders.filter(h => !dexContractAddresses.has(h.address));
             if (filteredHolders.length !== realLpHolders.length) {
-              activeLpSupply = filteredHolders.reduce(
-                (sum, h) => sum + h.lpBalance,
-                BigInt(0),
-              );
+              activeLpSupply = filteredHolders.reduce((sum, h) => sum + h.lpBalance, BigInt(0));
             }
 
             this.logger.debug(
               `[LP] Pool ${pool.exchange}: activeLpSupply=${activeLpSupply}n across ${filteredHolders.length} real holder(s), ` +
-                `${quantityDetectedCount} DEX contract balance(s) detected by quantity`,
+                `${quantityDetectedCount} DEX contract balance(s) detected by quantity`
             );
 
             if (activeLpSupply === BigInt(0)) {
               this.logger.warn(
-                `[LP] Pool ${pool.exchange}: activeLpSupply is 0 — skipping redistribution (locked ${lockedVaultTokensRaw}n VT will NOT be attributed to any holder)`,
+                `[LP] Pool ${pool.exchange}: activeLpSupply is 0 — skipping redistribution (locked ${lockedVaultTokensRaw}n VT will NOT be attributed to any holder)`
               );
               continue;
             }
@@ -605,21 +535,17 @@ export class GovernanceService {
             let distributedTotal = BigInt(0);
             for (const user of filteredHolders) {
               // Integer division: (userLp * lockedVaultTokens) / totalLpSupply — no float rounding
-              const underlyingTokens =
-                (user.lpBalance * lockedVaultTokensRaw) / activeLpSupply;
-              addressBalances[user.address] =
-                (addressBalances[user.address] ?? BigInt(0)) + underlyingTokens;
+              const underlyingTokens = (user.lpBalance * lockedVaultTokensRaw) / activeLpSupply;
+              addressBalances[user.address] = (addressBalances[user.address] ?? BigInt(0)) + underlyingTokens;
               distributedTotal += underlyingTokens;
             }
             this.logger.debug(
               `[LP] Pool ${pool.exchange}: distributed ${distributedTotal}n of ${lockedVaultTokensRaw}n locked VT ` +
-                `(rounding remainder=${lockedVaultTokensRaw - distributedTotal}n) to ${filteredHolders.length} holder(s)`,
+                `(rounding remainder=${lockedVaultTokensRaw - distributedTotal}n) to ${filteredHolders.length} holder(s)`
             );
             this.logger.log(`Processed LP pool ${pool.exchange} successfully.`);
           } catch (poolError) {
-            this.logger.error(
-              `Failed to process pool ${pool.exchange}: ${poolError.message}`,
-            );
+            this.logger.error(`Failed to process pool ${pool.exchange}: ${poolError.message}`);
           }
         }
 
@@ -631,16 +557,14 @@ export class GovernanceService {
         for (const address of dexContractAddresses) {
           const balance = addressBalances[address];
           if (balance !== undefined) {
-            this.logger.log(
-              `Excluded DEX pool contract ${address} from snapshot (${balance}n VT in liquidity pool)`,
-            );
+            this.logger.log(`Excluded DEX pool contract ${address} from snapshot (${balance}n VT in liquidity pool)`);
             delete addressBalances[address];
             removedCount++;
           }
         }
 
         this.logger.debug(
-          `[LP] Removed ${removedCount} DEX contract address(es) from snapshot out of ${dexContractAddresses.size} tracked (pools+admin+pool addresses).`,
+          `[LP] Removed ${removedCount} DEX contract address(es) from snapshot out of ${dexContractAddresses.size} tracked (pools+admin+pool addresses).`
         );
       }
 
@@ -676,10 +600,7 @@ export class GovernanceService {
 
       return snapshot;
     } catch (error) {
-      this.logger.error(
-        `Failed to create automatic snapshot: ${error.message}`,
-        error.stack,
-      );
+      this.logger.error(`Failed to create automatic snapshot: ${error.message}`, error.stack);
       throw error;
     }
   }
@@ -687,60 +608,57 @@ export class GovernanceService {
   async createProposal(
     vaultId: string,
     createProposalReq: CreateProposalReq,
-    userId: string,
+    userId: string
   ): Promise<CreateProposalRes> {
     // Check governance kill switch
     if (!this.systemSettingsService.governanceEnabled) {
       throw new BadRequestException(
-        "Governance proposals are temporarily unavailable. Please try again later or contact support if this persists.",
+        'Governance proposals are temporarily unavailable. Please try again later or contact support if this persists.'
       );
     }
 
     const vault: Pick<
       Vault,
-      | "id"
-      | "vault_status"
-      | "script_hash"
-      | "asset_vault_name"
-      | "name"
-      | "assets_whitelist"
-      | "is_expandable_asset_whitelist"
-      | "chain_type"
-      | "chain_id"
-      | "evm_protocol_version"
-      | "contract_address"
-      | "vault_archetype"
-      | "evm_current_cycle_id"
+      | 'id'
+      | 'vault_status'
+      | 'script_hash'
+      | 'asset_vault_name'
+      | 'name'
+      | 'assets_whitelist'
+      | 'is_expandable_asset_whitelist'
+      | 'chain_type'
+      | 'chain_id'
+      | 'evm_protocol_version'
+      | 'contract_address'
+      | 'vault_archetype'
+      | 'evm_current_cycle_id'
     > = await this.vaultRepository.findOne({
       where: { id: vaultId },
       select: [
-        "id",
-        "vault_status",
-        "script_hash",
-        "asset_vault_name",
-        "name",
-        "assets_whitelist",
-        "is_expandable_asset_whitelist",
-        "chain_type",
-        "chain_id",
-        "evm_protocol_version",
-        "contract_address",
-        "vault_archetype",
-        "evm_current_cycle_id",
+        'id',
+        'vault_status',
+        'script_hash',
+        'asset_vault_name',
+        'name',
+        'assets_whitelist',
+        'is_expandable_asset_whitelist',
+        'chain_type',
+        'chain_id',
+        'evm_protocol_version',
+        'contract_address',
+        'vault_archetype',
+        'evm_current_cycle_id',
       ],
-      relations: ["assets_whitelist"],
+      relations: ['assets_whitelist'],
     });
 
     if (!vault) {
-      throw new NotFoundException("Vault not found");
+      throw new NotFoundException('Vault not found');
     }
 
-    if (
-      vault.chain_type === ChainType.robinhood &&
-      !this.systemSettingsService.evmEnabled
-    ) {
+    if (vault.chain_type === ChainType.robinhood && !this.systemSettingsService.evmEnabled) {
       throw new BadRequestException(
-        "Robinhood Chain vaults are temporarily unavailable. Please try again later or contact support if this persists.",
+        'Robinhood Chain vaults are temporarily unavailable. Please try again later or contact support if this persists.'
       );
     }
 
@@ -751,9 +669,7 @@ export class GovernanceService {
       vault.vault_status !== VaultStatus.expansion &&
       vault.vault_status !== VaultStatus.acquire_expansion
     ) {
-      throw new BadRequestException(
-        "Governance is only available for locked, expansion, or acquire expansion vaults",
-      );
+      throw new BadRequestException('Governance is only available for locked, expansion, or acquire expansion vaults');
     }
 
     // While an index vault's basket buy is trading, the raised ETH shows as free but is being spent:
@@ -765,9 +681,7 @@ export class GovernanceService {
     ) {
       const buying = await this.indexVaultService.basketBuyInProgress(vault);
       if (buying) {
-        throw new BadRequestException(
-          `Proposals open once ${buying} finishes. Please try again in a few minutes.`,
-        );
+        throw new BadRequestException(`Proposals open once ${buying} finishes. Please try again in a few minutes.`);
       }
     }
 
@@ -782,79 +696,61 @@ export class GovernanceService {
       },
     });
     if (terminationUnderway) {
-      throw new BadRequestException(
-        "This vault is being terminated; new proposals are not accepted.",
-      );
+      throw new BadRequestException('This vault is being terminated; new proposals are not accepted.');
     }
 
     // During expansion or acquire expansion, only Distribution proposals are allowed
     // All other proposal types involve extracting assets from vault which conflicts with expansion
-    if (
-      vault.vault_status === VaultStatus.expansion ||
-      vault.vault_status === VaultStatus.acquire_expansion
-    ) {
+    if (vault.vault_status === VaultStatus.expansion || vault.vault_status === VaultStatus.acquire_expansion) {
       if (createProposalReq.type !== ProposalType.DISTRIBUTION) {
         throw new BadRequestException(
-          "During vault expansion, only Distribution proposals are allowed. " +
-            "Proposals that extract assets (Marketplace Actions, Burning, Termination, or new Expansions) must wait until the current expansion completes.",
+          'During vault expansion, only Distribution proposals are allowed. ' +
+            'Proposals that extract assets (Marketplace Actions, Burning, Termination, or new Expansions) must wait until the current expansion completes.'
         );
       }
     }
 
     // One termination vote at a time: two passing together would both try to terminate the vault.
-    if (
-      vault.chain_type === ChainType.robinhood &&
-      createProposalReq.type === ProposalType.TERMINATION
-    ) {
+    if (vault.chain_type === ChainType.robinhood && createProposalReq.type === ProposalType.TERMINATION) {
       const pendingTermination = await this.proposalRepository.findOne({
         where: {
           vaultId,
           proposalType: ProposalType.TERMINATION,
           status: In([ProposalStatus.UPCOMING, ProposalStatus.ACTIVE]),
         },
-        select: ["id", "title", "status"],
+        select: ['id', 'title', 'status'],
       });
       if (pendingTermination) {
         throw new BadRequestException(
           `A termination proposal ("${pendingTermination.title}") is already ${pendingTermination.status}. ` +
-            "Vote on it instead of creating another.",
+            'Vote on it instead of creating another.'
         );
       }
     }
 
     // Expansions run one at a time: a vault opens a new cycle only from locked. A second expansion
     // proposal while one is upcoming, in voting or passed but not yet run would only queue behind it.
-    const expansionTypes = [
-      ProposalType.EXPANSION,
-      ProposalType.ACQUIRE_EXPANSION,
-    ];
-    if (
-      vault.chain_type === ChainType.robinhood &&
-      expansionTypes.includes(createProposalReq.type)
-    ) {
+    const expansionTypes = [ProposalType.EXPANSION, ProposalType.ACQUIRE_EXPANSION];
+    if (vault.chain_type === ChainType.robinhood && expansionTypes.includes(createProposalReq.type)) {
       const pendingExpansion = await this.proposalRepository.findOne({
         where: {
           vaultId,
           proposalType: In(expansionTypes),
-          status: In([
-            ProposalStatus.UPCOMING,
-            ProposalStatus.ACTIVE,
-            ProposalStatus.PASSED,
-          ]),
+          status: In([ProposalStatus.UPCOMING, ProposalStatus.ACTIVE, ProposalStatus.PASSED]),
         },
-        select: ["id", "title", "status"],
+        select: ['id', 'title', 'status'],
       });
       if (pendingExpansion) {
         throw new BadRequestException(
           `Another expansion proposal ("${pendingExpansion.title}") is ${pendingExpansion.status}. ` +
-            "A vault runs one expansion at a time; create this one after it has finished.",
+            'A vault runs one expansion at a time; create this one after it has finished.'
         );
       }
     }
 
     let latestSnapshot = await this.snapshotRepository.findOne({
       where: { vaultId },
-      order: { createdAt: "DESC" },
+      order: { createdAt: 'DESC' },
     });
 
     // EVM vault: every proposal gets a fresh on-chain snapshot. The periodic one can
@@ -863,19 +759,17 @@ export class GovernanceService {
       try {
         latestSnapshot = await this.evmSnapshotService.createSnapshot(vaultId);
       } catch (err) {
-        throw new BadRequestException(
-          `Could not create voting snapshot for EVM vault: ${(err as Error).message}`,
-        );
+        throw new BadRequestException(`Could not create voting snapshot for EVM vault: ${(err as Error).message}`);
       }
     }
 
     // Get user early as we'll need their address for potential fee transaction
     const user = await this.userRepository.findOneBy({ id: userId });
     if (!user) {
-      throw new NotFoundException("User not found");
+      throw new NotFoundException('User not found');
     }
 
-    await this.getVotingPower(vaultId, userId, "create_proposal");
+    await this.getVotingPower(vaultId, userId, 'create_proposal');
 
     const isEvmVote = vault.chain_type === ChainType.robinhood;
     const minVotingDuration = isEvmVote
@@ -887,20 +781,18 @@ export class GovernanceService {
 
     if (createProposalReq.duration < minVotingDuration) {
       throw new BadRequestException(
-        `Voting duration must be at least ${minVotingDuration / 3600000} hours (${minVotingDuration}ms). Provided: ${createProposalReq.duration}ms`,
+        `Voting duration must be at least ${minVotingDuration / 3600000} hours (${minVotingDuration}ms). Provided: ${createProposalReq.duration}ms`
       );
     }
 
     if (createProposalReq.duration > maxVotingDuration) {
       throw new BadRequestException(
-        `Voting duration cannot exceed ${maxVotingDuration / 3600000} hours (${maxVotingDuration}ms). Provided: ${createProposalReq.duration}ms`,
+        `Voting duration cannot exceed ${maxVotingDuration / 3600000} hours (${maxVotingDuration}ms). Provided: ${createProposalReq.duration}ms`
       );
     }
 
     // ===== PROPOSAL TYPE SPECIFIC CONSTRAINTS =====
-    const startDate = new Date(
-      createProposalReq.startDate ?? createProposalReq.proposalStart,
-    );
+    const startDate = new Date(createProposalReq.startDate ?? createProposalReq.proposalStart);
 
     // Check for only 1 active expansion proposal at a time
     if (createProposalReq.type === ProposalType.EXPANSION) {
@@ -915,25 +807,24 @@ export class GovernanceService {
       if (activeExpansionProposal) {
         throw new BadRequestException(
           `Only one expansion proposal can be active at a time. ` +
-            `Please wait for the current expansion proposal "${activeExpansionProposal.title}" to complete before creating a new one.`,
+            `Please wait for the current expansion proposal "${activeExpansionProposal.title}" to complete before creating a new one.`
         );
       }
     }
 
     if (createProposalReq.type === ProposalType.ASSET_WHITELIST_UPDATE) {
-      const activeAssetWhitelistProposal =
-        await this.proposalRepository.findOne({
-          where: {
-            vaultId,
-            proposalType: ProposalType.ASSET_WHITELIST_UPDATE,
-            status: In([ProposalStatus.ACTIVE, ProposalStatus.UPCOMING]),
-          },
-        });
+      const activeAssetWhitelistProposal = await this.proposalRepository.findOne({
+        where: {
+          vaultId,
+          proposalType: ProposalType.ASSET_WHITELIST_UPDATE,
+          status: In([ProposalStatus.ACTIVE, ProposalStatus.UPCOMING]),
+        },
+      });
 
       if (activeAssetWhitelistProposal) {
         throw new BadRequestException(
           `Only one asset whitelist update proposal can be active at a time. ` +
-            `Please wait for the current proposal "${activeAssetWhitelistProposal.title}" to complete before creating a new one.`,
+            `Please wait for the current proposal "${activeAssetWhitelistProposal.title}" to complete before creating a new one.`
         );
       }
     }
@@ -941,31 +832,25 @@ export class GovernanceService {
     // Check for only 1 active market action proposal for the same asset at a time
     // EVM vaults skip all Cardano-specific marketplace action validation —
     // asset IDs are ERC-20 addresses, not DB UUIDs.
-    if (
-      createProposalReq.type === ProposalType.MARKETPLACE_ACTION &&
-      vault.chain_type !== ChainType.robinhood
-    ) {
+    if (createProposalReq.type === ProposalType.MARKETPLACE_ACTION && vault.chain_type !== ChainType.robinhood) {
       const requestedActions = createProposalReq.marketplaceActions || [];
 
       if (requestedActions.length > 0) {
         const requestedAssetIds = requestedActions
-          .filter(
-            (action) =>
-              action.exec !== ExecType.BUY && action.exec !== ExecType.OFFER,
-          )
-          .map((action) => action.assetId);
+          .filter(action => action.exec !== ExecType.BUY && action.exec !== ExecType.OFFER)
+          .map(action => action.assetId);
 
         const requestedBuyAssetIds = requestedActions
-          .filter((action) => action.exec === ExecType.BUY)
-          .map((action) => action.assetId);
+          .filter(action => action.exec === ExecType.BUY)
+          .map(action => action.assetId);
 
         const requestedOfferAssetIds = requestedActions
-          .filter((action) => action.exec === ExecType.OFFER)
-          .map((action) => action.assetId);
+          .filter(action => action.exec === ExecType.OFFER)
+          .map(action => action.assetId);
 
         const requestedCancelOfferAssetIds = requestedActions
-          .filter((action) => action.exec === ExecType.CANCEL_OFFER)
-          .map((action) => action.assetId);
+          .filter(action => action.exec === ExecType.CANCEL_OFFER)
+          .map(action => action.assetId);
 
         const activeMarketProposals = await this.proposalRepository.find({
           where: {
@@ -976,59 +861,45 @@ export class GovernanceService {
         });
 
         for (const existingProposal of activeMarketProposals) {
-          const existingActions =
-            existingProposal.metadata?.marketplaceActions || [];
+          const existingActions = existingProposal.metadata?.marketplaceActions || [];
 
           // Check DB assets (SELL / UNLIST / UPDATE_LISTING)
           if (requestedAssetIds.length > 0) {
             const existingDbAssetIds = existingActions
-              .filter(
-                (a: any) =>
-                  a.exec !== ExecType.BUY && a.exec !== ExecType.OFFER,
-              )
+              .filter((a: any) => a.exec !== ExecType.BUY && a.exec !== ExecType.OFFER)
               .map((a: any) => a.assetId);
 
-            const overlapping = requestedAssetIds.filter((id) =>
-              existingDbAssetIds.includes(id),
-            );
+            const overlapping = requestedAssetIds.filter(id => existingDbAssetIds.includes(id));
 
             if (overlapping.length > 0) {
               const records = await this.assetRepository.find({
                 where: { id: In(overlapping) },
-                select: ["id", "name"],
+                select: ['id', 'name'],
               });
-              const assetNames = records.map((a) => a.name || a.id).join(", ");
+              const assetNames = records.map(a => a.name || a.id).join(', ');
 
               throw new BadRequestException(
                 `Cannot create market action proposal. The following assets are already in an active proposal "${existingProposal.title}": ${assetNames}. ` +
-                  `Please wait for that proposal to complete before creating a new one for these assets.`,
+                  `Please wait for that proposal to complete before creating a new one for these assets.`
               );
             }
           }
 
           // Check BUY and OFFER assets — they are mutually exclusive for the same NFT
           // (cannot BUY if an active OFFER exists for it, and vice versa)
-          const allRequestedExternalIds = [
-            ...requestedBuyAssetIds,
-            ...requestedOfferAssetIds,
-          ];
+          const allRequestedExternalIds = [...requestedBuyAssetIds, ...requestedOfferAssetIds];
 
           if (allRequestedExternalIds.length > 0) {
             const existingExternalIds = existingActions
-              .filter(
-                (a: any) =>
-                  a.exec === ExecType.BUY || a.exec === ExecType.OFFER,
-              )
+              .filter((a: any) => a.exec === ExecType.BUY || a.exec === ExecType.OFFER)
               .map((a: any) => a.assetId);
 
-            const overlapping = allRequestedExternalIds.filter((id) =>
-              existingExternalIds.includes(id),
-            );
+            const overlapping = allRequestedExternalIds.filter(id => existingExternalIds.includes(id));
 
             if (overlapping.length > 0) {
               throw new BadRequestException(
                 `Cannot create proposal. Some NFTs already have an active buy or offer proposal "${existingProposal.title}". ` +
-                  `Please wait for that proposal to complete before creating a new one for these NFTs.`,
+                  `Please wait for that proposal to complete before creating a new one for these NFTs.`
               );
             }
           }
@@ -1039,20 +910,18 @@ export class GovernanceService {
               .filter((a: any) => a.exec === ExecType.CANCEL_OFFER)
               .map((a: any) => a.assetId);
 
-            const overlapping = requestedCancelOfferAssetIds.filter((id) =>
-              existingCancelOfferAssetIds.includes(id),
-            );
+            const overlapping = requestedCancelOfferAssetIds.filter(id => existingCancelOfferAssetIds.includes(id));
 
             if (overlapping.length > 0) {
               const records = await this.assetRepository.find({
                 where: { id: In(overlapping) },
-                select: ["id", "name"],
+                select: ['id', 'name'],
               });
-              const assetNames = records.map((a) => a.name || a.id).join(", ");
+              const assetNames = records.map(a => a.name || a.id).join(', ');
 
               throw new BadRequestException(
                 `Cannot create cancel-offer proposal. The following assets already have an active cancel-offer proposal "${existingProposal.title}": ${assetNames}. ` +
-                  `Please wait for that proposal to complete before creating a new one for these assets.`,
+                  `Please wait for that proposal to complete before creating a new one for these assets.`
               );
             }
           }
@@ -1070,30 +939,23 @@ export class GovernanceService {
             if (existingCancelOfferDbAssetIds.length > 0) {
               const cancelOfferAssets = await this.assetRepository.find({
                 where: { id: In(existingCancelOfferDbAssetIds) },
-                select: ["id", "policy_id", "asset_id", "name"],
+                select: ['id', 'policy_id', 'asset_id', 'name'],
               });
 
-              for (const action of requestedActions.filter(
-                (a: any) => a.exec === ExecType.OFFER,
-              )) {
-                const policyId =
-                  action.assetId.length >= 56
-                    ? action.assetId.slice(0, 56)
-                    : action.assetId;
-                const hexAssetName =
-                  action.assetId.length > 56 ? action.assetId.slice(56) : null;
+              for (const action of requestedActions.filter((a: any) => a.exec === ExecType.OFFER)) {
+                const policyId = action.assetId.length >= 56 ? action.assetId.slice(0, 56) : action.assetId;
+                const hexAssetName = action.assetId.length > 56 ? action.assetId.slice(56) : null;
 
                 const conflict = cancelOfferAssets.find(
-                  (ca) =>
+                  ca =>
                     ca.policy_id.toLowerCase() === policyId.toLowerCase() &&
-                    (!hexAssetName ||
-                      ca.asset_id.toLowerCase() === hexAssetName.toLowerCase()),
+                    (!hexAssetName || ca.asset_id.toLowerCase() === hexAssetName.toLowerCase())
                 );
 
                 if (conflict) {
                   throw new BadRequestException(
                     `Cannot create offer proposal. NFT "${conflict.name || policyId}" already has an active cancel-offer proposal "${existingProposal.title}". ` +
-                      `Please wait for that cancel-offer proposal to complete before placing a new offer on this NFT.`,
+                      `Please wait for that cancel-offer proposal to complete before placing a new offer on this NFT.`
                   );
                 }
               }
@@ -1109,10 +971,7 @@ export class GovernanceService {
       title: createProposalReq.title,
       description: createProposalReq.description,
       proposalType: createProposalReq.type,
-      status:
-        startDate <= new Date()
-          ? ProposalStatus.ACTIVE
-          : ProposalStatus.UPCOMING,
+      status: startDate <= new Date() ? ProposalStatus.ACTIVE : ProposalStatus.UPCOMING,
       startDate,
       endDate: new Date(startDate.getTime() + createProposalReq.duration),
       creatorId: userId,
@@ -1141,21 +1000,14 @@ export class GovernanceService {
 
           if (!amount) {
             throw new BadRequestException(
-              "distributionAmount (base units, as a string) is required for EVM distribution proposals. " +
-                "distributionLovelaceAmount is Cardano-only.",
+              'distributionAmount (base units, as a string) is required for EVM distribution proposals. ' +
+                'distributionLovelaceAmount is Cardano-only.'
             );
           }
 
-          const validation =
-            await this.evmDistributionService.validateDistribution(
-              vaultId,
-              asset,
-              amount,
-            );
+          const validation = await this.evmDistributionService.validateDistribution(vaultId, asset, amount);
           if (!validation.valid) {
-            throw new BadRequestException(
-              validation.reason ?? "Distribution validation failed",
-            );
+            throw new BadRequestException(validation.reason ?? 'Distribution validation failed');
           }
 
           proposal.metadata.distributionAsset = asset;
@@ -1173,37 +1025,26 @@ export class GovernanceService {
         const lovelaceAmount = createProposalReq.distributionLovelaceAmount;
 
         if (!lovelaceAmount || lovelaceAmount <= 0) {
-          throw new BadRequestException(
-            "Distribution lovelace amount is required and must be greater than 0",
-          );
+          throw new BadRequestException('Distribution lovelace amount is required and must be greater than 0');
         }
 
         // Validate distribution using DistributionService
-        const validation = await this.distributionService.validateDistribution(
-          vaultId,
-          lovelaceAmount.toString(),
-        );
+        const validation = await this.distributionService.validateDistribution(vaultId, lovelaceAmount.toString());
 
         if (!validation.valid) {
-          throw new BadRequestException(validation.errors.join("; "));
+          throw new BadRequestException(validation.errors.join('; '));
         }
 
         // Store the lovelace amount in metadata
-        proposal.metadata.distributionLovelaceAmount =
-          lovelaceAmount.toString();
+        proposal.metadata.distributionLovelaceAmount = lovelaceAmount.toString();
         break;
       }
 
       case ProposalType.TERMINATION: {
         // Termination redeems VT for the vault's free assets; with none it cannot run on-chain
         // (`beginTermination` needs at least one asset), so refuse at creation.
-        if (
-          vault.chain_type === ChainType.robinhood &&
-          vault.contract_address
-        ) {
-          const free = await this.evmFreeTerminationAssets(
-            vault.contract_address,
-          );
+        if (vault.chain_type === ChainType.robinhood && vault.contract_address) {
+          const free = await this.evmFreeTerminationAssets(vault.contract_address);
           if (free.native === 0n && free.erc20Count === 0) {
             throw new BadRequestException(EMPTY_VAULT_TERMINATION_REASON);
           }
@@ -1216,9 +1057,7 @@ export class GovernanceService {
 
         // Skip LP pool validation on testnet (no real DEXes)
         if (!this.isMainnet) {
-          this.logger.log(
-            "Skipping LP pool validation for termination on testnet",
-          );
+          this.logger.log('Skipping LP pool validation for termination on testnet');
           break;
         }
 
@@ -1231,7 +1070,7 @@ export class GovernanceService {
         // Check for unrecoverable LP pools before allowing termination
         if (!vault.script_hash || !vault.asset_vault_name) {
           this.logger.warn(
-            `Cannot validate LP pools for termination: vault ${vault.id} missing script_hash or asset_vault_name`,
+            `Cannot validate LP pools for termination: vault ${vault.id} missing script_hash or asset_vault_name`
           );
           break;
         }
@@ -1243,33 +1082,26 @@ export class GovernanceService {
           const allPools = await this.tapToolsClient.getTokenPools(vtUnit);
 
           if (!allPools || allPools.length === 0) {
-            this.logger.log(
-              `No LP pools detected for vault ${vault.id}. Termination can proceed.`,
-            );
+            this.logger.log(`No LP pools detected for vault ${vault.id}. Termination can proceed.`);
             break;
           }
 
           // Get VyFi pools and check which LP tokens exist in admin wallet
-          const vyfiPools = allPools.filter((pool) =>
-            pool.exchange.toLowerCase().includes("vyfi"),
-          );
+          const vyfiPools = allPools.filter(pool => pool.exchange.toLowerCase().includes('vyfi'));
           let recoverableLpTokenUnit: string | null = null;
 
           if (vyfiPools.length > 0) {
             try {
               // Get admin wallet assets to check which VyFi LP tokens we actually hold
-              const adminAddressInfo = await this.blockfrost.addressesExtended(
-                this.adminAddress,
-              );
-              const adminAssetUnits =
-                adminAddressInfo.amount?.map((a) => a.unit) || [];
+              const adminAddressInfo = await this.blockfrost.addressesExtended(this.adminAddress);
+              const adminAssetUnits = adminAddressInfo.amount?.map(a => a.unit) || [];
 
               // Find which VyFi LP token unit exists in admin wallet
               for (const vyfiPool of vyfiPools) {
                 if (adminAssetUnits.includes(vyfiPool.lpTokenUnit)) {
                   recoverableLpTokenUnit = vyfiPool.lpTokenUnit;
                   this.logger.log(
-                    `Found recoverable VyFi LP token in admin wallet: ${recoverableLpTokenUnit.slice(0, 16)}...${recoverableLpTokenUnit.slice(-8)}`,
+                    `Found recoverable VyFi LP token in admin wallet: ${recoverableLpTokenUnit.slice(0, 16)}...${recoverableLpTokenUnit.slice(-8)}`
                   );
                   break;
                 }
@@ -1277,15 +1109,12 @@ export class GovernanceService {
 
               if (!recoverableLpTokenUnit) {
                 this.logger.warn(
-                  `Found ${vyfiPools.length} VyFi pool(s) but none of the LP tokens exist in admin wallet`,
+                  `Found ${vyfiPools.length} VyFi pool(s) but none of the LP tokens exist in admin wallet`
                 );
               }
             } catch (error) {
-              const errorMessage =
-                error instanceof Error ? error.message : "Unknown error";
-              this.logger.warn(
-                `Failed to check admin wallet for VyFi LP tokens: ${errorMessage}`,
-              );
+              const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+              this.logger.warn(`Failed to check admin wallet for VyFi LP tokens: ${errorMessage}`);
             }
           }
 
@@ -1293,8 +1122,8 @@ export class GovernanceService {
           // A pool is unrecoverable if:
           // 1. It's not VyFi, OR
           // 2. It's VyFi but the LP token unit is not in admin wallet
-          const unrecoverablePools = allPools.filter((pool) => {
-            const isVyFi = pool.exchange.toLowerCase().includes("vyfi");
+          const unrecoverablePools = allPools.filter(pool => {
+            const isVyFi = pool.exchange.toLowerCase().includes('vyfi');
 
             if (!isVyFi) {
               // Non-VyFi pools are always unrecoverable
@@ -1314,52 +1143,40 @@ export class GovernanceService {
           if (unrecoverablePools.length > 0) {
             // Calculate total ADA in unrecoverable pools
             // tokenB is null for ADA, so use tokenBLocked when tokenB is null/empty
-            const totalUnrecoverableAda = unrecoverablePools.reduce(
-              (sum, pool) => {
-                const adaAmount =
-                  !pool.tokenB || pool.tokenB === ""
-                    ? pool.tokenBLocked
-                    : pool.tokenALocked;
-                return sum + adaAmount;
-              },
-              0,
-            );
+            const totalUnrecoverableAda = unrecoverablePools.reduce((sum, pool) => {
+              const adaAmount = !pool.tokenB || pool.tokenB === '' ? pool.tokenBLocked : pool.tokenALocked;
+              return sum + adaAmount;
+            }, 0);
 
             // Only block if there's more than 10 ADA in unrecoverable pools
             const MIN_ADA_TO_BLOCK_TERMINATION = 10;
 
             if (totalUnrecoverableAda >= MIN_ADA_TO_BLOCK_TERMINATION) {
               const poolDetails = unrecoverablePools
-                .map((pool) => {
-                  const adaAmount =
-                    !pool.tokenB || pool.tokenB === ""
-                      ? pool.tokenBLocked
-                      : pool.tokenALocked;
-                  const vtAmount =
-                    !pool.tokenB || pool.tokenB === ""
-                      ? pool.tokenALocked
-                      : pool.tokenBLocked;
+                .map(pool => {
+                  const adaAmount = !pool.tokenB || pool.tokenB === '' ? pool.tokenBLocked : pool.tokenALocked;
+                  const vtAmount = !pool.tokenB || pool.tokenB === '' ? pool.tokenALocked : pool.tokenBLocked;
                   return `${pool.exchange} (${adaAmount.toFixed(2)} ADA, ~${vtAmount.toFixed(0)} VT)`;
                 })
-                .join(", ");
+                .join(', ');
 
               throw new BadRequestException(
                 `Cannot initiate termination: Vault has ${totalUnrecoverableAda.toFixed(2)} ADA in unrecoverable liquidity pools. ` +
                   `Found on: ${poolDetails}. ` +
-                  `${recoverableLpTokenUnit ? `Only the VyFi pool with LP token ${recoverableLpTokenUnit.slice(0, 16)}... can be automatically recovered.` : "No recoverable VyFi LP found."} ` +
-                  `Please remove liquidity from ${unrecoverablePools.map((p) => p.exchange).join(", ")} before creating a termination proposal, ` +
-                  `or create a marketplace proposal to remove LP tokens first.`,
+                  `${recoverableLpTokenUnit ? `Only the VyFi pool with LP token ${recoverableLpTokenUnit.slice(0, 16)}... can be automatically recovered.` : 'No recoverable VyFi LP found.'} ` +
+                  `Please remove liquidity from ${unrecoverablePools.map(p => p.exchange).join(', ')} before creating a termination proposal, ` +
+                  `or create a marketplace proposal to remove LP tokens first.`
               );
             } else {
               // Log warning but allow termination
               this.logger.warn(
                 `Termination proposal for vault ${vault.id} has ${totalUnrecoverableAda.toFixed(2)} ADA in unrecoverable pools (below ${MIN_ADA_TO_BLOCK_TERMINATION} ADA threshold). ` +
-                  `Pools: ${unrecoverablePools.map((p) => p.exchange).join(", ")}. Proceeding with termination.`,
+                  `Pools: ${unrecoverablePools.map(p => p.exchange).join(', ')}. Proceeding with termination.`
               );
             }
           } else {
             this.logger.log(
-              `Termination proposal validated: All ${allPools.length} LP pool(s) are recoverable. Safe to proceed.`,
+              `Termination proposal validated: All ${allPools.length} LP pool(s) are recoverable. Safe to proceed.`
             );
           }
         } catch (error) {
@@ -1368,10 +1185,9 @@ export class GovernanceService {
             throw error;
           }
           // For other errors (API failures, etc), log warning but don't block termination
-          const errorMessage =
-            error instanceof Error ? error.message : "Unknown error";
+          const errorMessage = error instanceof Error ? error.message : 'Unknown error';
           this.logger.warn(
-            `Failed to check LP pools for termination validation: ${errorMessage}. Proceeding with termination proposal.`,
+            `Failed to check LP pools for termination validation: ${errorMessage}. Proceeding with termination proposal.`
           );
         }
         break;
@@ -1379,8 +1195,7 @@ export class GovernanceService {
 
       case ProposalType.BURNING:
         if (createProposalReq.metadata) {
-          proposal.metadata.burnAssets =
-            createProposalReq.metadata.burnAssets || [];
+          proposal.metadata.burnAssets = createProposalReq.metadata.burnAssets || [];
         }
         break;
 
@@ -1389,9 +1204,7 @@ export class GovernanceService {
           // Prefer the canonical `marketplaceActions` field if present, otherwise fall back to
           // the legacy `buyingSellingOptions` field for backward compatibility.
           proposal.metadata.marketplaceActions =
-            createProposalReq.metadata.marketplaceActions ??
-            createProposalReq.metadata.buyingSellingOptions ??
-            [];
+            createProposalReq.metadata.marketplaceActions ?? createProposalReq.metadata.buyingSellingOptions ?? [];
           proposal.abstain = createProposalReq.metadata.abstain || false;
 
           for (const option of proposal.metadata.marketplaceActions) {
@@ -1400,9 +1213,7 @@ export class GovernanceService {
             });
 
             if (!asset) {
-              throw new BadRequestException(
-                `Asset with ID ${option.assetId} not found`,
-              );
+              throw new BadRequestException(`Asset with ID ${option.assetId} not found`);
             }
           }
         }
@@ -1419,43 +1230,36 @@ export class GovernanceService {
           // Closing an LP position is not a trade and stays allowed.
           if (
             vault.vault_archetype === VaultArchetype.index_weighted &&
-            actions.some(
-              (a) => (a as Record<string, any>)?.exec !== "CLOSE_POSITION",
-            )
+            actions.some(a => (a as Record<string, any>)?.exec !== 'CLOSE_POSITION')
           ) {
             throw new BadRequestException(
-              "Index vaults cannot create swap proposals. Change the basket with a re-weight proposal instead.",
+              'Index vaults cannot create swap proposals. Change the basket with a re-weight proposal instead.'
             );
           }
-          this.indexVaultService.assertMarketSwapOutputsAllowed(
-            actions as Array<Record<string, any>>,
-          );
+          this.indexVaultService.assertMarketSwapOutputsAllowed(actions as Array<Record<string, any>>);
           // Mainnet token trades run through the Uniswap swap adapter; refuse
           // any that cannot be routed now rather than after the vote.
           if (Number(vault.chain_id) === 4663) {
-            await this.indexVaultService.assertMarketSwapsRoutable(
-              vault,
-              actions as Array<Record<string, any>>,
-            );
+            await this.indexVaultService.assertMarketSwapsRoutable(vault, actions as Array<Record<string, any>>);
           }
           proposal.metadata.marketplaceActions = actions;
           break;
         }
 
         // Validate that all actions use the same market (no mixing DexHunter and WayUp)
-        const markets = new Set(actions.map((a) => a.market?.toLowerCase()));
+        const markets = new Set(actions.map(a => a.market?.toLowerCase()));
         if (markets.size > 1) {
           throw new BadRequestException(
-            "Cannot mix different markets in same proposal. Use either DexHunter or WayUp, not both.",
+            'Cannot mix different markets in same proposal. Use either DexHunter or WayUp, not both.'
           );
         }
 
         const market = actions[0]?.market;
 
         // Pre-check (mainnet only): ensure treasury has enough ADA for WayUp BUY and OFFER operations
-        if (this.isMainnet && market?.toLowerCase() === "wayup") {
-          const buyActions = actions.filter((a) => a.exec === ExecType.BUY);
-          const offerActions = actions.filter((a) => a.exec === ExecType.OFFER);
+        if (this.isMainnet && market?.toLowerCase() === 'wayup') {
+          const buyActions = actions.filter(a => a.exec === ExecType.BUY);
+          const offerActions = actions.filter(a => a.exec === ExecType.OFFER);
 
           const totalBuyAda = buyActions.reduce((sum, a) => {
             const maxPrice = a.price ? parseFloat(a.price) : 0;
@@ -1471,22 +1275,19 @@ export class GovernanceService {
 
           if (totalMaxAda > 0) {
             try {
-              const balance =
-                await this.treasuryWalletService.getTreasuryWalletBalance(
-                  vaultId,
-                );
+              const balance = await this.treasuryWalletService.getTreasuryWalletBalance(vaultId);
               const adaBalance = balance.lovelace / 1_000_000;
 
               if (adaBalance < totalMaxAda) {
                 throw new BadRequestException(
                   `Treasury wallet has insufficient ADA for this proposal. ` +
-                    `Required up to ${totalMaxAda} ADA for WayUp buys/offers, available: ${adaBalance.toFixed(2)} ADA.`,
+                    `Required up to ${totalMaxAda} ADA for WayUp buys/offers, available: ${adaBalance.toFixed(2)} ADA.`
                 );
               }
             } catch (error) {
               this.logger.error(
                 `Failed to validate treasury balance for vault ${vaultId}: ${error.message}`,
-                error.stack,
+                error.stack
               );
 
               if (error instanceof BadRequestException) {
@@ -1494,7 +1295,7 @@ export class GovernanceService {
               }
 
               throw new BadRequestException(
-                "Unable to validate treasury wallet balance for this proposal. Please try again later.",
+                'Unable to validate treasury wallet balance for this proposal. Please try again later.'
               );
             }
           }
@@ -1503,21 +1304,10 @@ export class GovernanceService {
         // For DexHunter, fetch all assets and aggregate by token to allow multi-asset swaps
         const assetsByToken = new Map<
           string,
-          Array<
-            Pick<
-              Asset,
-              | "id"
-              | "status"
-              | "type"
-              | "policy_id"
-              | "asset_id"
-              | "quantity"
-              | "name"
-            >
-          >
+          Array<Pick<Asset, 'id' | 'status' | 'type' | 'policy_id' | 'asset_id' | 'quantity' | 'name'>>
         >();
 
-        if (market?.toLowerCase() === "dexhunter") {
+        if (market?.toLowerCase() === 'dexhunter') {
           // Fetch all swappable FT assets (LOCKED in vault + EXTRACTED in treasury)
           const allFTs = await this.assetRepository.find({
             where: {
@@ -1525,19 +1315,11 @@ export class GovernanceService {
               type: AssetType.FT,
               status: In([AssetStatus.LOCKED, AssetStatus.EXTRACTED]),
             },
-            select: [
-              "id",
-              "status",
-              "type",
-              "policy_id",
-              "asset_id",
-              "quantity",
-              "name",
-            ],
+            select: ['id', 'status', 'type', 'policy_id', 'asset_id', 'quantity', 'name'],
           });
 
           // Group assets by token (policy_id + asset_id)
-          allFTs.forEach((asset) => {
+          allFTs.forEach(asset => {
             const tokenKey = asset.policy_id + asset.asset_id;
             if (!assetsByToken.has(tokenKey)) {
               assetsByToken.set(tokenKey, []);
@@ -1548,54 +1330,47 @@ export class GovernanceService {
 
         // Validate all assets exist and handle market-specific validation
         await Promise.all(
-          actions.map(async (action) => {
+          actions.map(async action => {
             // BUY actions target external NFTs (not in our DB) — skip DB lookup, validate via WayUp API below
             if (action.exec === ExecType.BUY) {
-              if (market?.toLowerCase() === "wayup") {
-                const policyId =
-                  action.assetId.length >= 56
-                    ? action.assetId.slice(0, 56)
-                    : action.assetId;
+              if (market?.toLowerCase() === 'wayup') {
+                const policyId = action.assetId.length >= 56 ? action.assetId.slice(0, 56) : action.assetId;
 
                 const isWhitelisted = vault.assets_whitelist?.some(
-                  (whitelistItem) => whitelistItem.policy_id === policyId,
+                  whitelistItem => whitelistItem.policy_id === policyId
                 );
 
                 if (!isWhitelisted) {
                   throw new BadRequestException(
-                    `Policy ID ${policyId.substring(0, 6)}...${policyId.substring(policyId.length - 6)} is not whitelisted for this vault.`,
+                    `Policy ID ${policyId.substring(0, 6)}...${policyId.substring(policyId.length - 6)} is not whitelisted for this vault.`
                   );
                 }
 
-                const collectionResponse =
-                  await this.wayUpPricingService.getCollectionAssets({
-                    policyId,
-                    saleType: "listedOnly",
-                    orderBy: "priceAsc",
-                    term: action.assetName,
-                    limit: 1,
-                  });
+                const collectionResponse = await this.wayUpPricingService.getCollectionAssets({
+                  policyId,
+                  saleType: 'listedOnly',
+                  orderBy: 'priceAsc',
+                  term: action.assetName,
+                  limit: 1,
+                });
 
                 const exactAsset = collectionResponse.results?.[0];
 
-                const displayName =
-                  exactAsset?.name || action.assetName || action.assetId;
+                const displayName = exactAsset?.name || action.assetName || action.assetId;
 
                 if (!exactAsset?.listing) {
                   throw new BadRequestException(
-                    `NFT ${displayName} is not available for purchase — no active listing found on WayUp.`,
+                    `NFT ${displayName} is not available for purchase — no active listing found on WayUp.`
                   );
                 }
 
                 const listingPriceAda = exactAsset.listing.price / 1_000_000;
-                const maxPriceAda = action.price
-                  ? parseFloat(action.price)
-                  : null;
+                const maxPriceAda = action.price ? parseFloat(action.price) : null;
 
                 if (maxPriceAda != null && listingPriceAda > maxPriceAda) {
                   throw new BadRequestException(
                     `NFT ${displayName} current listing price is ${listingPriceAda} ADA, ` +
-                      `but proposal max price is ${maxPriceAda} ADA. Update the price or choose a different asset.`,
+                      `but proposal max price is ${maxPriceAda} ADA. Update the price or choose a different asset.`
                   );
                 }
 
@@ -1613,83 +1388,70 @@ export class GovernanceService {
 
             // OFFER actions target external NFTs — validate policy whitelist and NFT existence via WayUp API
             if (action.exec === ExecType.OFFER) {
-              if (market?.toLowerCase() === "wayup") {
-                const policyId =
-                  action.assetId.length >= 56
-                    ? action.assetId.slice(0, 56)
-                    : action.assetId;
+              if (market?.toLowerCase() === 'wayup') {
+                const policyId = action.assetId.length >= 56 ? action.assetId.slice(0, 56) : action.assetId;
 
                 const isWhitelisted = vault.assets_whitelist?.some(
-                  (whitelistItem) => whitelistItem.policy_id === policyId,
+                  whitelistItem => whitelistItem.policy_id === policyId
                 );
 
                 if (!isWhitelisted) {
                   throw new BadRequestException(
-                    `Policy ID ${policyId.substring(0, 6)}...${policyId.substring(policyId.length - 6)} is not whitelisted for this vault.`,
+                    `Policy ID ${policyId.substring(0, 6)}...${policyId.substring(policyId.length - 6)} is not whitelisted for this vault.`
                   );
                 }
 
-                if (
-                  !action.price ||
-                  isNaN(parseFloat(action.price)) ||
-                  parseFloat(action.price) <= 0
-                ) {
+                if (!action.price || isNaN(parseFloat(action.price)) || parseFloat(action.price) <= 0) {
                   throw new BadRequestException(
-                    `Offer price is required and must be greater than 0 for OFFER action on NFT ${action.assetName || action.assetId}.`,
+                    `Offer price is required and must be greater than 0 for OFFER action on NFT ${action.assetName || action.assetId}.`
                   );
                 }
 
                 const MIN_OFFER_PRICE_ADA = 5;
                 if (parseFloat(action.price) < MIN_OFFER_PRICE_ADA) {
                   throw new BadRequestException(
-                    `Minimum offer price is ${MIN_OFFER_PRICE_ADA} ADA for NFT ${action.assetName || action.assetId}.`,
+                    `Minimum offer price is ${MIN_OFFER_PRICE_ADA} ADA for NFT ${action.assetName || action.assetId}.`
                   );
                 }
 
                 // Query WayUp to confirm the NFT exists and resolve hex assetName for nftSnapshot
                 // Unlike BUY, the NFT doesn't need to be listed — we can offer on any NFT in the collection
-                const collectionResponse =
-                  await this.wayUpPricingService.getCollectionAssets({
-                    policyId,
-                    term: action.assetName,
-                    limit: 1,
-                  });
+                const collectionResponse = await this.wayUpPricingService.getCollectionAssets({
+                  policyId,
+                  term: action.assetName,
+                  limit: 1,
+                });
 
                 const exactAsset = collectionResponse.results?.[0];
-                const displayName =
-                  exactAsset?.name || action.assetName || action.assetId;
+                const displayName = exactAsset?.name || action.assetName || action.assetId;
 
                 if (!exactAsset) {
                   throw new BadRequestException(
-                    `NFT ${displayName} was not found in collection ${policyId.substring(0, 8)}... on WayUp. Cannot place an offer.`,
+                    `NFT ${displayName} was not found in collection ${policyId.substring(0, 8)}... on WayUp. Cannot place an offer.`
                   );
                 }
 
-                const existingOfferedAsset = await this.assetRepository.findOne(
-                  {
-                    where: {
-                      vault: { id: vaultId },
-                      policy_id: exactAsset.policyId,
-                      asset_id: exactAsset.assetName,
-                      status: AssetStatus.OFFERED,
-                      origin_type: AssetOriginType.OFFERED,
-                      deleted: false,
-                    },
-                    select: ["id", "name"],
+                const existingOfferedAsset = await this.assetRepository.findOne({
+                  where: {
+                    vault: { id: vaultId },
+                    policy_id: exactAsset.policyId,
+                    asset_id: exactAsset.assetName,
+                    status: AssetStatus.OFFERED,
+                    origin_type: AssetOriginType.OFFERED,
+                    deleted: false,
                   },
-                );
+                  select: ['id', 'name'],
+                });
 
                 if (existingOfferedAsset) {
                   throw new BadRequestException(
                     `An active offer already exists in this vault for NFT ${displayName}. ` +
-                      `Wait until the offer is accepted, cancelled, or removed before creating a new offer proposal.`,
+                      `Wait until the offer is accepted, cancelled, or removed before creating a new offer proposal.`
                   );
                 }
 
                 const offerPriceAda = parseFloat(action.price);
-                const currentListingPriceAda = exactAsset.listing
-                  ? exactAsset.listing.price / 1_000_000
-                  : null;
+                const currentListingPriceAda = exactAsset.listing ? exactAsset.listing.price / 1_000_000 : null;
 
                 action.nftSnapshot = {
                   name: exactAsset.name,
@@ -1705,10 +1467,8 @@ export class GovernanceService {
 
             // CANCEL_OFFER actions cancel an existing vault offer (DB asset with OFFERED status)
             if (action.exec === ExecType.CANCEL_OFFER) {
-              if (market?.toLowerCase() !== "wayup") {
-                throw new BadRequestException(
-                  "CANCEL_OFFER is only supported on WayUp marketplace",
-                );
+              if (market?.toLowerCase() !== 'wayup') {
+                throw new BadRequestException('CANCEL_OFFER is only supported on WayUp marketplace');
               }
 
               const offeredAsset = await this.assetRepository.findOne({
@@ -1718,76 +1478,70 @@ export class GovernanceService {
                   deleted: false,
                 },
                 select: [
-                  "id",
-                  "status",
-                  "origin_type",
-                  "type",
-                  "policy_id",
-                  "asset_id",
-                  "quantity",
-                  "name",
-                  "image",
-                  "metadata",
-                  "listing_tx_hash",
-                  "listing_price",
-                  "floor_price",
+                  'id',
+                  'status',
+                  'origin_type',
+                  'type',
+                  'policy_id',
+                  'asset_id',
+                  'quantity',
+                  'name',
+                  'image',
+                  'metadata',
+                  'listing_tx_hash',
+                  'listing_price',
+                  'floor_price',
                 ],
               });
 
               if (!offeredAsset) {
-                throw new BadRequestException(
-                  `Asset with ID ${action.assetId} not found`,
-                );
+                throw new BadRequestException(`Asset with ID ${action.assetId} not found`);
               }
 
               if (offeredAsset.type !== AssetType.NFT) {
                 throw new BadRequestException(
-                  `CANCEL_OFFER only supports NFT assets. Asset ${action.assetId} is not an NFT.`,
+                  `CANCEL_OFFER only supports NFT assets. Asset ${action.assetId} is not an NFT.`
                 );
               }
 
               if (offeredAsset.status !== AssetStatus.OFFERED) {
                 throw new BadRequestException(
-                  `Asset "${offeredAsset.name || action.assetId}" is not in OFFERED status. Only active offers can be cancelled.`,
+                  `Asset "${offeredAsset.name || action.assetId}" is not in OFFERED status. Only active offers can be cancelled.`
                 );
               }
 
               if (offeredAsset.origin_type !== AssetOriginType.OFFERED) {
                 throw new BadRequestException(
-                  `Asset "${offeredAsset.name || action.assetId}" is not an active vault offer. Only OFFERED-origin assets can be cancelled.`,
+                  `Asset "${offeredAsset.name || action.assetId}" is not an active vault offer. Only OFFERED-origin assets can be cancelled.`
                 );
               }
 
               if (!offeredAsset.listing_tx_hash) {
                 throw new BadRequestException(
-                  `Asset "${offeredAsset.name || action.assetId}" is missing offer transaction reference. Cannot create cancel-offer proposal.`,
+                  `Asset "${offeredAsset.name || action.assetId}" is missing offer transaction reference. Cannot create cancel-offer proposal.`
                 );
               }
 
               if (this.isMainnet) {
-                const treasuryWallet =
-                  await this.treasuryWalletService.getTreasuryWallet(vaultId);
+                const treasuryWallet = await this.treasuryWalletService.getTreasuryWallet(vaultId);
                 if (!treasuryWallet?.address) {
                   throw new BadRequestException(
-                    "Treasury wallet is not configured for this vault. Cannot verify offer status on WayUp.",
+                    'Treasury wallet is not configured for this vault. Cannot verify offer status on WayUp.'
                   );
                 }
 
                 try {
-                  const offerState =
-                    await this.wayUpPricingService.getVaultOfferMarketplaceState(
-                      treasuryWallet.address,
-                      offeredAsset.policy_id,
-                      offeredAsset.asset_id,
-                    );
+                  const offerState = await this.wayUpPricingService.getVaultOfferMarketplaceState(
+                    treasuryWallet.address,
+                    offeredAsset.policy_id,
+                    offeredAsset.asset_id
+                  );
 
-                  if (offerState !== "active") {
+                  if (offerState !== 'active') {
                     const assetLabel = offeredAsset.name || action.assetId;
                     throw new BadRequestException(
-                      this.wayUpPricingService.getOfferResolutionUserMessage(
-                        offerState,
-                        assetLabel,
-                      ) + " Cancel-offer proposal cannot be created.",
+                      this.wayUpPricingService.getOfferResolutionUserMessage(offerState, assetLabel) +
+                        ' Cancel-offer proposal cannot be created.'
                     );
                   }
                 } catch (error) {
@@ -1795,27 +1549,19 @@ export class GovernanceService {
                     throw error;
                   }
 
-                  const errorMessage =
-                    error instanceof Error ? error.message : String(error);
+                  const errorMessage = error instanceof Error ? error.message : String(error);
                   this.logger.error(
                     `Failed to verify offer status on WayUp for asset ${offeredAsset.id}: ${errorMessage}`,
-                    error instanceof Error ? error.stack : undefined,
+                    error instanceof Error ? error.stack : undefined
                   );
-                  throw new BadRequestException(
-                    "Unable to verify offer status on WayUp. Please try again later.",
-                  );
+                  throw new BadRequestException('Unable to verify offer status on WayUp. Please try again later.');
                 }
               }
 
-              const offerPriceAda = Number(
-                offeredAsset.listing_price ?? offeredAsset.floor_price ?? 0,
-              );
+              const offerPriceAda = Number(offeredAsset.listing_price ?? offeredAsset.floor_price ?? 0);
 
               action.nftSnapshot = {
-                name:
-                  offeredAsset.name ||
-                  offeredAsset.metadata?.name ||
-                  "Unknown NFT",
+                name: offeredAsset.name || offeredAsset.metadata?.name || 'Unknown NFT',
                 image: offeredAsset.image ?? null,
                 listingPriceAda: offerPriceAda,
                 policyId: offeredAsset.policy_id,
@@ -1828,83 +1574,55 @@ export class GovernanceService {
 
             const asset: Pick<
               Asset,
-              | "id"
-              | "status"
-              | "type"
-              | "policy_id"
-              | "asset_id"
-              | "quantity"
-              | "name"
-              | "listing_tx_hash"
+              'id' | 'status' | 'type' | 'policy_id' | 'asset_id' | 'quantity' | 'name' | 'listing_tx_hash'
             > = await this.assetRepository.findOne({
               where: { id: action.assetId },
-              select: [
-                "id",
-                "status",
-                "type",
-                "policy_id",
-                "asset_id",
-                "quantity",
-                "name",
-                "listing_tx_hash",
-              ],
+              select: ['id', 'status', 'type', 'policy_id', 'asset_id', 'quantity', 'name', 'listing_tx_hash'],
             });
 
             if (!asset) {
-              throw new BadRequestException(
-                `Asset with ID ${action.assetId} not found`,
-              );
+              throw new BadRequestException(`Asset with ID ${action.assetId} not found`);
             }
 
             // DexHunter swap validation (FT tokens only)
-            if (market?.toLowerCase() === "dexhunter") {
+            if (market?.toLowerCase() === 'dexhunter') {
               // Validate it's a fungible token
               if (asset.type !== AssetType.FT) {
                 throw new BadRequestException(
-                  `DexHunter swaps only support fungible tokens. Asset ${action.assetId} is not an FT.`,
+                  `DexHunter swaps only support fungible tokens. Asset ${action.assetId} is not an FT.`
                 );
               }
 
               // Validate quantity against TOTAL available across all assets of this token
-              const swapQuantity = parseFloat(action.quantity || "0");
+              const swapQuantity = parseFloat(action.quantity || '0');
               const tokenKey = asset.policy_id + asset.asset_id;
               const allTokenAssets = assetsByToken.get(tokenKey) || [];
-              const totalAvailable = allTokenAssets.reduce(
-                (sum, a) => sum + a.quantity,
-                0,
-              );
+              const totalAvailable = allTokenAssets.reduce((sum, a) => sum + a.quantity, 0);
 
               if (swapQuantity <= 0 || swapQuantity > totalAvailable) {
                 throw new BadRequestException(
-                  `Invalid swap quantity for ${asset.name || "token"}. Requested: ${swapQuantity}, Available across all assets: ${totalAvailable}.`,
+                  `Invalid swap quantity for ${asset.name || 'token'}. Requested: ${swapQuantity}, Available across all assets: ${totalAvailable}.`
                 );
               }
 
               // Validate that swap quantity is a valid combination of individual asset quantities
               // This ensures we can swap complete asset entries (no partial swaps within an asset)
-              const individualQuantities = allTokenAssets.map(
-                (a) => a.quantity,
-              );
-              const isValidCombination = this.isValidQuantityCombination(
-                swapQuantity,
-                individualQuantities,
-              );
+              const individualQuantities = allTokenAssets.map(a => a.quantity);
+              const isValidCombination = this.isValidQuantityCombination(swapQuantity, individualQuantities);
 
               if (!isValidCombination) {
                 throw new BadRequestException(
-                  `Invalid swap quantity for ${asset.name || "token"}. ` +
+                  `Invalid swap quantity for ${asset.name || 'token'}. ` +
                     `Amount ${swapQuantity} is not a valid combination of available asset quantities. ` +
-                    `Available individual amounts: [${individualQuantities.join(", ")}]. ` +
-                    `Please select a quantity that equals a sum of one or more of these amounts.`,
+                    `Available individual amounts: [${individualQuantities.join(', ')}]. ` +
+                    `Please select a quantity that equals a sum of one or more of these amounts.`
                 );
               }
 
               // Validate slippage
               const slippage = action.slippage || 0.5;
               if (slippage < 0.5 || slippage > 5) {
-                throw new BadRequestException(
-                  `Slippage must be between 0.5% and 5%. Got ${slippage}%`,
-                );
+                throw new BadRequestException(`Slippage must be between 0.5% and 5%. Got ${slippage}%`);
               }
 
               // Validate that swap pool exists and amount is sufficient by calling estimate endpoint
@@ -1912,19 +1630,14 @@ export class GovernanceService {
                 const tokenId = asset.policy_id + asset.asset_id;
                 await this.dexHunterService.estimateSwap({
                   tokenIn: tokenId,
-                  tokenOut: "ADA",
+                  tokenOut: 'ADA',
                   amountIn: swapQuantity,
                   slippage,
                 });
-                this.logger.log(
-                  `Swap pool verified for ${action.assetId} with quantity ${swapQuantity}`,
-                );
+                this.logger.log(`Swap pool verified for ${action.assetId} with quantity ${swapQuantity}`);
               } catch (error) {
                 // Check if error is pool not found - could be no pool OR amount too low
-                if (
-                  error.message?.includes("pool_not_found") ||
-                  error.message?.includes("not found")
-                ) {
+                if (error.message?.includes('pool_not_found') || error.message?.includes('not found')) {
                   // Try with a high amount (1M tokens) to distinguish between "no pool" and "amount too low"
                   // This amount is high enough to exceed most minimums but reasonable for most pools
                   try {
@@ -1932,7 +1645,7 @@ export class GovernanceService {
                     const testAmount = Math.min(1_000_000, asset.quantity); // Use 1M or available quantity, whichever is smaller
                     await this.dexHunterService.estimateSwap({
                       tokenIn: tokenId,
-                      tokenOut: "ADA",
+                      tokenOut: 'ADA',
                       amountIn: testAmount,
                       slippage,
                     });
@@ -1940,7 +1653,7 @@ export class GovernanceService {
                     throw new BadRequestException(
                       `Swap amount too low for token ${asset.policy_id.slice(0, 8)}...${asset.asset_id.slice(0, 8)}. ` +
                         `Quantity ${swapQuantity} is below the minimum liquidity threshold. ` +
-                        `Try using the maximum available amount (${asset.quantity}) or check DexHunter for minimum swap requirements.`,
+                        `Try using the maximum available amount (${asset.quantity}) or check DexHunter for minimum swap requirements.`
                     );
                   } catch (maxError) {
                     // If higher amount also fails, pool genuinely doesn't exist
@@ -1949,14 +1662,12 @@ export class GovernanceService {
                     }
                     throw new BadRequestException(
                       `No liquidity pool available for token ${asset.policy_id.slice(0, 8)}...${asset.asset_id.slice(0, 8)}. ` +
-                        `This token cannot be swapped via DexHunter.`,
+                        `This token cannot be swapped via DexHunter.`
                     );
                   }
                 }
                 // Re-throw other errors
-                throw new BadRequestException(
-                  `Failed to validate swap for ${action.assetId}: ${error.message}`,
-                );
+                throw new BadRequestException(`Failed to validate swap for ${action.assetId}: ${error.message}`);
               }
 
               // Validate custom price if not using market price
@@ -1964,41 +1675,41 @@ export class GovernanceService {
                 const customPrice = action.customPriceAda;
                 if (!customPrice || customPrice <= 0) {
                   throw new BadRequestException(
-                    `Custom price must be greater than 0 when not using market price. Got ${customPrice}`,
+                    `Custom price must be greater than 0 when not using market price. Got ${customPrice}`
                   );
                 }
               }
             }
             // WayUp marketplace validation (NFTs)
-            else if (market?.toLowerCase() === "wayup") {
+            else if (market?.toLowerCase() === 'wayup') {
               // Validate price is provided for SELL (LIST) actions
               if (action.exec === ExecType.SELL) {
                 // For List sellType, price is REQUIRED
                 // For Market sellType, price is optional (will use floor price if not provided)
-                if (action.sellType === "List") {
-                  const price = parseFloat(action.price || "0");
+                if (action.sellType === 'List') {
+                  const price = parseFloat(action.price || '0');
                   if (!action.price || isNaN(price) || price <= 0) {
                     throw new BadRequestException(
-                      `Price is required for List sellType on asset ${action.assetId}. Please provide a valid price in ADA.`,
+                      `Price is required for List sellType on asset ${action.assetId}. Please provide a valid price in ADA.`
                     );
                   }
                   if (price < 5) {
                     throw new BadRequestException(
-                      `Minimum listing price is 5 ADA. Asset ${action.assetId} has price ${price} ADA.`,
+                      `Minimum listing price is 5 ADA. Asset ${action.assetId} has price ${price} ADA.`
                     );
                   }
-                } else if (action.sellType === "Market") {
+                } else if (action.sellType === 'Market') {
                   // Market sellType allows no price (uses floor price) or custom price
                   if (action.price) {
                     const price = parseFloat(action.price);
                     if (isNaN(price) || price <= 0) {
                       throw new BadRequestException(
-                        `Invalid price for Market sellType on asset ${action.assetId}. Price must be a positive number.`,
+                        `Invalid price for Market sellType on asset ${action.assetId}. Price must be a positive number.`
                       );
                     }
                     if (price < 5) {
                       throw new BadRequestException(
-                        `Minimum listing price is 5 ADA. Asset ${action.assetId} has price ${price} ADA.`,
+                        `Minimum listing price is 5 ADA. Asset ${action.assetId} has price ${price} ADA.`
                       );
                     }
                   }
@@ -2008,40 +1719,35 @@ export class GovernanceService {
 
               // Validate new price is provided for UPDATE_LISTING actions
               if (action.exec === ExecType.UPDATE_LISTING) {
-                const newPrice = parseFloat(action.newPrice || "0");
+                const newPrice = parseFloat(action.newPrice || '0');
                 if (!action.newPrice || isNaN(newPrice) || newPrice <= 0) {
                   throw new BadRequestException(
-                    `New price is required for updating listing of asset ${action.assetId}. Please provide a valid new price in ADA.`,
+                    `New price is required for updating listing of asset ${action.assetId}. Please provide a valid new price in ADA.`
                   );
                 }
                 if (newPrice < 5) {
                   throw new BadRequestException(
-                    `Minimum listing price is 5 ADA. Asset ${action.assetId} has new price ${newPrice} ADA.`,
+                    `Minimum listing price is 5 ADA. Asset ${action.assetId} has new price ${newPrice} ADA.`
                   );
                 }
               }
 
               // For UNLIST and UPDATE_LISTING, verify asset is currently listed
-              if (
-                action.exec === ExecType.UNLIST ||
-                action.exec === ExecType.UPDATE_LISTING
-              ) {
-                if (asset.status !== "listed") {
-                  throw new BadRequestException(
-                    `Asset ${action.assetId} is not currently listed`,
-                  );
+              if (action.exec === ExecType.UNLIST || action.exec === ExecType.UPDATE_LISTING) {
+                if (asset.status !== 'listed') {
+                  throw new BadRequestException(`Asset ${action.assetId} is not currently listed`);
                 }
               }
             }
-          }),
+          })
         );
 
         // For DexHunter swaps, resolve specific asset IDs needed for each action
-        if (market?.toLowerCase() === "dexhunter") {
+        if (market?.toLowerCase() === 'dexhunter') {
           for (const action of actions) {
             const asset = await this.assetRepository.findOne({
               where: { id: action.assetId },
-              select: ["id", "policy_id", "asset_id", "quantity"],
+              select: ['id', 'policy_id', 'asset_id', 'quantity'],
             });
 
             // Get all assets for this token type
@@ -2049,9 +1755,7 @@ export class GovernanceService {
             const allTokenAssets = assetsByToken.get(tokenKey) || [];
 
             // Sort by quantity descending (largest first) for greedy algorithm
-            const sorted = [...allTokenAssets].sort(
-              (a, b) => b.quantity - a.quantity,
-            );
+            const sorted = [...allTokenAssets].sort((a, b) => b.quantity - a.quantity);
 
             // Resolve which specific assets to use
             const swapQuantity = parseFloat(action.quantity);
@@ -2073,7 +1777,7 @@ export class GovernanceService {
             action.resolvedAssets = resolvedAssets;
 
             this.logger.log(
-              `Resolved ${resolvedAssets.length} asset records for swap of ${swapQuantity} ${asset.policy_id}${asset.asset_id}`,
+              `Resolved ${resolvedAssets.length} asset records for swap of ${swapQuantity} ${asset.policy_id}${asset.asset_id}`
             );
           }
         }
@@ -2101,94 +1805,69 @@ export class GovernanceService {
         if (vault.chain_type === ChainType.robinhood) {
           if (!expansionEvmAssets || expansionEvmAssets.length === 0) {
             throw new BadRequestException(
-              "At least one ERC-20/ERC-721 contract address must be selected for expansion",
+              'At least one ERC-20/ERC-721 contract address must be selected for expansion'
             );
           }
 
           if (expansionNoLimit && expansionNoMax) {
             throw new BadRequestException(
-              'At least one limit must be specified. You cannot have both "No Duration Limit" and "No Asset Max" enabled simultaneously.',
+              'At least one limit must be specified. You cannot have both "No Duration Limit" and "No Asset Max" enabled simultaneously.'
             );
           }
-          if (
-            !expansionNoLimit &&
-            (!expansionDuration || expansionDuration <= 0)
-          ) {
+          if (!expansionNoLimit && (!expansionDuration || expansionDuration <= 0)) {
+            throw new BadRequestException('Expansion duration is required when "No Limit" is not selected');
+          }
+          const minExpansionDurationEvm = this.systemSettingsService.minExpansionDuration;
+          if (!expansionNoLimit && expansionDuration < minExpansionDurationEvm) {
             throw new BadRequestException(
-              'Expansion duration is required when "No Limit" is not selected',
+              `Expansion duration must be at least ${minExpansionDurationEvm / 86400000} day(s). Provided: ${expansionDuration}ms`
             );
           }
-          const minExpansionDurationEvm =
-            this.systemSettingsService.minExpansionDuration;
-          if (
-            !expansionNoLimit &&
-            expansionDuration < minExpansionDurationEvm
-          ) {
-            throw new BadRequestException(
-              `Expansion duration must be at least ${minExpansionDurationEvm / 86400000} day(s). Provided: ${expansionDuration}ms`,
-            );
+          if (!expansionNoMax && (!expansionAssetMax || expansionAssetMax <= 0)) {
+            throw new BadRequestException('Asset max is required when "No Max" is not selected');
           }
-          if (
-            !expansionNoMax &&
-            (!expansionAssetMax || expansionAssetMax <= 0)
-          ) {
-            throw new BadRequestException(
-              'Asset max is required when "No Max" is not selected',
-            );
+          if (!expansionPriceType || !['limit', 'market'].includes(expansionPriceType)) {
+            throw new BadRequestException('Price type must be either "limit" or "market"');
           }
-          if (
-            !expansionPriceType ||
-            !["limit", "market"].includes(expansionPriceType)
-          ) {
-            throw new BadRequestException(
-              'Price type must be either "limit" or "market"',
-            );
-          }
-          if (expansionPriceType === "limit") {
+          if (expansionPriceType === 'limit') {
             if (!expansionLimitPrice || expansionLimitPrice <= 0) {
-              throw new BadRequestException(
-                "Limit price is required when using limit pricing",
-              );
+              throw new BadRequestException('Limit price is required when using limit pricing');
             }
             const MAX_LIMIT_PRICE = 1_000_000;
             if (expansionLimitPrice > MAX_LIMIT_PRICE) {
               throw new BadRequestException(
-                `Limit price cannot exceed ${MAX_LIMIT_PRICE.toLocaleString()} VT per asset.`,
+                `Limit price cannot exceed ${MAX_LIMIT_PRICE.toLocaleString()} VT per asset.`
               );
             }
           }
-          if (expansionPriceType === "market") {
+          if (expansionPriceType === 'market') {
             const vaultForEvmCheck = await this.vaultRepository.findOne({
               where: { id: vaultId },
-              select: ["contract_address", "name"],
+              select: ['contract_address', 'name'],
             });
             if (!vaultForEvmCheck?.contract_address) {
-              throw new BadRequestException(
-                "Market pricing requires vault contract address to be set",
-              );
+              throw new BadRequestException('Market pricing requires vault contract address to be set');
             }
             try {
               // Verify a Uniswap pool exists for this vault's VT
               await this.uniswapQuoteService.quoteExactInput(
                 vaultForEvmCheck.contract_address as `0x${string}`,
-                "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE", // native placeholder
+                '0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE', // native placeholder
                 BigInt(1e12), // small test amount
-                50,
+                50
               );
-              this.logger.log(
-                `EVM expansion market pricing validated: pool exists for vault ${vaultForEvmCheck.name}`,
-              );
+              this.logger.log(`EVM expansion market pricing validated: pool exists for vault ${vaultForEvmCheck.name}`);
             } catch (error) {
               if (error instanceof BadRequestException) throw error;
               throw new BadRequestException(
-                "Market pricing requires an active Uniswap pool for this vault token. " +
-                  "No liquidity pool found on the Robinhood Chain. Please use limit pricing or create a pool first.",
+                'Market pricing requires an active Uniswap pool for this vault token. ' +
+                  'No liquidity pool found on the Robinhood Chain. Please use limit pricing or create a pool first.'
               );
             }
           }
 
           proposal.metadata.expansion = {
-            evmAssets: expansionEvmAssets.map((a) => ({
+            evmAssets: expansionEvmAssets.map(a => ({
               contractAddress: a.contractAddress,
               label: a.label,
             })),
@@ -2197,8 +1876,7 @@ export class GovernanceService {
             assetMax: expansionNoMax ? undefined : expansionAssetMax,
             noMax: expansionNoMax || false,
             priceType: expansionPriceType,
-            limitPrice:
-              expansionPriceType === "limit" ? expansionLimitPrice : undefined,
+            limitPrice: expansionPriceType === 'limit' ? expansionLimitPrice : undefined,
             currentAssetCount: 0,
           };
           break;
@@ -2206,63 +1884,47 @@ export class GovernanceService {
 
         // ── Cardano expansion ─────────────────────────────────────────────────
         if (!expansionPolicyIds || expansionPolicyIds.length === 0) {
-          throw new BadRequestException(
-            "At least one policy ID must be selected for expansion",
-          );
+          throw new BadRequestException('At least one policy ID must be selected for expansion');
         }
 
-        const policyIdStrings = expansionPolicyIds.map((p) => p.policyId);
-        const policyLabels = expansionPolicyIds.map(
-          (p) => p.label ?? p.policyId,
-        );
+        const policyIdStrings = expansionPolicyIds.map(p => p.policyId);
+        const policyLabels = expansionPolicyIds.map(p => p.label ?? p.policyId);
 
         // Validate policy IDs are whitelisted for this vault
         const whitelistedPolicies = await this.assetsWhitelistRepository.find({
           where: { vault: { id: vaultId } },
         });
 
-        const whitelistedPolicyIds = whitelistedPolicies.map(
-          (w) => w.policy_id,
-        );
+        const whitelistedPolicyIds = whitelistedPolicies.map(w => w.policy_id);
 
         for (const policyId of policyIdStrings) {
           if (!whitelistedPolicyIds.includes(policyId)) {
-            throw new BadRequestException(
-              `Policy ID ${policyId} is not whitelisted for this vault`,
-            );
+            throw new BadRequestException(`Policy ID ${policyId} is not whitelisted for this vault`);
           }
         }
 
         // Validate that at least one limit is set (cannot have both noLimit and noMax true)
         if (expansionNoLimit && expansionNoMax) {
           throw new BadRequestException(
-            'At least one limit must be specified. You cannot have both "No Duration Limit" and "No Asset Max" enabled simultaneously.',
+            'At least one limit must be specified. You cannot have both "No Duration Limit" and "No Asset Max" enabled simultaneously.'
           );
         }
 
         // Validate duration if no limit is not set
-        if (
-          !expansionNoLimit &&
-          (!expansionDuration || expansionDuration <= 0)
-        ) {
-          throw new BadRequestException(
-            'Expansion duration is required when "No Limit" is not selected',
-          );
+        if (!expansionNoLimit && (!expansionDuration || expansionDuration <= 0)) {
+          throw new BadRequestException('Expansion duration is required when "No Limit" is not selected');
         }
 
-        const minExpansionDuration =
-          this.systemSettingsService.minExpansionDuration;
+        const minExpansionDuration = this.systemSettingsService.minExpansionDuration;
         if (!expansionNoLimit && expansionDuration < minExpansionDuration) {
           throw new BadRequestException(
-            `Expansion duration must be at least ${minExpansionDuration / 86400000} day(s) (${minExpansionDuration}ms). Provided: ${expansionDuration}ms`,
+            `Expansion duration must be at least ${minExpansionDuration / 86400000} day(s) (${minExpansionDuration}ms). Provided: ${expansionDuration}ms`
           );
         }
 
         // Validate asset max if no max is not set
         if (!expansionNoMax && (!expansionAssetMax || expansionAssetMax <= 0)) {
-          throw new BadRequestException(
-            'Asset max is required when "No Max" is not selected',
-          );
+          throw new BadRequestException('Asset max is required when "No Max" is not selected');
         }
 
         // Validate asset max is within reasonable limits
@@ -2270,91 +1932,73 @@ export class GovernanceService {
         if (!expansionNoMax && expansionAssetMax > MAX_ASSET_LIMIT) {
           throw new BadRequestException(
             `Asset max cannot exceed ${MAX_ASSET_LIMIT.toLocaleString()} (1 trillion). ` +
-              `For NFTs, 1 million is typically sufficient. For FTs, consider if ${expansionAssetMax.toLocaleString()} is truly needed.`,
+              `For NFTs, 1 million is typically sufficient. For FTs, consider if ${expansionAssetMax.toLocaleString()} is truly needed.`
           );
         }
 
         // Validate price type
-        if (
-          !expansionPriceType ||
-          !["limit", "market"].includes(expansionPriceType)
-        ) {
-          throw new BadRequestException(
-            'Price type must be either "limit" or "market"',
-          );
+        if (!expansionPriceType || !['limit', 'market'].includes(expansionPriceType)) {
+          throw new BadRequestException('Price type must be either "limit" or "market"');
         }
 
         // Validate limit price if using limit pricing
-        if (expansionPriceType === "limit") {
+        if (expansionPriceType === 'limit') {
           if (!expansionLimitPrice || expansionLimitPrice <= 0) {
-            throw new BadRequestException(
-              "Limit price is required when using limit pricing",
-            );
+            throw new BadRequestException('Limit price is required when using limit pricing');
           }
 
           const MAX_LIMIT_PRICE = 1_000_000; // 1 million VT per asset
           if (expansionLimitPrice > MAX_LIMIT_PRICE) {
             throw new BadRequestException(
               `Limit price cannot exceed ${MAX_LIMIT_PRICE.toLocaleString()} VT per asset. ` +
-                "Please set a reasonable price.",
+                'Please set a reasonable price.'
             );
           }
         }
 
         // Validate market pricing requirements
-        if (expansionPriceType === "market") {
+        if (expansionPriceType === 'market') {
           // Check if vault has FT token configured (required for market pricing)
-          const vaultForLpCheck: Pick<
-            Vault,
-            "script_hash" | "asset_vault_name" | "name"
-          > = await this.vaultRepository.findOne({
-            where: { id: vaultId },
-            select: ["script_hash", "asset_vault_name", "name"],
-          });
+          const vaultForLpCheck: Pick<Vault, 'script_hash' | 'asset_vault_name' | 'name'> =
+            await this.vaultRepository.findOne({
+              where: { id: vaultId },
+              select: ['script_hash', 'asset_vault_name', 'name'],
+            });
 
-          if (
-            !vaultForLpCheck.script_hash ||
-            !vaultForLpCheck.asset_vault_name
-          ) {
+          if (!vaultForLpCheck.script_hash || !vaultForLpCheck.asset_vault_name) {
             throw new BadRequestException(
-              "Market pricing requires vault token configuration. Vault must have a Token ID",
+              'Market pricing requires vault token configuration. Vault must have a Token ID'
             );
           }
 
           try {
-            const liquidityCheck =
-              await this.dexHunterPricingService.checkTokenLiquidity(
-                `${vaultForLpCheck.script_hash}${vaultForLpCheck.asset_vault_name}`,
-              );
+            const liquidityCheck = await this.dexHunterPricingService.checkTokenLiquidity(
+              `${vaultForLpCheck.script_hash}${vaultForLpCheck.asset_vault_name}`
+            );
 
             if (!liquidityCheck || !liquidityCheck.hasLiquidity) {
               throw new BadRequestException(
-                "Market pricing requires an active Liquidity Pool. " +
-                  "No LP found on any DEX (checked MinSwap, VyFi, SundaeSwap, Spectrum). " +
-                  "Please use limit pricing or create an LP first.",
+                'Market pricing requires an active Liquidity Pool. ' +
+                  'No LP found on any DEX (checked MinSwap, VyFi, SundaeSwap, Spectrum). ' +
+                  'Please use limit pricing or create an LP first.'
               );
             }
 
-            if (
-              liquidityCheck.totalAdaLiquidity <
-              this.MIN_LP_ADA_FOR_MARKET_PRICING
-            ) {
-              const dexList = liquidityCheck.pools
-                .map((p) => `${p.dex} (${p.adaAmount.toFixed(2)} ADA)`)
-                .join(", ");
+            if (liquidityCheck.totalAdaLiquidity < this.MIN_LP_ADA_FOR_MARKET_PRICING) {
+              const dexList = liquidityCheck.pools.map(p => `${p.dex} (${p.adaAmount.toFixed(2)} ADA)`).join(', ');
               throw new BadRequestException(
                 `Market pricing requires LP TVL of at least ${this.MIN_LP_ADA_FOR_MARKET_PRICING.toLocaleString()} ADA across all DEXes. ` +
                   `Current total LP TVL: ${liquidityCheck.totalAdaLiquidity.toFixed(2)} ADA. ` +
                   `Found on: ${dexList}. ` +
-                  "Please use limit pricing or wait for LP to accumulate more liquidity.",
+                  'Please use limit pricing or wait for LP to accumulate more liquidity.'
               );
             }
 
             // Log success with DEX details
-            const dexList = liquidityCheck.pools.map((p) => p.dex).join(", ");
+            const dexList = liquidityCheck.pools.map(p => p.dex).join(', ');
             this.logger.log(
               `Expansion proposal validated: Vault ${vaultForLpCheck.name} has active LP on ${liquidityCheck.pools.length} DEX(es): ${dexList}. ` +
-                `Total TVL: ${liquidityCheck.totalAdaLiquidity.toFixed(2)} ADA`,
+                `Total TVL: ${liquidityCheck.totalAdaLiquidity.toFixed(2)} ADA`
             );
           } catch (error) {
             // If it's already a BadRequestException, re-throw it
@@ -2362,12 +2006,9 @@ export class GovernanceService {
               throw error;
             }
             // For other errors (API failures, etc), log and throw a user-friendly error
-            this.logger.error(
-              `Error checking LP status for expansion proposal: ${error.message}`,
-              error.stack,
-            );
+            this.logger.error(`Error checking LP status for expansion proposal: ${error.message}`, error.stack);
             throw new BadRequestException(
-              "Unable to verify Liquidity Pool status. Please try again later or contact support.",
+              'Unable to verify Liquidity Pool status. Please try again later or contact support.'
             );
           }
         }
@@ -2381,8 +2022,7 @@ export class GovernanceService {
           assetMax: expansionNoMax ? undefined : expansionAssetMax,
           noMax: expansionNoMax || false,
           priceType: expansionPriceType,
-          limitPrice:
-            expansionPriceType === "limit" ? expansionLimitPrice : undefined,
+          limitPrice: expansionPriceType === 'limit' ? expansionLimitPrice : undefined,
           currentAssetCount: 0,
         };
 
@@ -2392,7 +2032,7 @@ export class GovernanceService {
       case ProposalType.ASSET_WHITELIST_UPDATE: {
         if (!vault.is_expandable_asset_whitelist) {
           throw new BadRequestException(
-            "This vault does not allow expanding the asset whitelist. Only vaults marked as expandable can create asset whitelist update proposals.",
+            'This vault does not allow expanding the asset whitelist. Only vaults marked as expandable can create asset whitelist update proposals.'
           );
         }
 
@@ -2400,57 +2040,46 @@ export class GovernanceService {
 
         if (assetsWhitelist.length === 0) {
           throw new BadRequestException(
-            "Provide at least one asset to add. Asset whitelist update proposals require a non-empty assetsWhitelist array.",
+            'Provide at least one asset to add. Asset whitelist update proposals require a non-empty assetsWhitelist array.'
           );
         }
 
         // Deduplicate by policyId only (matching the DB constraint: unique on vault + policy_id)
-        const uniqueWhitelistItems = Array.from(
-          new Map(
-            assetsWhitelist.map((item) => [item.policyId, item]),
-          ).values(),
-        );
+        const uniqueWhitelistItems = Array.from(new Map(assetsWhitelist.map(item => [item.policyId, item])).values());
 
         const existingWhitelist = await this.assetsWhitelistRepository.find({
           where: { vault: { id: vaultId } },
-          select: ["policy_id"],
+          select: ['policy_id'],
         });
 
         if (existingWhitelist.length + uniqueWhitelistItems.length > 30) {
           throw new BadRequestException(
-            `The vault whitelist cannot exceed 30 policies in total. This vault already has ${existingWhitelist.length}, and this proposal would add ${uniqueWhitelistItems.length}.`,
+            `The vault whitelist cannot exceed 30 policies in total. This vault already has ${existingWhitelist.length}, and this proposal would add ${uniqueWhitelistItems.length}.`
           );
         }
 
         const duplicatePolicyIds = uniqueWhitelistItems
-          .map((item) => item.policyId)
-          .filter((policyId) =>
-            existingWhitelist.some((item) => item.policy_id === policyId),
-          );
+          .map(item => item.policyId)
+          .filter(policyId => existingWhitelist.some(item => item.policy_id === policyId));
 
         if (duplicatePolicyIds.length > 0) {
           throw new BadRequestException(
-            `Provided policy IDs are already on this vault's whitelist and cannot be added again.`,
+            `Provided policy IDs are already on this vault's whitelist and cannot be added again.`
           );
         }
 
         await this.ensureAssetWhitelistTokensAreVerified(uniqueWhitelistItems);
 
-        const policyIds = uniqueWhitelistItems
-          .map((item) => item.policyId)
-          .filter(Boolean);
+        const policyIds = uniqueWhitelistItems.map(item => item.policyId).filter(Boolean);
         const lpTokensData =
           policyIds.length > 0
             ? await this.tokenVerificationRepository.find({
                 where: { policy_id: In(policyIds) },
-                select: ["policy_id", "lp_pool_onchain_id", "is_lp_token"],
+                select: ['policy_id', 'lp_pool_onchain_id', 'is_lp_token'],
               })
             : [];
         const lpTokenMap = new Map(
-          lpTokensData.map((lp) => [
-            lp.policy_id,
-            { onchainId: lp.lp_pool_onchain_id, isLp: lp.is_lp_token },
-          ]),
+          lpTokensData.map(lp => [lp.policy_id, { onchainId: lp.lp_pool_onchain_id, isLp: lp.is_lp_token }])
         );
 
         for (const assetItem of uniqueWhitelistItems) {
@@ -2460,44 +2089,33 @@ export class GovernanceService {
             if (!lpData.onchainId) {
               throw new BadRequestException(
                 `Policy ${assetItem.policyId} is registered as an LP token but has no lp_pool_onchain_id in token_verifications. ` +
-                  "Add a valid on-chain pool ID for this token before it can be whitelisted.",
+                  'Add a valid on-chain pool ID for this token before it can be whitelisted.'
               );
             }
             assetItem.valuationMethod = AssetValuationMethod.LP_TOKEN_DYNAMIC;
-          } else if (
-            assetItem.valuationMethod === AssetValuationMethod.LP_TOKEN_DYNAMIC
-          ) {
+          } else if (assetItem.valuationMethod === AssetValuationMethod.LP_TOKEN_DYNAMIC) {
             throw new BadRequestException(
               `Policy ${assetItem.policyId} is not an LP token and cannot use the "lp_token_dynamic" valuation method. ` +
-                "Mark it as an LP token in token_verifications, or choose a different valuation method.",
+                'Mark it as an LP token in token_verifications, or choose a different valuation method.'
             );
           }
         }
 
-        proposal.metadata.assetsWhitelist = uniqueWhitelistItems.map(
-          (assetItem) => {
-            const lpData = lpTokenMap.get(assetItem.policyId);
-            const rawFallbackCollectionName =
-              assetItem.collectionName ||
-              assetItem.name ||
-              assetItem.policyName ||
-              null;
-            const fallbackCollectionName = rawFallbackCollectionName
-              ? rawFallbackCollectionName.slice(0, 255)
-              : null;
+        proposal.metadata.assetsWhitelist = uniqueWhitelistItems.map(assetItem => {
+          const lpData = lpTokenMap.get(assetItem.policyId);
+          const rawFallbackCollectionName = assetItem.collectionName || assetItem.name || assetItem.policyName || null;
+          const fallbackCollectionName = rawFallbackCollectionName ? rawFallbackCollectionName.slice(0, 255) : null;
 
-            return {
-              policyId: assetItem.policyId,
-              assetName: assetItem.assetName,
-              collectionName: fallbackCollectionName,
-              valuationMethod:
-                assetItem.valuationMethod || AssetValuationMethod.MARKET,
-              customPriceAda: assetItem.customPriceAda ?? null,
-              customPriceNativeWei: assetItem.customPriceNativeWei ?? null,
-              lpPoolOnchainId: lpData?.onchainId || null,
-            };
-          },
-        );
+          return {
+            policyId: assetItem.policyId,
+            assetName: assetItem.assetName,
+            collectionName: fallbackCollectionName,
+            valuationMethod: assetItem.valuationMethod || AssetValuationMethod.MARKET,
+            customPriceAda: assetItem.customPriceAda ?? null,
+            customPriceNativeWei: assetItem.customPriceNativeWei ?? null,
+            lpPoolOnchainId: lpData?.onchainId || null,
+          };
+        });
 
         break;
       }
@@ -2516,87 +2134,65 @@ export class GovernanceService {
         // Validate vault allows acquire expansion
         const vaultForAcquireExpansionCheck: Pick<
           Vault,
-          | "allow_acquire_expansion"
-          | "script_hash"
-          | "asset_vault_name"
-          | "name"
-          | "ft_token_decimals"
-          | "contract_address"
+          | 'allow_acquire_expansion'
+          | 'script_hash'
+          | 'asset_vault_name'
+          | 'name'
+          | 'ft_token_decimals'
+          | 'contract_address'
         > = await this.vaultRepository.findOne({
           where: { id: vaultId },
           select: [
-            "allow_acquire_expansion",
-            "script_hash",
-            "asset_vault_name",
-            "name",
-            "ft_token_decimals",
-            "contract_address",
+            'allow_acquire_expansion',
+            'script_hash',
+            'asset_vault_name',
+            'name',
+            'ft_token_decimals',
+            'contract_address',
           ],
         });
 
         if (!vaultForAcquireExpansionCheck.allow_acquire_expansion) {
           throw new BadRequestException(
-            "This vault does not allow acquire expansion proposals. Acquire expansion must be enabled during vault creation.",
+            'This vault does not allow acquire expansion proposals. Acquire expansion must be enabled during vault creation.'
           );
         }
 
         // Validate that at least one limit is set
         if (acquireExpansionNoLimit && acquireExpansionNoMax) {
           throw new BadRequestException(
-            'At least one limit must be specified. You cannot have both "No Duration Limit" and "No Max ADA" enabled simultaneously.',
+            'At least one limit must be specified. You cannot have both "No Duration Limit" and "No Max ADA" enabled simultaneously.'
           );
         }
 
         // Validate duration if no limit is not set
-        if (
-          !acquireExpansionNoLimit &&
-          (!acquireExpansionDuration || acquireExpansionDuration <= 0)
-        ) {
-          throw new BadRequestException(
-            'Expansion duration is required when "No Limit" is not selected',
-          );
+        if (!acquireExpansionNoLimit && (!acquireExpansionDuration || acquireExpansionDuration <= 0)) {
+          throw new BadRequestException('Expansion duration is required when "No Limit" is not selected');
         }
 
         // Validate minimum expansion duration (1 day)
-        const minAcquireExpansionDuration =
-          this.systemSettingsService.minExpansionDuration;
-        if (
-          !acquireExpansionNoLimit &&
-          acquireExpansionDuration < minAcquireExpansionDuration
-        ) {
+        const minAcquireExpansionDuration = this.systemSettingsService.minExpansionDuration;
+        if (!acquireExpansionNoLimit && acquireExpansionDuration < minAcquireExpansionDuration) {
           throw new BadRequestException(
-            `Acquire expansion duration must be at least ${minAcquireExpansionDuration / 86400000} day(s) (${minAcquireExpansionDuration}ms). Provided: ${acquireExpansionDuration}ms`,
+            `Acquire expansion duration must be at least ${minAcquireExpansionDuration / 86400000} day(s) (${minAcquireExpansionDuration}ms). Provided: ${acquireExpansionDuration}ms`
           );
         }
 
         // Validate max ADA if no max is not set
-        if (
-          !acquireExpansionNoMax &&
-          (!acquireExpansionMaxAda || acquireExpansionMaxAda <= 0)
-        ) {
-          throw new BadRequestException(
-            'Max ADA is required when "No Max" is not selected',
-          );
+        if (!acquireExpansionNoMax && (!acquireExpansionMaxAda || acquireExpansionMaxAda <= 0)) {
+          throw new BadRequestException('Max ADA is required when "No Max" is not selected');
         }
 
         // Validate price type
-        if (
-          !acquireExpansionPriceType ||
-          !["limit", "market", "nav"].includes(acquireExpansionPriceType)
-        ) {
-          throw new BadRequestException(
-            'Price type must be "limit", "market" or "nav"',
-          );
+        if (!acquireExpansionPriceType || !['limit', 'market', 'nav'].includes(acquireExpansionPriceType)) {
+          throw new BadRequestException('Price type must be "limit", "market" or "nav"');
         }
         // NAV pricing reads the index basket at close: Robinhood index vaults only.
         if (
-          acquireExpansionPriceType === "nav" &&
-          (vault.chain_type !== ChainType.robinhood ||
-            vault.vault_archetype !== VaultArchetype.index_weighted)
+          acquireExpansionPriceType === 'nav' &&
+          (vault.chain_type !== ChainType.robinhood || vault.vault_archetype !== VaultArchetype.index_weighted)
         ) {
-          throw new BadRequestException(
-            "NAV pricing is only available for Robinhood index vaults.",
-          );
+          throw new BadRequestException('NAV pricing is only available for Robinhood index vaults.');
         }
 
         // ── EVM acquire expansion ─────────────────────────────────────────────
@@ -2605,59 +2201,43 @@ export class GovernanceService {
           // Robinhood acquire expansion must end at a set time.
           if (acquireExpansionNoLimit) {
             throw new BadRequestException(
-              'Acquire expansion on Robinhood vaults needs a duration. "No duration limit" is not available.',
+              'Acquire expansion on Robinhood vaults needs a duration. "No duration limit" is not available.'
             );
           }
           // One expansion can mint only a share of the VT supply, so "No Max" never meant unlimited
           // ETH. Every Robinhood acquire expansion states its ETH maximum, and the window closes
           // early once it is reached.
-          if (
-            acquireExpansionNoMax ||
-            !acquireExpansionMaxAda ||
-            acquireExpansionMaxAda <= 0
-          ) {
-            throw new BadRequestException(
-              "Acquire expansion on Robinhood vaults needs a maximum ETH amount.",
-            );
+          if (acquireExpansionNoMax || !acquireExpansionMaxAda || acquireExpansionMaxAda <= 0) {
+            throw new BadRequestException('Acquire expansion on Robinhood vaults needs a maximum ETH amount.');
           }
           // Market price is not applied when an EVM acquire-expansion cycle is allocated: the
           // buyers would receive the vault's full VT supply again. Limit price only until it is.
-          const maxEvmExpansionDuration =
-            this.systemSettingsService.maxAcquireExpansionDurationEvm;
+          const maxEvmExpansionDuration = this.systemSettingsService.maxAcquireExpansionDurationEvm;
           if (acquireExpansionDuration > maxEvmExpansionDuration) {
             throw new BadRequestException(
-              `Acquire expansion duration cannot exceed ${maxEvmExpansionDuration / 86400000} days on Robinhood vaults.`,
+              `Acquire expansion duration cannot exceed ${maxEvmExpansionDuration / 86400000} days on Robinhood vaults.`
             );
           }
           // acquireExpansionMaxAda is stored in micro-units (ETH * 1e6) on Robinhood as well.
-          const maxEvmExpansionEth =
-            this.systemSettingsService.maxAcquireExpansionEth;
-          if (
-            !acquireExpansionNoMax &&
-            acquireExpansionMaxAda > maxEvmExpansionEth * 1_000_000
-          ) {
+          const maxEvmExpansionEth = this.systemSettingsService.maxAcquireExpansionEth;
+          if (!acquireExpansionNoMax && acquireExpansionMaxAda > maxEvmExpansionEth * 1_000_000) {
             throw new BadRequestException(
-              `Maximum ETH for acquire expansion cannot exceed ${maxEvmExpansionEth.toLocaleString()} ETH.`,
+              `Maximum ETH for acquire expansion cannot exceed ${maxEvmExpansionEth.toLocaleString()} ETH.`
             );
           }
-          if (acquireExpansionPriceType === "market") {
+          if (acquireExpansionPriceType === 'market') {
             throw new BadRequestException(
-              "Market price is not available for acquire expansion on Robinhood vaults yet. Use a fixed price.",
+              'Market price is not available for acquire expansion on Robinhood vaults yet. Use a fixed price.'
             );
           }
-          if (acquireExpansionPriceType === "limit") {
-            if (
-              !acquireExpansionLimitPrice ||
-              acquireExpansionLimitPrice <= 0
-            ) {
-              throw new BadRequestException(
-                "Limit price is required when using limit pricing",
-              );
+          if (acquireExpansionPriceType === 'limit') {
+            if (!acquireExpansionLimitPrice || acquireExpansionLimitPrice <= 0) {
+              throw new BadRequestException('Limit price is required when using limit pricing');
             }
             const MAX_LIMIT_PRICE_EVM = 1_000_000_000;
             if (acquireExpansionLimitPrice > MAX_LIMIT_PRICE_EVM) {
               throw new BadRequestException(
-                `Limit price cannot exceed ${MAX_LIMIT_PRICE_EVM.toLocaleString()} VT per 1 native unit.`,
+                `Limit price cannot exceed ${MAX_LIMIT_PRICE_EVM.toLocaleString()} VT per 1 native unit.`
               );
             }
           }
@@ -2665,20 +2245,14 @@ export class GovernanceService {
             // V13 keeps an expansion that mints VT open for at least 24 h, whatever the duration.
             const minMs = Number(V13_MIN_EXPANSION_WINDOW_SEC) * 1000;
             if (acquireExpansionDuration < minMs) {
-              throw new BadRequestException(
-                "Acquire expansion on this vault must last at least 24 hours.",
-              );
+              throw new BadRequestException('Acquire expansion on this vault must last at least 24 hours.');
             }
-            if (
-              !acquireExpansionNoMax &&
-              acquireExpansionPriceType === "limit" &&
-              vault.contract_address
-            ) {
+            if (!acquireExpansionNoMax && acquireExpansionPriceType === 'limit' && vault.contract_address) {
               await this.assertAcquireExpansionFitsVtCap(
                 vault.contract_address as `0x${string}`,
                 Number(vaultForAcquireExpansionCheck.ft_token_decimals ?? 18),
                 acquireExpansionMaxAda,
-                acquireExpansionLimitPrice,
+                acquireExpansionLimitPrice
               );
             }
           }
@@ -2687,67 +2261,47 @@ export class GovernanceService {
           const activeSeries = await this.findActiveExpansionSchedule(vaultId);
           if (activeSeries) {
             throw new BadRequestException(
-              'This vault has a recurring expansion running. Stop it with a "Stop recurring expansion" proposal first.',
+              'This vault has a recurring expansion running. Stop it with a "Stop recurring expansion" proposal first.'
             );
           }
-          if (acquireExpansionPriceType === "nav") {
+          if (acquireExpansionPriceType === 'nav') {
             // VT is sized at close; a round that raised more than the expansion cap allows would
             // be clamped and buyers would overpay. A maximum, checked against today's NAV with a
             // margin, keeps every round inside the cap.
             if (acquireExpansionNoMax || !acquireExpansionMaxAda) {
-              throw new BadRequestException(
-                "NAV pricing needs a maximum ETH per round.",
-              );
+              throw new BadRequestException('NAV pricing needs a maximum ETH per round.');
             }
             const maxRaiseWei = await this.indexVaultService.maxNavRaiseWei(
               await this.indexVaultService.requireIndexVault(vaultId),
-              8_000,
+              8_000
             );
-            const maxWei =
-              BigInt(Math.round(acquireExpansionMaxAda)) * 10n ** 12n;
+            const maxWei = BigInt(Math.round(acquireExpansionMaxAda)) * 10n ** 12n;
             if (maxWei > maxRaiseWei) {
               throw new BadRequestException(
                 `One round can raise at most about ${formatEther(maxRaiseWei)} ETH at the vault's current value. ` +
-                  "Lower the maximum.",
+                  'Lower the maximum.'
               );
             }
           }
           const recurring = createProposalReq.acquireExpansionRecurring;
           if (recurring) {
-            if (acquireExpansionPriceType !== "nav") {
-              throw new BadRequestException(
-                "A recurring expansion must use NAV pricing.",
-              );
+            if (acquireExpansionPriceType !== 'nav') {
+              throw new BadRequestException('A recurring expansion must use NAV pricing.');
             }
-            if (
-              recurring.intervalHours * 3_600_000 <
-              acquireExpansionDuration
-            ) {
-              throw new BadRequestException(
-                "The time between rounds cannot be shorter than one round.",
-              );
+            if (recurring.intervalHours * 3_600_000 < acquireExpansionDuration) {
+              throw new BadRequestException('The time between rounds cannot be shorter than one round.');
             }
           }
           proposal.metadata.acquireExpansion = {
-            duration: acquireExpansionNoLimit
-              ? undefined
-              : acquireExpansionDuration,
+            duration: acquireExpansionNoLimit ? undefined : acquireExpansionDuration,
             noLimit: acquireExpansionNoLimit || false,
             maxAda: acquireExpansionNoMax ? undefined : acquireExpansionMaxAda,
             noMax: acquireExpansionNoMax || false,
             priceType: acquireExpansionPriceType,
-            limitPrice:
-              acquireExpansionPriceType === "limit"
-                ? acquireExpansionLimitPrice
-                : undefined,
+            limitPrice: acquireExpansionPriceType === 'limit' ? acquireExpansionLimitPrice : undefined,
             currentAdaRaised: 0,
             ...(recurring
-              ? {
-                  recurring: {
-                    intervalHours: recurring.intervalHours,
-                    maxRounds: recurring.maxRounds ?? null,
-                  },
-                }
+              ? { recurring: { intervalHours: recurring.intervalHours, maxRounds: recurring.maxRounds ?? null } }
               : {}),
           };
           break;
@@ -2755,18 +2309,16 @@ export class GovernanceService {
 
         // ── Cardano acquire expansion ─────────────────────────────────────────
         // Validate limit price if using limit pricing
-        if (acquireExpansionPriceType === "limit") {
+        if (acquireExpansionPriceType === 'limit') {
           if (!acquireExpansionLimitPrice || acquireExpansionLimitPrice <= 0) {
-            throw new BadRequestException(
-              "Limit price is required when using limit pricing",
-            );
+            throw new BadRequestException('Limit price is required when using limit pricing');
           }
 
           const MAX_LIMIT_PRICE = 1_000_000; // 1 million VT per 1 ADA
           if (acquireExpansionLimitPrice > MAX_LIMIT_PRICE) {
             throw new BadRequestException(
               `Limit price cannot exceed ${MAX_LIMIT_PRICE.toLocaleString()} VT per 1 ADA. ` +
-                "Please set a reasonable price.",
+                'Please set a reasonable price.'
             );
           }
 
@@ -2777,110 +2329,93 @@ export class GovernanceService {
           if (acquireExpansionLimitPrice < minLimitPrice) {
             throw new BadRequestException(
               `Limit price too low: With ${decimals} decimals, minimum limit price is ${minLimitPrice} VT per 1 ADA. ` +
-                `Current: ${acquireExpansionLimitPrice}. This would result in 0 tokens minted per lovelace.`,
+                `Current: ${acquireExpansionLimitPrice}. This would result in 0 tokens minted per lovelace.`
             );
           }
 
           // Verify on-chain multiplier calculation won't be 0: floor(limitPrice * 10^decimals / 10^6)
-          const testMultiplier = Math.floor(
-            (acquireExpansionLimitPrice * Math.pow(10, decimals)) / 1_000_000,
-          );
+          const testMultiplier = Math.floor((acquireExpansionLimitPrice * Math.pow(10, decimals)) / 1_000_000);
           if (testMultiplier === 0) {
             throw new BadRequestException(
               `Invalid limit price: Would result in 0 multiplier. ` +
-                `With ${decimals} decimals, limit price must be at least ${minLimitPrice} VT per 1 ADA.`,
+                `With ${decimals} decimals, limit price must be at least ${minLimitPrice} VT per 1 ADA.`
             );
           }
         }
 
         // Validate market pricing requirements
-        if (acquireExpansionPriceType === "market") {
+        if (acquireExpansionPriceType === 'market') {
           // Check if vault has FT token configured (required for market pricing)
-          if (
-            !vaultForAcquireExpansionCheck.script_hash ||
-            !vaultForAcquireExpansionCheck.asset_vault_name
-          ) {
+          if (!vaultForAcquireExpansionCheck.script_hash || !vaultForAcquireExpansionCheck.asset_vault_name) {
             throw new BadRequestException(
-              "Market pricing requires vault token configuration. Vault must have a script_hash and asset_vault_name.",
+              'Market pricing requires vault token configuration. Vault must have a script_hash and asset_vault_name.'
             );
           }
 
           try {
-            const liquidityCheck =
-              await this.dexHunterPricingService.checkTokenLiquidity(
-                `${vaultForAcquireExpansionCheck.script_hash}${vaultForAcquireExpansionCheck.asset_vault_name}`,
-              );
+            const liquidityCheck = await this.dexHunterPricingService.checkTokenLiquidity(
+              `${vaultForAcquireExpansionCheck.script_hash}${vaultForAcquireExpansionCheck.asset_vault_name}`
+            );
 
             if (!liquidityCheck || !liquidityCheck.hasLiquidity) {
               throw new BadRequestException(
-                "Market pricing requires an active Liquidity Pool. " +
-                  "No LP found on any DEX (checked MinSwap, VyFi, SundaeSwap, Spectrum). " +
-                  "Please use limit pricing or create an LP first.",
+                'Market pricing requires an active Liquidity Pool. ' +
+                  'No LP found on any DEX (checked MinSwap, VyFi, SundaeSwap, Spectrum). ' +
+                  'Please use limit pricing or create an LP first.'
               );
             }
 
             // Check minimum liquidity (1000 ADA)
-            const minLiquidityAda =
-              MIN_LP_LIQUIDITY_FOR_MARKET_EXPANSION / 1_000_000;
+            const minLiquidityAda = MIN_LP_LIQUIDITY_FOR_MARKET_EXPANSION / 1_000_000;
             if (liquidityCheck.totalAdaLiquidity < minLiquidityAda) {
-              const dexList = liquidityCheck.pools
-                .map((p) => `${p.dex} (${p.adaAmount.toFixed(2)} ADA)`)
-                .join(", ");
+              const dexList = liquidityCheck.pools.map(p => `${p.dex} (${p.adaAmount.toFixed(2)} ADA)`).join(', ');
               throw new BadRequestException(
                 `Market pricing requires LP TVL of at least ${minLiquidityAda.toLocaleString()} ADA across all DEXes. ` +
                   `Current total LP TVL: ${liquidityCheck.totalAdaLiquidity.toFixed(2)} ADA. ` +
                   `Found on: ${dexList}. ` +
-                  "Please use limit pricing or wait for LP to accumulate more liquidity.",
+                  'Please use limit pricing or wait for LP to accumulate more liquidity.'
               );
             }
 
             // Log success with DEX details
-            const dexList = liquidityCheck.pools.map((p) => p.dex).join(", ");
+            const dexList = liquidityCheck.pools.map(p => p.dex).join(', ');
             this.logger.log(
               `Acquire expansion proposal validated: Vault ${vaultForAcquireExpansionCheck.name} has active LP on ${liquidityCheck.pools.length} DEX(es): ${dexList}. ` +
-                `Total TVL: ${liquidityCheck.totalAdaLiquidity.toFixed(2)} ADA`,
+                `Total TVL: ${liquidityCheck.totalAdaLiquidity.toFixed(2)} ADA`
             );
 
             // Store market price snapshot for display
-            const currentVtPrice =
-              await this.dexHunterPricingService.getTokenPrice(
-                `${vaultForAcquireExpansionCheck.script_hash}${vaultForAcquireExpansionCheck.asset_vault_name}`,
-              );
+            const currentVtPrice = await this.dexHunterPricingService.getTokenPrice(
+              `${vaultForAcquireExpansionCheck.script_hash}${vaultForAcquireExpansionCheck.asset_vault_name}`
+            );
 
             // Prevent multiplier = 0: on-chain multiplier = floor((1/vtPrice) * 10^decimals / 10^6)
             // Must be >= 1, meaning vtPrice <= 10^(decimals - 6) (at least 1 raw VT per lovelace)
-            const decimals =
-              vaultForAcquireExpansionCheck.ft_token_decimals || 6;
+            const decimals = vaultForAcquireExpansionCheck.ft_token_decimals || 6;
             const maxVtPrice = Math.pow(10, decimals - 6);
             if (currentVtPrice > maxVtPrice) {
               throw new BadRequestException(
                 `Market price too high: With ${decimals} decimals, max VT price is ${maxVtPrice} ADA per VT. ` +
                   `Current market price: ${currentVtPrice.toFixed(6)} ADA per VT. This would result in 0 tokens minted per lovelace. ` +
-                  "Please use limit pricing or wait for market price to decrease.",
+                  'Please use limit pricing or wait for market price to decrease.'
               );
             }
 
             // Verify on-chain multiplier calculation won't be 0: floor((1/vtPrice) * 10^decimals / 10^6)
-            const testMultiplier = Math.floor(
-              ((1 / currentVtPrice) * Math.pow(10, decimals)) / 1_000_000,
-            );
+            const testMultiplier = Math.floor(((1 / currentVtPrice) * Math.pow(10, decimals)) / 1_000_000);
             if (testMultiplier === 0) {
               throw new BadRequestException(
                 `Invalid market price: Would result in 0 multiplier. ` +
                   `With ${decimals} decimals, VT price must be at most ${maxVtPrice} ADA per VT. ` +
-                  `Current: ${currentVtPrice.toFixed(6)} ADA per VT.`,
+                  `Current: ${currentVtPrice.toFixed(6)} ADA per VT.`
               );
             }
 
             // Store acquire expansion config in metadata
             proposal.metadata.acquireExpansion = {
-              duration: acquireExpansionNoLimit
-                ? undefined
-                : acquireExpansionDuration,
+              duration: acquireExpansionNoLimit ? undefined : acquireExpansionDuration,
               noLimit: acquireExpansionNoLimit || false,
-              maxAda: acquireExpansionNoMax
-                ? undefined
-                : acquireExpansionMaxAda,
+              maxAda: acquireExpansionNoMax ? undefined : acquireExpansionMaxAda,
               noMax: acquireExpansionNoMax || false,
               priceType: acquireExpansionPriceType,
               limitPrice: undefined, // Market pricing doesn't use limit price
@@ -2893,20 +2428,15 @@ export class GovernanceService {
               throw error;
             }
             // For other errors (API failures, etc), log and throw a user-friendly error
-            this.logger.error(
-              `Error checking LP status for acquire expansion proposal: ${error.message}`,
-              error.stack,
-            );
+            this.logger.error(`Error checking LP status for acquire expansion proposal: ${error.message}`, error.stack);
             throw new BadRequestException(
-              "Unable to verify Liquidity Pool status. Please try again later or contact support.",
+              'Unable to verify Liquidity Pool status. Please try again later or contact support.'
             );
           }
         } else {
           // Store acquire expansion config for limit pricing (no market price snapshot needed)
           proposal.metadata.acquireExpansion = {
-            duration: acquireExpansionNoLimit
-              ? undefined
-              : acquireExpansionDuration,
+            duration: acquireExpansionNoLimit ? undefined : acquireExpansionDuration,
             noLimit: acquireExpansionNoLimit || false,
             maxAda: acquireExpansionNoMax ? undefined : acquireExpansionMaxAda,
             noMax: acquireExpansionNoMax || false,
@@ -2921,15 +2451,11 @@ export class GovernanceService {
 
       case ProposalType.STOP_RECURRING_EXPANSION: {
         if (vault.chain_type !== ChainType.robinhood) {
-          throw new BadRequestException(
-            "Recurring expansions exist only on Robinhood vaults",
-          );
+          throw new BadRequestException('Recurring expansions exist only on Robinhood vaults');
         }
         const series = await this.findActiveExpansionSchedule(vaultId);
         if (!series) {
-          throw new BadRequestException(
-            "This vault has no recurring expansion to stop.",
-          );
+          throw new BadRequestException('This vault has no recurring expansion to stop.');
         }
         proposal.metadata.stopRecurringExpansion = { scheduleId: series.id };
         break;
@@ -2938,59 +2464,43 @@ export class GovernanceService {
       case ProposalType.INDEX_REWEIGHT: {
         const reweight = createProposalReq.indexReweight;
         if (vault.chain_type !== ChainType.robinhood) {
-          throw new BadRequestException(
-            "Index re-weight proposals are only available on Robinhood vaults",
-          );
+          throw new BadRequestException('Index re-weight proposals are only available on Robinhood vaults');
         }
         if (!reweight?.targets?.length) {
-          throw new BadRequestException(
-            "A re-weight proposal needs the new target basket",
-          );
+          throw new BadRequestException('A re-weight proposal needs the new target basket');
         }
 
-        const indexVault =
-          await this.indexVaultService.requireIndexVault(vaultId);
+        const indexVault = await this.indexVaultService.requireIndexVault(vaultId);
         const openReweight = await this.findOpenReweight(vaultId);
         if (openReweight) {
           throw new BadRequestException(
-            `Only one re-weight proposal can be open at a time. Wait for "${openReweight.title}" to finish.`,
+            `Only one re-weight proposal can be open at a time. Wait for "${openReweight.title}" to finish.`
           );
         }
 
         // Resolved now, not at execution: holders vote on exact assets and
         // decimals, and a basket the adapter cannot trade is rejected up front.
-        const targets = await this.indexVaultService.resolveBasket(
-          reweight.targets,
-          indexVault,
-        );
+        const targets = await this.indexVaultService.resolveBasket(reweight.targets, indexVault);
 
         const current = indexVault.index_config;
         const schedule = this.indexVaultService.resolveSchedule(
-          {
-            autoRebalance: reweight.autoRebalance,
-            rebalanceCadenceDays: reweight.rebalanceCadenceDays,
-          },
-          current,
+          { autoRebalance: reweight.autoRebalance, rebalanceCadenceDays: reweight.rebalanceCadenceDays },
+          current
         );
-        const weightsKey = (
-          list: { assetAddress: string; weightBps: number }[],
-        ): string =>
+        const weightsKey = (list: { assetAddress: string; weightBps: number }[]): string =>
           list
-            .map((t) => `${t.assetAddress.toLowerCase()}:${t.weightBps}`)
+            .map(t => `${t.assetAddress.toLowerCase()}:${t.weightBps}`)
             .sort()
-            .join(",");
+            .join(',');
         const weightsUnchanged =
           !!current &&
           current.reserveBps === reweight.reserveBps &&
           weightsKey(current.targets) === weightsKey(targets);
         const scheduleUnchanged =
           schedule.autoRebalance === (current?.autoRebalance ?? false) &&
-          schedule.rebalanceCadenceDays ===
-            (current?.rebalanceCadenceDays ?? null);
+          schedule.rebalanceCadenceDays === (current?.rebalanceCadenceDays ?? null);
         if (weightsUnchanged && scheduleUnchanged) {
-          throw new BadRequestException(
-            "This proposal does not change the basket or the rebalance schedule",
-          );
+          throw new BadRequestException('This proposal does not change the basket or the rebalance schedule');
         }
 
         // A re-weight that would make no trade (every needed leg below the minimum trade or
@@ -2998,11 +2508,7 @@ export class GovernanceService {
         // Only "within tolerance" is a legitimate no-trade outcome. A schedule-only
         // proposal trades nothing by design, so it skips the check.
         if (!weightsUnchanged) {
-          await this.indexVaultService.assertReweightTrades(
-            vaultId,
-            reweight.targets,
-            reweight.reserveBps,
-          );
+          await this.indexVaultService.assertReweightTrades(vaultId, reweight.targets, reweight.reserveBps);
         }
         proposal.metadata.indexReweight = {
           targets,
@@ -3027,31 +2533,19 @@ export class GovernanceService {
     // so it's scaled the same way, reading its actions from the legacy metadata location.
     let feeQuantity = 1;
     if (createProposalReq.type === ProposalType.MARKETPLACE_ACTION) {
-      feeQuantity = Math.max(
-        createProposalReq.marketplaceActions?.length || 0,
-        1,
-      );
+      feeQuantity = Math.max(createProposalReq.marketplaceActions?.length || 0, 1);
     } else if (createProposalReq.type === ProposalType.BUY_SELL) {
       const legacyActions =
-        createProposalReq.metadata?.marketplaceActions ??
-        createProposalReq.metadata?.buyingSellingOptions ??
-        [];
+        createProposalReq.metadata?.marketplaceActions ?? createProposalReq.metadata?.buyingSellingOptions ?? [];
       feeQuantity = Math.max(legacyActions.length || 0, 1);
     }
     const isEvmVault = vault.chain_type === ChainType.robinhood;
     // Per-item scaling applies to Cardano only: the EVM payment is built from the flat
     // per-type fee (buildProposalFeePayment) and verified against it.
     const feeAmount = isEvmVault
-      ? this.evmGovernanceFeeService
-          .getProposalFeeWei(createProposalReq.type)
-          .toString()
-      : this.governanceFeeService.getProposalFee(
-          createProposalReq.type,
-          feeQuantity,
-        );
-    const requiresPayment = isEvmVault
-      ? BigInt(feeAmount as string) > 0n
-      : (feeAmount as number) > 0;
+      ? this.evmGovernanceFeeService.getProposalFeeWei(createProposalReq.type).toString()
+      : this.governanceFeeService.getProposalFee(createProposalReq.type, feeQuantity);
+    const requiresPayment = isEvmVault ? BigInt(feeAmount as string) > 0n : (feeAmount as number) > 0;
 
     // If payment is required, set status to UNPAID and clear dates
     // Store original duration and start date in metadata so we can set correct dates after payment
@@ -3061,10 +2555,8 @@ export class GovernanceService {
         duration: createProposalReq.duration,
         originalStartDate: startDate.toISOString(),
         feeAmount,
-        chain: isEvmVault ? "evm" : "cardano",
-        ...(isEvmVault
-          ? { feeRecipient: this.evmGovernanceFeeService.feeRecipient }
-          : {}),
+        chain: isEvmVault ? 'evm' : 'cardano',
+        ...(isEvmVault ? { feeRecipient: this.evmGovernanceFeeService.feeRecipient } : {}),
       };
       proposal.startDate = null;
       proposal.endDate = null;
@@ -3090,19 +2582,14 @@ export class GovernanceService {
         // EVM: nothing to pre-build. Hand the wallet the transfer parameters and
         // let it broadcast; we verify the resulting hash in submitProposalFeePayment.
         if (isEvmVault) {
-          const evmPayment =
-            this.evmGovernanceFeeService.buildProposalFeePayment(
-              createProposalReq.type,
-            );
+          const evmPayment = this.evmGovernanceFeeService.buildProposalFeePayment(createProposalReq.type);
           // requiresPayment already established fee > 0, so this is defensive only.
           if (!evmPayment) {
-            throw new Error(
-              "EVM governance fee payment parameters could not be built",
-            );
+            throw new Error('EVM governance fee payment parameters could not be built');
           }
           return {
             success: true,
-            message: "Proposal created. Please complete payment to activate.",
+            message: 'Proposal created. Please complete payment to activate.',
             proposal: createdProposal,
             requiresPayment: true,
             evmPayment,
@@ -3110,17 +2597,16 @@ export class GovernanceService {
           };
         }
 
-        const feeTransaction =
-          await this.governanceFeeService.buildProposalFeeTransaction({
-            userAddress: user.address,
-            proposalType: createProposalReq.type,
-            vaultId,
-            quantity: feeQuantity,
-          });
+        const feeTransaction = await this.governanceFeeService.buildProposalFeeTransaction({
+          userAddress: user.address,
+          proposalType: createProposalReq.type,
+          vaultId,
+          quantity: feeQuantity,
+        });
 
         return {
           success: true,
-          message: "Proposal created. Please complete payment to activate.",
+          message: 'Proposal created. Please complete payment to activate.',
           proposal: createdProposal,
           requiresPayment: true,
           presignedTx: feeTransaction.presignedTx,
@@ -3129,19 +2615,14 @@ export class GovernanceService {
       } catch (error) {
         // If fee transaction build fails, delete the proposal and throw error
         await this.proposalRepository.remove(proposal);
-        this.logger.error(
-          `Failed to build governance fee transaction: ${error.message}`,
-          error.stack,
-        );
-        throw new InternalServerErrorException(
-          `Failed to build governance fee transaction: ${error.message}`,
-        );
+        this.logger.error(`Failed to build governance fee transaction: ${error.message}`, error.stack);
+        throw new InternalServerErrorException(`Failed to build governance fee transaction: ${error.message}`);
       }
     }
 
     // No payment required - emit all events to schedule and notify
     // 1. proposal.created - triggers scheduling in governance-execution service
-    this.eventEmitter.emit("proposal.created", {
+    this.eventEmitter.emit('proposal.created', {
       proposalId: proposal.id,
       startDate: proposal.startDate,
       endDate: proposal.endDate,
@@ -3149,7 +2630,7 @@ export class GovernanceService {
     });
 
     // 2. governance.proposal_created - sends notifications
-    this.eventEmitter.emit("governance.proposal_created", {
+    this.eventEmitter.emit('governance.proposal_created', {
       address: user.address,
       vaultId: vault.id,
       proposalId: proposal.id,
@@ -3163,7 +2644,7 @@ export class GovernanceService {
 
     return {
       success: true,
-      message: "Proposal created successfully",
+      message: 'Proposal created successfully',
       proposal: {
         id: proposal.id,
         vaultId,
@@ -3181,14 +2662,14 @@ export class GovernanceService {
     vaultId: string,
     page: number = 1,
     limit: number = 10,
-    userId?: string,
+    userId?: string
   ): Promise<PaginatedResponseDto<GetProposalsResItem>> {
     const vaultExists = await this.vaultRepository.exists({
       where: { id: vaultId },
     });
 
     if (!vaultExists) {
-      throw new NotFoundException("Vault not found");
+      throw new NotFoundException('Vault not found');
     }
 
     // Exclude UNPAID proposals from public list (they're awaiting payment)
@@ -3197,7 +2678,7 @@ export class GovernanceService {
         vaultId,
         status: Not(ProposalStatus.UNPAID),
       },
-      order: { createdAt: "DESC" },
+      order: { createdAt: 'DESC' },
       skip: (page - 1) * limit,
       take: limit,
     });
@@ -3209,21 +2690,21 @@ export class GovernanceService {
     if (userId && proposals.length) {
       const user = await this.userRepository.findOne({
         where: { id: userId },
-        select: ["id", "address"],
+        select: ['id', 'address'],
       });
       if (user?.address) {
         const rows = await this.voteRepository
-          .createQueryBuilder("vote")
-          .select("vote.proposalId", "proposalId")
-          .addSelect("vote.vote", "vote")
-          .where("vote.proposalId IN (:...ids)", {
-            ids: proposals.map((p) => p.id),
+          .createQueryBuilder('vote')
+          .select('vote.proposalId', 'proposalId')
+          .addSelect('vote.vote', 'vote')
+          .where('vote.proposalId IN (:...ids)', {
+            ids: proposals.map(p => p.id),
           })
-          .andWhere("LOWER(vote.voterAddress) = :voterAddress", {
+          .andWhere('LOWER(vote.voterAddress) = :voterAddress', {
             voterAddress: this.normalizeAddress(user.address),
           })
           .getRawMany<{ proposalId: string; vote: VoteType }>();
-        rows.forEach((row) => userVotes.set(row.proposalId, row.vote));
+        rows.forEach(row => userVotes.set(row.proposalId, row.vote));
 
         // Snapshots where this user has voting power (same rule as the detail view's canVote:
         // address + LP balances, keys compared lowercased). Computed in Postgres so the balance
@@ -3231,13 +2712,8 @@ export class GovernanceService {
         const activeSnapshotIds = [
           ...new Set(
             proposals
-              .filter(
-                (p) =>
-                  p.status === ProposalStatus.ACTIVE &&
-                  !userVotes.has(p.id) &&
-                  p.snapshotId,
-              )
-              .map((p) => p.snapshotId),
+              .filter(p => p.status === ProposalStatus.ACTIVE && !userVotes.has(p.id) && p.snapshotId)
+              .map(p => p.snapshotId)
           ),
         ];
         if (activeSnapshotIds.length) {
@@ -3246,21 +2722,16 @@ export class GovernanceService {
             `THEN (SELECT SUM(e.value::numeric) FROM jsonb_each_text(${column}) e WHERE LOWER(e.key) = :addr) END, 0)`;
           try {
             const powerRows = await this.snapshotRepository
-              .createQueryBuilder("s")
-              .select("s.id", "id")
-              .where("s.id IN (:...ids)", { ids: activeSnapshotIds })
-              .andWhere(
-                `(${powerOf("s.address_balances")} + ${powerOf("s.lp_balances")}) > 0`,
-                {
-                  addr: this.normalizeAddress(user.address).toLowerCase(),
-                },
-              )
+              .createQueryBuilder('s')
+              .select('s.id', 'id')
+              .where('s.id IN (:...ids)', { ids: activeSnapshotIds })
+              .andWhere(`(${powerOf('s.address_balances')} + ${powerOf('s.lp_balances')}) > 0`, {
+                addr: this.normalizeAddress(user.address).toLowerCase(),
+              })
               .getRawMany<{ id: string }>();
-            powerRows.forEach((row) => snapshotsWithPower.add(row.id));
+            powerRows.forEach(row => snapshotsWithPower.add(row.id));
           } catch (error) {
-            this.logger.warn(
-              `Proposal list voting-power lookup failed: ${(error as Error)?.message}`,
-            );
+            this.logger.warn(`Proposal list voting-power lookup failed: ${(error as Error)?.message}`);
           }
         }
       }
@@ -3269,12 +2740,12 @@ export class GovernanceService {
     // Vote tallies + snapshot voting power for the whole page in 2 aggregate queries
     // (previously 3 queries per proposal, each pulling the full snapshot JSON into Node).
     const voteSummary = await this.getProposalListVoteSummary(
-      proposals.filter((p) => p.status !== ProposalStatus.UPCOMING),
+      proposals.filter(p => p.status !== ProposalStatus.UPCOMING)
     );
 
     // Process each proposal to add vote information
     const items = await Promise.all(
-      proposals.map(async (proposal) => {
+      proposals.map(async proposal => {
         const baseProposal = {
           id: proposal.id,
           title: proposal.title,
@@ -3283,9 +2754,7 @@ export class GovernanceService {
           creatorId: proposal.creatorId,
           status: proposal.status,
           createdAt: proposal.createdAt,
-          startDate: proposal.startDate
-            ? proposal.startDate.toISOString()
-            : null,
+          startDate: proposal.startDate ? proposal.startDate.toISOString() : null,
           endDate: proposal.endDate ? proposal.endDate.toISOString() : null,
           abstain: proposal.abstain,
           selectedVote: userVotes.get(proposal.id) ?? null,
@@ -3304,9 +2773,7 @@ export class GovernanceService {
           return baseProposal;
         }
 
-        const totalVotingPower = voteSummary?.totalPowerBySnapshot.get(
-          proposal.snapshotId,
-        );
+        const totalVotingPower = voteSummary?.totalPowerBySnapshot.get(proposal.snapshotId);
         if (totalVotingPower === undefined) {
           // Summary unavailable (query failed) or snapshot missing — same fallback as before
           return baseProposal;
@@ -3322,17 +2789,12 @@ export class GovernanceService {
           ] as const
         ).map(([vote, weight]) => ({
           id: vote,
-          voterAddress: "",
+          voterAddress: '',
           voteWeight: weight.toString(),
           vote,
           timestamp: now,
         }));
-        const voteResult = this.voteCountingService.calculateResult(
-          syntheticVotes,
-          0,
-          0,
-          totalVotingPower,
-        );
+        const voteResult = this.voteCountingService.calculateResult(syntheticVotes, 0, 0, totalVotingPower);
 
         return {
           ...baseProposal,
@@ -3342,7 +2804,7 @@ export class GovernanceService {
             abstain: proposal.abstain ? voteResult.abstainVotePercent : 0,
           },
         };
-      }),
+      })
     );
 
     return {
@@ -3361,19 +2823,12 @@ export class GovernanceService {
    * Returns null if the queries fail, so the caller degrades to proposals without vote %.
    */
   private async getProposalListVoteSummary(proposals: Proposal[]): Promise<{
-    talliesByProposal: Map<
-      string,
-      { yes: bigint; no: bigint; abstain: bigint }
-    >;
+    talliesByProposal: Map<string, { yes: bigint; no: bigint; abstain: bigint }>;
     totalPowerBySnapshot: Map<string, bigint>;
   } | null> {
-    const talliesByProposal = new Map<
-      string,
-      { yes: bigint; no: bigint; abstain: bigint }
-    >();
+    const talliesByProposal = new Map<string, { yes: bigint; no: bigint; abstain: bigint }>();
     const totalPowerBySnapshot = new Map<string, bigint>();
-    if (proposals.length === 0)
-      return { talliesByProposal, totalPowerBySnapshot };
+    if (proposals.length === 0) return { talliesByProposal, totalPowerBySnapshot };
 
     try {
       const sumJsonObject = (column: string): string =>
@@ -3382,51 +2837,37 @@ export class GovernanceService {
 
       const [voteRows, snapshotRows] = await Promise.all([
         this.voteRepository
-          .createQueryBuilder("vote")
-          .select("vote.proposalId", "proposalId")
-          .addSelect("vote.vote", "vote")
-          .addSelect("SUM(CAST(vote.vote_weight AS numeric))::text", "weight")
-          .where("vote.proposalId IN (:...ids)", {
-            ids: proposals.map((p) => p.id),
-          })
-          .groupBy("vote.proposalId")
-          .addGroupBy("vote.vote")
+          .createQueryBuilder('vote')
+          .select('vote.proposalId', 'proposalId')
+          .addSelect('vote.vote', 'vote')
+          .addSelect('SUM(CAST(vote.vote_weight AS numeric))::text', 'weight')
+          .where('vote.proposalId IN (:...ids)', { ids: proposals.map(p => p.id) })
+          .groupBy('vote.proposalId')
+          .addGroupBy('vote.vote')
           .getRawMany<{ proposalId: string; vote: VoteType; weight: string }>(),
         this.snapshotRepository
-          .createQueryBuilder("s")
-          .select("s.id", "id")
-          .addSelect(
-            `(${sumJsonObject("s.address_balances")} + ${sumJsonObject("s.lp_balances")})::text`,
-            "total",
-          )
-          .where("s.id IN (:...ids)", {
-            ids: [...new Set(proposals.map((p) => p.snapshotId))],
-          })
+          .createQueryBuilder('s')
+          .select('s.id', 'id')
+          .addSelect(`(${sumJsonObject('s.address_balances')} + ${sumJsonObject('s.lp_balances')})::text`, 'total')
+          .where('s.id IN (:...ids)', { ids: [...new Set(proposals.map(p => p.snapshotId))] })
           .getRawMany<{ id: string; total: string }>(),
       ]);
 
       for (const row of voteRows) {
-        const tally = talliesByProposal.get(row.proposalId) ?? {
-          yes: 0n,
-          no: 0n,
-          abstain: 0n,
-        };
-        const weight = BigInt(row.weight ?? "0");
+        const tally = talliesByProposal.get(row.proposalId) ?? { yes: 0n, no: 0n, abstain: 0n };
+        const weight = BigInt(row.weight ?? '0');
         if (row.vote === VoteType.YES) tally.yes += weight;
         else if (row.vote === VoteType.NO) tally.no += weight;
         else if (row.vote === VoteType.ABSTAIN) tally.abstain += weight;
         talliesByProposal.set(row.proposalId, tally);
       }
       for (const row of snapshotRows) {
-        totalPowerBySnapshot.set(row.id, BigInt(row.total ?? "0"));
+        totalPowerBySnapshot.set(row.id, BigInt(row.total ?? '0'));
       }
 
       return { talliesByProposal, totalPowerBySnapshot };
     } catch (error) {
-      this.logger.error(
-        `Error fetching vote summary for proposals list: ${error.message}`,
-        error.stack,
-      );
+      this.logger.error(`Error fetching vote summary for proposals list: ${error.message}`, error.stack);
       return null;
     }
   }
@@ -3436,36 +2877,26 @@ export class GovernanceService {
    * which is derived from (vault, proposal, action index), so swaps recorded before
    * `metadata.proposalId` existed are found too.
    */
-  private async getEvmSwapExecutions(
-    proposal: Proposal,
-  ): Promise<Map<number, EvmSwapExecution>> {
+  private async getEvmSwapExecutions(proposal: Proposal): Promise<Map<number, EvmSwapExecution>> {
     const actions: any[] = proposal.metadata?.marketplaceActions ?? [];
     const out = new Map<number, EvmSwapExecution>();
-    if (!actions.some((a) => a?.market === "Uniswap" && a?.inputAsset))
-      return out;
+    if (!actions.some(a => a?.market === 'Uniswap' && a?.inputAsset)) return out;
 
     const indexByOperationId = new Map<string, number>();
     actions.forEach((_, i) =>
-      indexByOperationId.set(
-        buildOperationId(proposal.vaultId, proposal.id, i).toLowerCase(),
-        i,
-      ),
+      indexByOperationId.set(buildOperationId(proposal.vaultId, proposal.id, i).toLowerCase(), i)
     );
     const txs = await this.transactionRepository
-      .createQueryBuilder("tx")
-      .where("tx.vault_id = :vaultId", { vaultId: proposal.vaultId })
-      .andWhere("tx.type = :type", { type: TransactionType.evmSwap })
-      .andWhere(`LOWER(tx.metadata->>'operationId') IN (:...ids)`, {
-        ids: [...indexByOperationId.keys()],
-      })
-      .orderBy("tx.created_at", "ASC")
+      .createQueryBuilder('tx')
+      .where('tx.vault_id = :vaultId', { vaultId: proposal.vaultId })
+      .andWhere('tx.type = :type', { type: TransactionType.evmSwap })
+      .andWhere(`LOWER(tx.metadata->>'operationId') IN (:...ids)`, { ids: [...indexByOperationId.keys()] })
+      .orderBy('tx.created_at', 'ASC')
       .getMany();
 
     for (const tx of txs) {
       const m: any = tx.metadata ?? {};
-      const index = indexByOperationId.get(
-        String(m.operationId ?? "").toLowerCase(),
-      );
+      const index = indexByOperationId.get(String(m.operationId ?? '').toLowerCase());
       if (index === undefined) continue;
       // A later attempt of the same action (after a failed broadcast) replaces an earlier one.
       out.set(index, {
@@ -3484,13 +2915,10 @@ export class GovernanceService {
     return out;
   }
 
-  async getProposal(
-    proposalId: string,
-    userId: string,
-  ): Promise<GetProposalDetailRes> {
+  async getProposal(proposalId: string, userId: string): Promise<GetProposalDetailRes> {
     const proposal = await this.proposalRepository.findOne({
       where: { id: proposalId },
-      relations: ["vault", "snapshot"],
+      relations: ['vault', 'snapshot'],
       select: {
         vault: {
           id: true,
@@ -3510,18 +2938,18 @@ export class GovernanceService {
     });
 
     if (!proposal) {
-      throw new NotFoundException("Proposal not found");
+      throw new NotFoundException('Proposal not found');
     }
 
     // Parallelize independent queries for better performance
     const [user, proposer, { votes, totals }] = await Promise.all([
       this.userRepository.findOne({
         where: { id: userId },
-        select: ["id", "address"],
+        select: ['id', 'address'],
       }),
       this.userRepository.findOne({
         where: { id: proposal.creatorId },
-        select: ["id", "address"],
+        select: ['id', 'address'],
       }),
       this.getVotes(proposalId),
     ]);
@@ -3531,24 +2959,18 @@ export class GovernanceService {
     let selectedVote: VoteType | null = null;
 
     try {
-      const isActive =
-        proposal.status === ProposalStatus.ACTIVE &&
-        proposal.endDate &&
-        new Date() <= proposal.endDate;
+      const isActive = proposal.status === ProposalStatus.ACTIVE && proposal.endDate && new Date() <= proposal.endDate;
 
       if (user?.address && proposal.snapshot) {
         const normalizedUserAddress = this.normalizeAddress(user.address);
-        const voteWeight =
-          votingBalances(proposal.snapshot).get(
-            normalizedUserAddress.toLowerCase(),
-          ) ?? 0n;
+        const voteWeight = votingBalances(proposal.snapshot).get(normalizedUserAddress.toLowerCase()) ?? 0n;
         const hasVotingPower = voteWeight > 0n;
 
         const existingVote = await this.voteRepository
-          .createQueryBuilder("vote")
-          .select("vote.vote", "vote")
-          .where("vote.proposalId = :proposalId", { proposalId })
-          .andWhere("LOWER(vote.voterAddress) = :voterAddress", {
+          .createQueryBuilder('vote')
+          .select('vote.vote', 'vote')
+          .where('vote.proposalId = :proposalId', { proposalId })
+          .andWhere('LOWER(vote.voterAddress) = :voterAddress', {
             voterAddress: normalizedUserAddress,
           })
           .getRawOne<{ vote: VoteType }>();
@@ -3561,35 +2983,23 @@ export class GovernanceService {
       }
     } catch (error) {
       this.logger.error(
-        `Error checking voting eligibility for user ${userId} on proposal ${proposalId}: ${error.message}`,
+        `Error checking voting eligibility for user ${userId} on proposal ${proposalId}: ${error.message}`
       );
     }
 
     // Consolidate all asset IDs from metadata
     const allAssetIds = new Set<string>();
     const burnAssetIds = proposal.metadata?.burnAssets || [];
-    const fungibleTokenIds =
-      proposal.metadata?.fungibleTokens?.map((ft) => ft.id) || [];
-    const nonFungibleTokenIds =
-      proposal.metadata?.nonFungibleTokens?.map((nft) => nft.id) || [];
+    const fungibleTokenIds = proposal.metadata?.fungibleTokens?.map(ft => ft.id) || [];
+    const nonFungibleTokenIds = proposal.metadata?.nonFungibleTokens?.map(nft => nft.id) || [];
     const marketplaceActionIds =
       proposal.metadata?.marketplaceActions
-        ?.filter((ma) => ma.exec !== ExecType.BUY && ma.exec !== ExecType.OFFER)
-        .map((ma) => ma.assetId) || [];
+        ?.filter(ma => ma.exec !== ExecType.BUY && ma.exec !== ExecType.OFFER)
+        .map(ma => ma.assetId) || [];
 
-    [
-      ...burnAssetIds,
-      ...fungibleTokenIds,
-      ...nonFungibleTokenIds,
-      ...marketplaceActionIds,
-    ].forEach((id) => {
+    [...burnAssetIds, ...fungibleTokenIds, ...nonFungibleTokenIds, ...marketplaceActionIds].forEach(id => {
       // Skip empty strings and EVM addresses — only DB UUIDs are valid here.
-      if (
-        id &&
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-          id,
-        )
-      ) {
+      if (id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
         allAssetIds.add(id);
       }
     });
@@ -3600,32 +3010,32 @@ export class GovernanceService {
         ? await this.assetRepository.find({
             where: { id: In(Array.from(allAssetIds)) },
             select: [
-              "id",
-              "policy_id",
-              "asset_id",
-              "type",
-              "quantity",
-              "image",
-              "name",
-              "metadata",
-              "floor_price",
-              "dex_price",
-              "listing_price",
-              "status",
+              'id',
+              'policy_id',
+              'asset_id',
+              'type',
+              'quantity',
+              'image',
+              'name',
+              'metadata',
+              'floor_price',
+              'dex_price',
+              'listing_price',
+              'status',
             ],
           })
         : [];
 
     // Create asset lookup map for O(1) access
-    const assetMap = new Map(allAssets.map((asset) => [asset.id, asset]));
+    const assetMap = new Map(allAssets.map(asset => [asset.id, asset]));
 
     // Transform assets using direct properties and imageUrl getter
     const burnAssetsWithNames = burnAssetIds
-      .map((id) => assetMap.get(id))
+      .map(id => assetMap.get(id))
       .filter(Boolean)
-      .map((asset) => ({
+      .map(asset => ({
         id: asset.id,
-        name: asset.name || asset.metadata?.name || "Unknown Asset",
+        name: asset.name || asset.metadata?.name || 'Unknown Asset',
         imageUrl: asset.image,
         policyId: asset.policy_id,
         assetId: asset.asset_id,
@@ -3634,14 +3044,10 @@ export class GovernanceService {
       }));
 
     // Get distribution info for DISTRIBUTION proposals
-    const distributionLovelaceAmount =
-      proposal.metadata?.distributionLovelaceAmount || null;
+    const distributionLovelaceAmount = proposal.metadata?.distributionLovelaceAmount || null;
     let distributionInfo = null;
 
-    if (
-      proposal.proposalType === ProposalType.DISTRIBUTION &&
-      distributionLovelaceAmount
-    ) {
+    if (proposal.proposalType === ProposalType.DISTRIBUTION && distributionLovelaceAmount) {
       // Calculate distribution info from snapshot
       const snapshot = proposal.snapshot;
       if (snapshot?.addressBalances) {
@@ -3651,7 +3057,7 @@ export class GovernanceService {
         // Calculate total VT supply and eligible holders
         const totalVtSupply = Object.values(snapshot.addressBalances).reduce(
           (sum, balance) => sum + BigInt(balance as string),
-          BigInt(0),
+          BigInt(0)
         );
 
         let eligibleHolders = 0;
@@ -3668,13 +3074,12 @@ export class GovernanceService {
         }
 
         const totalHolders = Object.values(snapshot.addressBalances).filter(
-          (b) => BigInt(b as string) > BigInt(0),
+          b => BigInt(b as string) > BigInt(0)
         ).length;
         const skippedHolders = totalHolders - eligibleHolders;
 
         // Calculate average ADA per eligible holder
-        const avgLovelacePerHolder =
-          eligibleHolders > 0 ? Number(totalLovelace) / eligibleHolders : 0;
+        const avgLovelacePerHolder = eligibleHolders > 0 ? Number(totalLovelace) / eligibleHolders : 0;
 
         distributionInfo = {
           totalAdaAmount: Number(totalLovelace) / 1_000_000,
@@ -3687,15 +3092,13 @@ export class GovernanceService {
       }
     }
 
-    const amountMap = new Map(
-      proposal.metadata?.fungibleTokens?.map((ft) => [ft.id, ft.amount]) || [],
-    );
+    const amountMap = new Map(proposal.metadata?.fungibleTokens?.map(ft => [ft.id, ft.amount]) || []);
     const fungibleTokensWithNames = fungibleTokenIds
-      .map((id) => assetMap.get(id))
+      .map(id => assetMap.get(id))
       .filter(Boolean)
-      .map((asset) => ({
+      .map(asset => ({
         id: asset.id,
-        name: asset.name || asset.metadata?.name || "Unknown Asset",
+        name: asset.name || asset.metadata?.name || 'Unknown Asset',
         imageUrl: asset.image,
         policyId: asset.policy_id,
         assetId: asset.asset_id,
@@ -3704,18 +3107,13 @@ export class GovernanceService {
         amount: amountMap.get(asset.id),
       }));
 
-    const marketMap = new Map(
-      proposal.metadata?.nonFungibleTokens?.map((nft) => [
-        nft.id,
-        nft.market,
-      ]) || [],
-    );
+    const marketMap = new Map(proposal.metadata?.nonFungibleTokens?.map(nft => [nft.id, nft.market]) || []);
     const nonFungibleTokensWithNames = nonFungibleTokenIds
-      .map((id) => assetMap.get(id))
+      .map(id => assetMap.get(id))
       .filter(Boolean)
-      .map((asset) => ({
+      .map(asset => ({
         id: asset.id,
-        name: asset.name || asset.metadata?.name || "Unknown Asset",
+        name: asset.name || asset.metadata?.name || 'Unknown Asset',
         imageUrl: asset.image,
         policyId: asset.policy_id,
         assetId: asset.asset_id,
@@ -3727,20 +3125,16 @@ export class GovernanceService {
     // Transform marketplace actions with enriched asset data and WayUp URLs
     // For DexHunter swaps, combine quantities by token (policy_id + asset_id)
     const swapExecutions = await this.getEvmSwapExecutions(proposal);
-    const marketplaceActions = (
-      proposal.metadata?.marketplaceActions || []
-    ).map((action, index) => {
+    const marketplaceActions = (proposal.metadata?.marketplaceActions || []).map((action, index) => {
       // Robinhood swaps: no catalogue asset, but the swap this action ran (if it ran).
-      if (action.market === "Uniswap" && action.inputAsset) {
+      if (action.market === 'Uniswap' && action.inputAsset) {
         return { ...action, execution: swapExecutions.get(index) ?? null };
       }
 
       const isBuy = action.exec === ExecType.BUY;
       const isOffer = action.exec === ExecType.OFFER;
       const isCancelOffer = action.exec === ExecType.CANCEL_OFFER;
-      const isSwapAction =
-        action.slippage !== undefined ||
-        action.market?.toLowerCase() === "dexhunter";
+      const isSwapAction = action.slippage !== undefined || action.market?.toLowerCase() === 'dexhunter';
 
       if (isBuy || isOffer || isCancelOffer) {
         let wayupUrl: string | undefined;
@@ -3748,10 +3142,7 @@ export class GovernanceService {
           wayupUrl = `https://www.wayup.io/collection/${action.nftSnapshot.policyId}/asset/${action.nftSnapshot.assetName}?tab=activity`;
         }
 
-        const cleanId = action.nftSnapshot?.image
-          ?.split("/")
-          .pop()
-          ?.split("?")[0];
+        const cleanId = action.nftSnapshot?.image?.split('/').pop()?.split('?')[0];
         const assetImg = cleanId ? ipfsGatewayUrl(cleanId) : undefined;
 
         return {
@@ -3775,7 +3166,7 @@ export class GovernanceService {
 
       return {
         ...action,
-        assetName: asset?.name || asset?.metadata?.name || "Unknown Asset",
+        assetName: asset?.name || asset?.metadata?.name || 'Unknown Asset',
         assetImg: asset?.image,
         assetPrice: asset?.floor_price || asset?.dex_price || 0,
         listingPrice: asset?.listing_price,
@@ -3789,12 +3180,10 @@ export class GovernanceService {
     if (
       proposal.proposalType === ProposalType.DISTRIBUTION &&
       proposal.metadata?.distribution &&
-      (proposal.status === ProposalStatus.PASSED ||
-        proposal.status === ProposalStatus.EXECUTED)
+      (proposal.status === ProposalStatus.PASSED || proposal.status === ProposalStatus.EXECUTED)
     ) {
       try {
-        const status =
-          await this.distributionService.getDistributionStatus(proposalId);
+        const status = await this.distributionService.getDistributionStatus(proposalId);
         distributionStatus = {
           status: status.status,
           totalBatches: status.totalBatches,
@@ -3803,7 +3192,7 @@ export class GovernanceService {
           pendingRetry: status.pendingRetry,
           totalDistributed: status.totalDistributed,
           totalRecipients: proposal.metadata.distribution.totalRecipients || 0,
-          batches: status.batches.map((b) => ({
+          batches: status.batches.map(b => ({
             batchId: b.batchId,
             batchNumber: b.batchNumber,
             totalBatches: b.totalBatches,
@@ -3816,9 +3205,7 @@ export class GovernanceService {
           })),
         };
       } catch (error) {
-        this.logger.warn(
-          `Failed to get distribution status for proposal ${proposalId}: ${error.message}`,
-        );
+        this.logger.warn(`Failed to get distribution status for proposal ${proposalId}: ${error.message}`);
       }
     }
 
@@ -3828,20 +3215,14 @@ export class GovernanceService {
           message: proposal.metadata.executionError.message,
           timestamp: proposal.metadata.executionError.timestamp,
           errorCode: proposal.metadata.executionError.errorCode,
-          userFriendlyMessage:
-            proposal.metadata.executionError.userFriendlyMessage,
+          userFriendlyMessage: proposal.metadata.executionError.userFriendlyMessage,
         }
       : undefined;
 
     // Calculate vote percentages
     let votePercentages = null;
     try {
-      const voteResult = this.voteCountingService.calculateResult(
-        votes,
-        0,
-        0,
-        BigInt(totals.totalVotingPower),
-      );
+      const voteResult = this.voteCountingService.calculateResult(votes, 0, 0, BigInt(totals.totalVotingPower));
       votePercentages = {
         yes: voteResult.yesVotePercent,
         no: voteResult.noVotePercent,
@@ -3850,7 +3231,7 @@ export class GovernanceService {
     } catch (error) {
       this.logger.error(
         `Error calculating vote percentages for proposal ${proposal.id}: ${error.message}`,
-        error.stack,
+        error.stack
       );
     }
 
@@ -3892,8 +3273,7 @@ export class GovernanceService {
 
     // V13 EVM distributions open after a delay and can be cancelled before that.
     let evmDistributionTiming: V13DistributionTiming | undefined;
-    const evmDistributionId =
-      proposal.metadata?.evmDistribution?.distributionId;
+    const evmDistributionId = proposal.metadata?.evmDistribution?.distributionId;
     if (
       proposal.proposalType === ProposalType.DISTRIBUTION &&
       evmDistributionId &&
@@ -3903,24 +3283,18 @@ export class GovernanceService {
       evmDistributionTiming = await readV13DistributionTiming(
         this.evmContractReader.publicClient,
         proposal.vault.contract_address,
-        BigInt(evmDistributionId),
-      ).catch((err) => {
-        this.logger.warn(
-          `V13 distribution timing for proposal ${proposalId}: ${(err as Error).message}`,
-        );
+        BigInt(evmDistributionId)
+      ).catch(err => {
+        this.logger.warn(`V13 distribution timing for proposal ${proposalId}: ${(err as Error).message}`);
         return undefined;
       });
     }
 
     const evmMeta = proposal.metadata?.evmDistribution;
     const evmDistribution =
-      proposal.proposalType === ProposalType.DISTRIBUTION &&
-      proposal.vault?.chain_type === ChainType.robinhood
+      proposal.proposalType === ProposalType.DISTRIBUTION && proposal.vault?.chain_type === ChainType.robinhood
         ? {
-            asset:
-              evmMeta?.asset ??
-              proposal.metadata?.distributionAsset ??
-              ZERO_ADDRESS,
+            asset: evmMeta?.asset ?? proposal.metadata?.distributionAsset ?? ZERO_ADDRESS,
             // Requested pot before the fee; `netPot` is what holders share once opened.
             requestedAmount: proposal.metadata?.distributionAmount ?? null,
             netPot: evmMeta?.netPot ?? null,
@@ -3953,87 +3327,61 @@ export class GovernanceService {
     });
   }
 
-  async vote(
-    proposalId: string,
-    voteReq: VoteReq,
-    userId: string,
-  ): Promise<VoteRes> {
+  async vote(proposalId: string, voteReq: VoteReq, userId: string): Promise<VoteRes> {
     const proposal = await this.proposalRepository.findOne({
       where: { id: proposalId },
-      relations: ["vault"],
+      relations: ['vault'],
     });
 
     if (!proposal) {
-      throw new NotFoundException("Proposal not found");
+      throw new NotFoundException('Proposal not found');
     }
 
     if (proposal.status !== ProposalStatus.ACTIVE) {
-      throw new BadRequestException(
-        "Voting is only allowed on active proposals",
-      );
+      throw new BadRequestException('Voting is only allowed on active proposals');
     }
 
     if (!proposal.endDate || new Date() > proposal.endDate) {
-      throw new BadRequestException("Voting period has ended");
+      throw new BadRequestException('Voting period has ended');
     }
 
     if (!proposal.abstain && voteReq.vote === VoteType.ABSTAIN) {
-      throw new BadRequestException(
-        "Abstain option is not allowed for this proposal",
-      );
+      throw new BadRequestException('Abstain option is not allowed for this proposal');
     }
 
     // H-4: the voter is the authenticated user and the address they log in with, never the
     // address from the request body (that let one user vote many times under different addresses).
-    const voter = await this.userRepository.findOne({
-      where: { id: userId },
-      select: ["id", "address"],
-    });
+    const voter = await this.userRepository.findOne({ where: { id: userId }, select: ['id', 'address'] });
     if (!voter?.address) {
-      throw new BadRequestException("User has no wallet address");
+      throw new BadRequestException('User has no wallet address');
     }
     const normalizedVoterAddress = this.normalizeAddress(voter.address);
 
     // One vote per user and per address on a proposal
     const existingVote = await this.voteRepository
-      .createQueryBuilder("vote")
-      .where("vote.proposalId = :proposalId", { proposalId })
+      .createQueryBuilder('vote')
+      .where('vote.proposalId = :proposalId', { proposalId })
       .andWhere(
-        new Brackets((qb) => {
-          qb.where("vote.voterId = :userId", { userId }).orWhere(
-            "LOWER(vote.voterAddress) = :voterAddress",
-            {
-              voterAddress: normalizedVoterAddress,
-            },
-          );
-        }),
+        new Brackets(qb => {
+          qb.where('vote.voterId = :userId', { userId }).orWhere('LOWER(vote.voterAddress) = :voterAddress', {
+            voterAddress: normalizedVoterAddress,
+          });
+        })
       )
       .getExists();
 
     if (existingVote) {
-      throw new BadRequestException(
-        "Address has already voted on this proposal",
-      );
+      throw new BadRequestException('Address has already voted on this proposal');
     }
 
     // Weigh the vote by the proposal's own snapshot on every chain, so VT moved after the
     // proposal was created (or a newer daily snapshot) cannot vote a second time.
-    const voteWeight = await this.getVotingPower(
-      proposal.vaultId,
-      userId,
-      "vote",
-      proposal.snapshotId,
-    );
+    const voteWeight = await this.getVotingPower(proposal.vaultId, userId, 'vote', proposal.snapshotId);
 
     // Collect the voting fee before the vote is recorded. Nothing linked a vote
     // to a payment before this: the fee builder existed but vote() never checked
     // it, so voting was effectively free on both chains.
-    await this.collectVotingFee(
-      proposal,
-      voteReq,
-      userId,
-      normalizedVoterAddress,
-    );
+    await this.collectVotingFee(proposal, voteReq, userId, normalizedVoterAddress);
 
     const vote = this.voteRepository.create({
       proposalId,
@@ -4059,21 +3407,17 @@ export class GovernanceService {
       });
     } catch (rewardEventError) {
       // Log but don't throw - main operation already succeeded
-      const errorMsg =
-        rewardEventError instanceof Error
-          ? rewardEventError.message
-          : String(rewardEventError);
-      const errorStack =
-        rewardEventError instanceof Error ? rewardEventError.stack : undefined;
+      const errorMsg = rewardEventError instanceof Error ? rewardEventError.message : String(rewardEventError);
+      const errorStack = rewardEventError instanceof Error ? rewardEventError.stack : undefined;
       this.logger.error(
         `Vote ${vote.id} recorded successfully, but reward event indexing failed: ${errorMsg}`,
-        errorStack,
+        errorStack
       );
     }
 
     return {
       success: true,
-      message: "Vote recorded successfully",
+      message: 'Vote recorded successfully',
       vote: {
         id: vote.id,
         proposalId,
@@ -4101,21 +3445,19 @@ export class GovernanceService {
     proposal: Proposal,
     voteReq: VoteReq,
     userId: string,
-    voterAddress: string,
+    voterAddress: string
   ): Promise<void> {
     const isEvmVault = proposal.vault?.chain_type === ChainType.robinhood;
     const feeAmount = isEvmVault
       ? this.evmGovernanceFeeService.getVotingFeeWei().toString()
       : this.governanceFeeService.getVotingFee();
 
-    const feeIsZero = isEvmVault
-      ? BigInt(feeAmount as string) === 0n
-      : (feeAmount as number) <= 0;
+    const feeIsZero = isEvmVault ? BigInt(feeAmount as string) === 0n : (feeAmount as number) <= 0;
     if (feeIsZero) return;
 
     const paidAt = new Date().toISOString();
     const metadata = {
-      kind: "governance_vote_fee",
+      kind: 'governance_vote_fee',
       proposalId: proposal.id,
       voterAddress,
       paidAt,
@@ -4125,9 +3467,7 @@ export class GovernanceService {
     let txHash: string;
     if (isEvmVault) {
       if (!voteReq.feeTxHash) {
-        throw new BadRequestException(
-          "feeTxHash is required — this proposal charges a voting fee",
-        );
+        throw new BadRequestException('feeTxHash is required — this proposal charges a voting fee');
       }
       // Verify before writing anything. Unlike proposal creation there is no
       // row to clean up, so a failure here simply rejects the vote.
@@ -4139,22 +3479,15 @@ export class GovernanceService {
       txHash = verified.txHash;
     } else {
       if (!voteReq.feeTransaction) {
-        throw new BadRequestException(
-          "feeTransaction is required — this proposal charges a voting fee",
-        );
+        throw new BadRequestException('feeTransaction is required — this proposal charges a voting fee');
       }
-      this.governanceFeeService.assertPaysAdmin(
-        voteReq.feeTransaction,
-        feeAmount as number,
-      );
+      this.governanceFeeService.assertPaysAdmin(voteReq.feeTransaction, feeAmount as number);
       const result = await this.blockchainService.submitTransaction({
         transaction: voteReq.feeTransaction,
         signatures: voteReq.feeSignatures || [],
       });
       if (!result.txHash) {
-        throw new BadRequestException(
-          "Failed to submit voting fee transaction: no transaction hash returned",
-        );
+        throw new BadRequestException('Failed to submit voting fee transaction: no transaction hash returned');
       }
       txHash = result.txHash;
     }
@@ -4178,13 +3511,11 @@ export class GovernanceService {
     } catch (dbError) {
       this.logger.error(
         `Voting fee paid (txHash: ${txHash}) but DB update failed for proposal ${proposal.id}: ${dbError?.message || dbError}`,
-        dbError?.stack,
+        dbError?.stack
       );
     }
 
-    this.logger.log(
-      `Collected voting fee ${txHash} for proposal ${proposal.id} from ${voterAddress}`,
-    );
+    this.logger.log(`Collected voting fee ${txHash} for proposal ${proposal.id} from ${voterAddress}`);
   }
 
   /**
@@ -4195,29 +3526,25 @@ export class GovernanceService {
   async submitProposalFeePayment(
     proposalId: string,
     payment: { transaction?: string; signatures?: string[]; txHash?: string },
-    userId: string,
+    userId: string
   ): Promise<{ success: boolean; message: string; txHash: string }> {
     // Fetch proposal to validate
     const proposal = await this.proposalRepository.findOne({
       where: { id: proposalId },
-      relations: ["vault", "creator"],
+      relations: ['vault', 'creator'],
     });
 
     if (!proposal) {
-      throw new NotFoundException("Proposal not found");
+      throw new NotFoundException('Proposal not found');
     }
 
     // Verify that the authenticated user is the proposal creator
     if (proposal.creatorId !== userId) {
-      throw new ForbiddenException(
-        "Only the proposal creator can submit fee payment",
-      );
+      throw new ForbiddenException('Only the proposal creator can submit fee payment');
     }
 
     if (proposal.status !== ProposalStatus.UNPAID) {
-      throw new BadRequestException(
-        `Proposal is not in UNPAID status. Current status: ${proposal.status}`,
-      );
+      throw new BadRequestException(`Proposal is not in UNPAID status. Current status: ${proposal.status}`);
     }
 
     // Re-check the one-open-re-weight invariant before the fee is taken: the
@@ -4229,7 +3556,7 @@ export class GovernanceService {
       if (openReweight && openReweight.id !== proposalId) {
         throw new BadRequestException(
           `Another re-weight proposal ("${openReweight.title}") is already open for this vault. ` +
-            "Delete this proposal or wait for that one to finish.",
+            'Delete this proposal or wait for that one to finish.'
         );
       }
     }
@@ -4237,15 +3564,11 @@ export class GovernanceService {
     // Get pending payment metadata
     const pendingPayment = proposal.metadata?._pendingPayment;
     if (!pendingPayment) {
-      throw new InternalServerErrorException(
-        "Proposal missing pending payment metadata",
-      );
+      throw new InternalServerErrorException('Proposal missing pending payment metadata');
     }
 
     // Legacy UNPAID rows predate the `chain` marker and are all Cardano.
-    const isEvmPayment =
-      pendingPayment.chain === "evm" ||
-      proposal.vault?.chain_type === ChainType.robinhood;
+    const isEvmPayment = pendingPayment.chain === 'evm' || proposal.vault?.chain_type === ChainType.robinhood;
 
     // EVM: the user already broadcast the transfer, so verify it up front —
     // before any state is mutated and before a fee Transaction row exists.
@@ -4255,9 +3578,7 @@ export class GovernanceService {
     let verifiedEvmTxHash: string | undefined;
     if (isEvmPayment) {
       if (!payment.txHash) {
-        throw new BadRequestException(
-          "txHash is required to pay the governance fee for an EVM vault",
-        );
+        throw new BadRequestException('txHash is required to pay the governance fee for an EVM vault');
       }
       try {
         const verified = await this.evmGovernanceFeeService.verifyFeePayment({
@@ -4280,36 +3601,22 @@ export class GovernanceService {
           try {
             await this.proposalRepository.save(proposal);
           } catch (saveError) {
-            this.logger.error(
-              `Failed to record pending fee hash for proposal ${proposalId}: ${saveError.message}`,
-            );
+            this.logger.error(`Failed to record pending fee hash for proposal ${proposalId}: ${saveError.message}`);
           }
-          this.logger.warn(
-            `Governance fee for proposal ${proposalId} not yet visible: ${error.message}`,
-          );
-          throw new BadRequestException(
-            `${error.message}. Please retry once the transaction is confirmed.`,
-          );
+          this.logger.warn(`Governance fee for proposal ${proposalId} not yet visible: ${error.message}`);
+          throw new BadRequestException(`${error.message}. Please retry once the transaction is confirmed.`);
         }
-        this.logger.error(
-          `Governance fee verification failed for proposal ${proposalId}: ${error.message}`,
-        );
+        this.logger.error(`Governance fee verification failed for proposal ${proposalId}: ${error.message}`);
         try {
           await this.proposalRepository.remove(proposal);
-          this.logger.warn(
-            `Deleted UNPAID proposal ${proposalId} after failed fee verification`,
-          );
+          this.logger.warn(`Deleted UNPAID proposal ${proposalId} after failed fee verification`);
         } catch (deleteError) {
-          this.logger.error(
-            `Failed to delete UNPAID proposal ${proposalId}: ${deleteError.message}`,
-          );
+          this.logger.error(`Failed to delete UNPAID proposal ${proposalId}: ${deleteError.message}`);
         }
         throw error;
       }
     } else if (!payment.transaction) {
-      throw new BadRequestException(
-        "transaction is required to pay the governance fee for a Cardano vault",
-      );
+      throw new BadRequestException('transaction is required to pay the governance fee for a Cardano vault');
     }
 
     // Voting starts at the user's intended start date, or at payment if that date has passed:
@@ -4337,7 +3644,7 @@ export class GovernanceService {
       amount: pendingPayment.feeAmount,
       userId: proposal.creatorId,
       metadata: {
-        kind: "governance_creation_fee",
+        kind: 'governance_creation_fee',
         proposalId,
         paidAt: now.toISOString(),
         feeAmount: pendingPayment.feeAmount,
@@ -4350,72 +3657,48 @@ export class GovernanceService {
     try {
       if (isEvmPayment) {
         txHash = verifiedEvmTxHash;
-        this.logger.log(
-          `Verified governance fee transaction: ${txHash} for proposal ${proposalId}`,
-        );
+        this.logger.log(`Verified governance fee transaction: ${txHash} for proposal ${proposalId}`);
       } else {
-        this.governanceFeeService.assertPaysAdmin(
-          payment.transaction,
-          Number(pendingPayment.feeAmount),
-        );
+        this.governanceFeeService.assertPaysAdmin(payment.transaction, Number(pendingPayment.feeAmount));
         const result = await this.blockchainService.submitTransaction({
           transaction: payment.transaction,
           signatures: payment.signatures || [],
         });
 
         if (!result.txHash) {
-          throw new Error(
-            "No transaction hash returned from blockchain submission",
-          );
+          throw new Error('No transaction hash returned from blockchain submission');
         }
 
         txHash = result.txHash;
-        this.logger.log(
-          `Submitted governance fee transaction: ${txHash} for proposal ${proposalId}`,
-        );
+        this.logger.log(`Submitted governance fee transaction: ${txHash} for proposal ${proposalId}`);
       }
     } catch (error) {
-      const errorMsg = error?.message || error?.toString() || "Unknown error";
-      this.logger.error(
-        `Failed to submit governance fee transaction: ${errorMsg}`,
-        error?.stack,
-      );
+      const errorMsg = error?.message || error?.toString() || 'Unknown error';
+      this.logger.error(`Failed to submit governance fee transaction: ${errorMsg}`, error?.stack);
 
       // Mark DB record as failed (transaction was rejected by chain)
       try {
-        await this.transactionsService.updateTransactionStatusById(
-          feeTx.id,
-          TransactionStatus.failed,
-        );
+        await this.transactionsService.updateTransactionStatusById(feeTx.id, TransactionStatus.failed);
       } catch (statusError) {
-        this.logger.error(
-          `Failed to mark fee tx DB record as failed: ${statusError.message}`,
-          statusError,
-        );
+        this.logger.error(`Failed to mark fee tx DB record as failed: ${statusError.message}`, statusError);
       }
 
       // Delete the UNPAID proposal if blockchain submission fails
       try {
         await this.proposalRepository.remove(proposal);
-        this.logger.warn(
-          `Deleted UNPAID proposal ${proposalId} after failed transaction submission`,
-        );
+        this.logger.warn(`Deleted UNPAID proposal ${proposalId} after failed transaction submission`);
       } catch (deleteError) {
-        this.logger.error(
-          `Failed to delete UNPAID proposal ${proposalId}: ${deleteError.message}`,
-        );
+        this.logger.error(`Failed to delete UNPAID proposal ${proposalId}: ${deleteError.message}`);
       }
 
-      throw new BadRequestException(
-        `Failed to submit transaction: ${errorMsg}`,
-      );
+      throw new BadRequestException(`Failed to submit transaction: ${errorMsg}`);
     }
 
     // Update DB record with txHash (separate from submission, since payment has succeeded on-chain)
     // If this fails, the payment is still valid - we just need to retry the DB update
     try {
       await this.transactionsService.updateTransactionHash(feeTx.id, txHash, {
-        kind: "governance_creation_fee",
+        kind: 'governance_creation_fee',
         proposalId,
         paidAt: now.toISOString(),
         feeAmount: pendingPayment.feeAmount,
@@ -4424,7 +3707,7 @@ export class GovernanceService {
     } catch (dbError) {
       this.logger.error(
         `Governance fee payment succeeded (txHash: ${txHash}), but DB update failed for proposal ${proposalId}: ${dbError?.message || dbError}`,
-        dbError?.stack,
+        dbError?.stack
       );
     }
 
@@ -4453,24 +3736,18 @@ export class GovernanceService {
         });
       } catch (rewardEventError) {
         // Log but don't throw - main operation already succeeded
-        const errorMsg =
-          rewardEventError instanceof Error
-            ? rewardEventError.message
-            : String(rewardEventError);
-        const errorStack =
-          rewardEventError instanceof Error
-            ? rewardEventError.stack
-            : undefined;
+        const errorMsg = rewardEventError instanceof Error ? rewardEventError.message : String(rewardEventError);
+        const errorStack = rewardEventError instanceof Error ? rewardEventError.stack : undefined;
         this.logger.error(
           `Proposal ${proposalId} activated successfully, but reward event indexing failed: ${errorMsg}`,
-          errorStack,
+          errorStack
         );
       }
     }
 
     // Emit all events after payment is confirmed (same as non-payment flow)
     // 1. proposal.created - triggers scheduling in governance-execution service
-    this.eventEmitter.emit("proposal.created", {
+    this.eventEmitter.emit('proposal.created', {
       proposalId: proposal.id,
       startDate: proposal.startDate,
       endDate: proposal.endDate,
@@ -4478,7 +3755,7 @@ export class GovernanceService {
     });
 
     // 2. governance.proposal_created - sends notifications
-    this.eventEmitter.emit("governance.proposal_created", {
+    this.eventEmitter.emit('governance.proposal_created', {
       address: proposal.creator.address,
       vaultId: proposal.vault.id,
       proposalId: proposal.id,
@@ -4488,12 +3765,12 @@ export class GovernanceService {
     });
 
     this.logger.log(
-      `Proposal ${proposalId} activated after payment submission. TxHash: ${txHash}, Status: ${proposal.status}, Start: ${startDate.toISOString()}, End: ${endDate.toISOString()}`,
+      `Proposal ${proposalId} activated after payment submission. TxHash: ${txHash}, Status: ${proposal.status}, Start: ${startDate.toISOString()}, End: ${endDate.toISOString()}`
     );
 
     return {
       success: true,
-      message: "Payment submitted and proposal activated successfully",
+      message: 'Payment submitted and proposal activated successfully',
       txHash,
     };
   }
@@ -4508,20 +3785,10 @@ export class GovernanceService {
    * once its payment window has passed, so an abandoned draft cannot freeze
    * re-weights for the vault forever.
    */
-  private async findActiveExpansionSchedule(
-    vaultId: string,
-  ): Promise<VaultExpansionSchedule | null> {
-    return this.proposalRepository.manager
-      .getRepository(VaultExpansionSchedule)
-      .findOne({
-        where: {
-          vaultId,
-          status: In([
-            ExpansionScheduleStatus.active,
-            ExpansionScheduleStatus.paused,
-          ]),
-        },
-      });
+  private async findActiveExpansionSchedule(vaultId: string): Promise<VaultExpansionSchedule | null> {
+    return this.proposalRepository.manager.getRepository(VaultExpansionSchedule).findOne({
+      where: { vaultId, status: In([ExpansionScheduleStatus.active, ExpansionScheduleStatus.paused]) },
+    });
   }
 
   private async findOpenReweight(vaultId: string): Promise<Proposal | null> {
@@ -4529,22 +3796,11 @@ export class GovernanceService {
       where: {
         vaultId,
         proposalType: ProposalType.INDEX_REWEIGHT,
-        status: In([
-          ProposalStatus.UNPAID,
-          ProposalStatus.ACTIVE,
-          ProposalStatus.UPCOMING,
-          ProposalStatus.PASSED,
-        ]),
+        status: In([ProposalStatus.UNPAID, ProposalStatus.ACTIVE, ProposalStatus.UPCOMING, ProposalStatus.PASSED]),
       },
     });
     const unpaidCutoff = Date.now() - UNPAID_REWEIGHT_GRACE_MS;
-    return (
-      open.find(
-        (p) =>
-          p.status !== ProposalStatus.UNPAID ||
-          new Date(p.createdAt).getTime() > unpaidCutoff,
-      ) ?? null
-    );
+    return open.find(p => p.status !== ProposalStatus.UNPAID || new Date(p.createdAt).getTime() > unpaidCutoff) ?? null;
   }
 
   /**
@@ -4554,29 +3810,24 @@ export class GovernanceService {
    */
   async deleteProposal(
     proposalId: string,
-    userId: string,
+    userId: string
   ): Promise<{ success: boolean; message: string; refundTxHash?: string }> {
     const proposal = await this.proposalRepository.findOne({
       where: { id: proposalId },
-      relations: ["creator"],
+      relations: ['creator'],
     });
 
     if (!proposal) {
-      throw new NotFoundException("Proposal not found");
+      throw new NotFoundException('Proposal not found');
     }
 
     if (proposal.creatorId !== userId) {
-      throw new ForbiddenException(
-        "Only the proposal creator can delete this proposal",
-      );
+      throw new ForbiddenException('Only the proposal creator can delete this proposal');
     }
 
-    if (
-      proposal.status !== ProposalStatus.UPCOMING &&
-      proposal.status !== ProposalStatus.UNPAID
-    ) {
+    if (proposal.status !== ProposalStatus.UPCOMING && proposal.status !== ProposalStatus.UNPAID) {
       throw new BadRequestException(
-        `Proposal can only be deleted while it is UPCOMING or UNPAID. Current status: ${proposal.status}`,
+        `Proposal can only be deleted while it is UPCOMING or UNPAID. Current status: ${proposal.status}`
       );
     }
 
@@ -4587,27 +3838,21 @@ export class GovernanceService {
       const oneHourInMs = 60 * 60 * 1000;
 
       if (timeUntilStart < oneHourInMs) {
-        throw new BadRequestException(
-          "Proposal cannot be deleted within 1 hour of its start time",
-        );
+        throw new BadRequestException('Proposal cannot be deleted within 1 hour of its start time');
       }
     }
 
     // Only attempt refund for UPCOMING proposals (UNPAID proposals never had payment submitted)
     let refundTxHash: string | undefined = undefined;
     if (proposal.status === ProposalStatus.UPCOMING) {
-      const refundResult =
-        await this.governanceRefundService.refundProposalCreationFeeIfNeeded(
-          proposalId,
-          {
-            throwOnFailure: true,
-          },
-        );
+      const refundResult = await this.governanceRefundService.refundProposalCreationFeeIfNeeded(proposalId, {
+        throwOnFailure: true,
+      });
       refundTxHash = refundResult.txHash;
     }
 
     try {
-      await this.proposalRepository.manager.transaction(async (manager) => {
+      await this.proposalRepository.manager.transaction(async manager => {
         const proposalToDelete = await manager.findOne(Proposal, {
           where: { id: proposalId },
         });
@@ -4618,17 +3863,12 @@ export class GovernanceService {
 
         // Re-validate guarded conditions in the same DB transaction before deletion.
         if (proposalToDelete.creatorId !== userId) {
-          throw new ForbiddenException(
-            "Only the proposal creator can delete this proposal",
-          );
+          throw new ForbiddenException('Only the proposal creator can delete this proposal');
         }
 
-        if (
-          proposalToDelete.status !== ProposalStatus.UPCOMING &&
-          proposalToDelete.status !== ProposalStatus.UNPAID
-        ) {
+        if (proposalToDelete.status !== ProposalStatus.UPCOMING && proposalToDelete.status !== ProposalStatus.UNPAID) {
           throw new BadRequestException(
-            `Proposal can only be deleted while it is UPCOMING or UNPAID. Current status: ${proposalToDelete.status}`,
+            `Proposal can only be deleted while it is UPCOMING or UNPAID. Current status: ${proposalToDelete.status}`
           );
         }
 
@@ -4643,17 +3883,15 @@ export class GovernanceService {
 
       // For unexpected errors (database failures, etc.), log and wrap in 500 error.
       this.logger.error(
-        `Proposal ${proposalId} refund succeeded (tx: ${refundTxHash || "n/a"}), but delete failed due to internal error: ${error?.message || error}`,
-        error?.stack,
+        `Proposal ${proposalId} refund succeeded (tx: ${refundTxHash || 'n/a'}), but delete failed due to internal error: ${error?.message || error}`,
+        error?.stack
       );
-      throw new InternalServerErrorException(
-        "Refund completed, but proposal deletion failed. Please contact support.",
-      );
+      throw new InternalServerErrorException('Refund completed, but proposal deletion failed. Please contact support.');
     }
 
     return {
       success: true,
-      message: "Proposal deleted successfully",
+      message: 'Proposal deleted successfully',
       refundTxHash: refundTxHash,
     };
   }
@@ -4679,13 +3917,13 @@ export class GovernanceService {
     });
 
     if (!proposal) {
-      throw new NotFoundException("Proposal not found");
+      throw new NotFoundException('Proposal not found');
     }
 
     const votes = await this.voteRepository.find({
       where: { proposalId },
-      order: { timestamp: "DESC" },
-      select: ["id", "voterAddress", "voteWeight", "vote", "timestamp"],
+      order: { timestamp: 'DESC' },
+      select: ['id', 'voterAddress', 'voteWeight', 'vote', 'timestamp'],
     });
 
     const snapshot = await this.snapshotRepository.findOne({
@@ -4693,19 +3931,14 @@ export class GovernanceService {
     });
 
     if (!snapshot) {
-      throw new NotFoundException("Snapshot not found");
+      throw new NotFoundException('Snapshot not found');
     }
 
     const totalVotingPowerBigInt = snapshotVotingPower(snapshot);
     const totalVotingPower = totalVotingPowerBigInt.toString();
 
     // Use vote counting service to calculate all vote totals and percentages
-    const voteResult = this.voteCountingService.calculateResult(
-      votes,
-      0,
-      0,
-      totalVotingPowerBigInt,
-    );
+    const voteResult = this.voteCountingService.calculateResult(votes, 0, 0, totalVotingPowerBigInt);
 
     const totals = {
       yes: voteResult.yesVotes.toString(),
@@ -4716,16 +3949,13 @@ export class GovernanceService {
     };
 
     // Calculate the percentage of total voting power that has voted
-    const votedVotingPower =
-      voteResult.yesVotes + voteResult.noVotes + voteResult.abstainVotes;
+    const votedVotingPower = voteResult.yesVotes + voteResult.noVotes + voteResult.abstainVotes;
     if (totalVotingPowerBigInt > 0) {
-      totals.votedPercentage = Number(
-        (votedVotingPower * BigInt(100)) / totalVotingPowerBigInt,
-      );
+      totals.votedPercentage = Number((votedVotingPower * BigInt(100)) / totalVotingPowerBigInt);
     }
 
     return {
-      votes: votes.map((vote) => ({
+      votes: votes.map(vote => ({
         id: vote.id,
         voterAddress: vote.voterAddress,
         voteWeight: vote.voteWeight,
@@ -4739,20 +3969,20 @@ export class GovernanceService {
   async getVotingPower(
     vaultId: string,
     userId: string,
-    action?: "vote" | "create_proposal",
-    snapshotId?: string,
+    action?: 'vote' | 'create_proposal',
+    snapshotId?: string
   ): Promise<string> {
     // Check if distribution is processed - don't use cache during distribution
     const vault = await this.vaultRepository.findOne({
       where: { id: vaultId },
-      select: ["id", "distribution_processed"],
+      select: ['id', 'distribution_processed'],
     });
 
     if (!vault) {
-      throw new NotFoundException("Vault not found");
+      throw new NotFoundException('Vault not found');
     }
 
-    const cacheKey = `voting_power:${vaultId}:${userId}:${action || "general"}:${snapshotId ?? "latest"}`;
+    const cacheKey = `voting_power:${vaultId}:${userId}:${action || 'general'}:${snapshotId ?? 'latest'}`;
 
     // Only check cache if distribution is processed
     if (vault.distribution_processed) {
@@ -4765,9 +3995,9 @@ export class GovernanceService {
         // this.logger.debug(`Cache hit for voting power: ${cacheKey}`);
         if (cached.error) {
           // Re-throw cached error
-          if (cached.error.type === "BadRequestException") {
+          if (cached.error.type === 'BadRequestException') {
             throw new BadRequestException(cached.error.message);
-          } else if (cached.error.type === "NotFoundException") {
+          } else if (cached.error.type === 'NotFoundException') {
             throw new NotFoundException(cached.error.message);
           }
         }
@@ -4776,20 +4006,11 @@ export class GovernanceService {
     }
 
     try {
-      const power = await this._getVotingPowerUncached(
-        vaultId,
-        userId,
-        action,
-        snapshotId,
-      );
+      const power = await this._getVotingPowerUncached(vaultId, userId, action, snapshotId);
 
       // Cache successful result only if distribution is processed
       if (vault.distribution_processed) {
-        this.votingPowerCache.set(
-          cacheKey,
-          { power },
-          this.CACHE_TTL.VOTING_POWER,
-        );
+        this.votingPowerCache.set(cacheKey, { power }, this.CACHE_TTL.VOTING_POWER);
       }
 
       return power;
@@ -4798,7 +4019,7 @@ export class GovernanceService {
 
       // Cache errors with longer TTL to redce repeated failed calls (only if distribution is processed)
       if (error instanceof BadRequestException) {
-        if (error.message.includes("NO_VOTING_POWER")) {
+        if (error.message.includes('NO_VOTING_POWER')) {
           cacheTTL = this.CACHE_TTL.NO_VOTING_POWER;
         }
 
@@ -4806,10 +4027,10 @@ export class GovernanceService {
           this.votingPowerCache.set(
             cacheKey,
             {
-              power: "0",
-              error: { type: "BadRequestException", message: error.message },
+              power: '0',
+              error: { type: 'BadRequestException', message: error.message },
             },
-            cacheTTL,
+            cacheTTL
           );
         }
       } else if (error instanceof NotFoundException) {
@@ -4817,17 +4038,14 @@ export class GovernanceService {
           this.votingPowerCache.set(
             cacheKey,
             {
-              power: "0",
-              error: { type: "NotFoundException", message: error.message },
+              power: '0',
+              error: { type: 'NotFoundException', message: error.message },
             },
-            cacheTTL,
+            cacheTTL
           );
         }
       } else {
-        this.logger.error(
-          `Unexpected error in voting power check for ${userId} in vault ${vaultId}:`,
-          error,
-        );
+        this.logger.error(`Unexpected error in voting power check for ${userId} in vault ${vaultId}:`, error);
       }
 
       throw error;
@@ -4845,22 +4063,17 @@ export class GovernanceService {
         },
       });
     } catch (error) {
-      this.logger.error(
-        `Error getting assets to stake for vault ${vaultId}: ${error.message}`,
-        error.stack,
-      );
-      throw new InternalServerErrorException("Error getting assets to stake");
+      this.logger.error(`Error getting assets to stake for vault ${vaultId}: ${error.message}`, error.stack);
+      throw new InternalServerErrorException('Error getting assets to stake');
     }
   }
 
-  async getAssetsToTerminate(
-    vaultId: string,
-  ): Promise<GetTerminationAssetsDto> {
+  async getAssetsToTerminate(vaultId: string): Promise<GetTerminationAssetsDto> {
     try {
       // Get vault for LP validation
       const vault = await this.vaultRepository.findOne({
         where: { id: vaultId },
-        relations: ["treasury_wallet"],
+        relations: ['treasury_wallet'],
       });
 
       if (!vault) {
@@ -4876,17 +4089,8 @@ export class GovernanceService {
           origin_type: AssetOriginType.CONTRIBUTED,
           deleted: false,
         },
-        relations: ["vault"],
-        select: [
-          "id",
-          "policy_id",
-          "asset_id",
-          "type",
-          "quantity",
-          "dex_price",
-          "floor_price",
-          "metadata",
-        ],
+        relations: ['vault'],
+        select: ['id', 'policy_id', 'asset_id', 'type', 'quantity', 'dex_price', 'floor_price', 'metadata'],
       });
 
       const assetDtos = plainToInstance(AssetBuySellDto, assets, {
@@ -4897,28 +4101,22 @@ export class GovernanceService {
       const fmt = (raw: bigint, decimals: number): string => {
         const value = Number(formatUnits(raw, decimals));
         return value >= 1
-          ? value.toLocaleString("en", { maximumFractionDigits: 4 })
-          : new Intl.NumberFormat("en", { maximumSignificantDigits: 4 }).format(
-              value,
-            );
+          ? value.toLocaleString('en', { maximumFractionDigits: 4 })
+          : new Intl.NumberFormat('en', { maximumSignificantDigits: 4 }).format(value);
       };
 
       // One on-chain read (batched into Multicall3) serves the asset list and the empty-vault check.
       // No pricing here: termination distributes balances, so quoting ~50 basket assets is wasted time.
       const [free, lp, lpValidation] = await Promise.all([
         isRh && vault.contract_address
-          ? this.evmFreeTerminationAssets(vault.contract_address).catch(
-              (err) => {
-                this.logger.warn(
-                  `Termination preview: free-asset read failed for ${vault.id}: ${(err as Error).message}`,
-                );
-                return null;
-              },
-            )
+          ? this.evmFreeTerminationAssets(vault.contract_address).catch(err => {
+              this.logger.warn(
+                `Termination preview: free-asset read failed for ${vault.id}: ${(err as Error).message}`
+              );
+              return null;
+            })
           : Promise.resolve(null),
-        isRh
-          ? this.evmLiquidityService.getVaultLp(vault.id).catch(() => null)
-          : Promise.resolve(null),
+        isRh ? this.evmLiquidityService.getVaultLp(vault.id).catch(() => null) : Promise.resolve(null),
         this.validateLpForTermination(vault),
       ]);
 
@@ -4926,12 +4124,7 @@ export class GovernanceService {
       // rows above. Show what termination actually distributes: the free ERC-20 balances.
       // Ids are display-only (proposal creation does not read them).
       if (free && vault.vault_archetype === VaultArchetype.index_weighted) {
-        const targets = new Map(
-          (vault.index_config?.targets ?? []).map((t) => [
-            t.assetAddress.toLowerCase(),
-            t,
-          ]),
-        );
+        const targets = new Map((vault.index_config?.targets ?? []).map(t => [t.assetAddress.toLowerCase(), t]));
         const lpToken = lp?.lpToken?.toLowerCase();
         for (const { token, amount } of free.erc20) {
           const address = token.toLowerCase();
@@ -4954,10 +4147,10 @@ export class GovernanceService {
       // Free ETH only: pots reserved for open distributions are not part of termination.
       if (free && free.native > 0n) {
         assetDtos.push({
-          id: "onchain:native",
-          name: "ETH",
-          policy_id: "",
-          asset_id: "",
+          id: 'onchain:native',
+          name: 'ETH',
+          policy_id: '',
+          asset_id: '',
           quantity: free.native.toString(),
           formattedQuantity: fmt(free.native, 18),
           imageUrl: null,
@@ -4965,7 +4158,7 @@ export class GovernanceService {
         } as unknown as AssetBuySellDto);
       }
 
-      let evm: GetTerminationAssetsDto["evm"];
+      let evm: GetTerminationAssetsDto['evm'];
       if (isRh) {
         evm = {
           lp:
@@ -4976,13 +4169,11 @@ export class GovernanceService {
                   valueNative: lp.vaultValueNative,
                 }
               : null,
-          claimWindowDays:
-            this.systemSettingsService.evmTerminationSweepDelayDays,
+          claimWindowDays: this.systemSettingsService.evmTerminationSweepDelayDays,
         };
       }
 
-      const emptyVault =
-        free !== null && free.native === 0n && free.erc20Count === 0;
+      const emptyVault = free !== null && free.native === 0n && free.erc20Count === 0;
 
       return {
         assets: assetDtos,
@@ -4995,9 +4186,7 @@ export class GovernanceService {
         validation: {
           canCreateProposal: lpValidation.canTerminate && !emptyVault,
           warnings: lpValidation.warning ? [lpValidation.warning] : [],
-          blockingReason: emptyVault
-            ? EMPTY_VAULT_TERMINATION_REASON
-            : lpValidation.blockingReason,
+          blockingReason: emptyVault ? EMPTY_VAULT_TERMINATION_REASON : lpValidation.blockingReason,
         },
         ...(evm ? { evm } : {}),
       };
@@ -5006,10 +4195,10 @@ export class GovernanceService {
         throw error;
       }
       this.logger.error(
-        `Error getting termination info for vault ${vaultId}: ${error instanceof Error ? error.message : "Unknown"}`,
-        error instanceof Error ? error.stack : undefined,
+        `Error getting termination info for vault ${vaultId}: ${error instanceof Error ? error.message : 'Unknown'}`,
+        error instanceof Error ? error.stack : undefined
       );
-      throw new InternalServerErrorException("Error getting termination info");
+      throw new InternalServerErrorException('Error getting termination info');
     }
   }
 
@@ -5028,28 +4217,22 @@ export class GovernanceService {
     vaultAddress: `0x${string}`,
     vtDecimals: number,
     maxEthMicro: number,
-    vtPerEth: number,
+    vtPerEth: number
   ): Promise<void> {
     const client = this.evmContractReader.publicClient;
     const read = (functionName: string) =>
-      client.readContract({
-        address: vaultAddress,
-        abi: VAULT_V13_ABI,
-        functionName,
-        args: [],
-      });
+      client.readContract({ address: vaultAddress, abi: VAULT_V13_ABI, functionName, args: [] });
     const [economics, vaultToken, outstanding] = await Promise.all([
-      read("economics") as Promise<{ maxExpansionBps: number }>,
-      read("vaultToken") as Promise<`0x${string}`>,
-      read("totalOutstandingClaimVt") as Promise<bigint>,
+      read('economics') as Promise<{ maxExpansionBps: number }>,
+      read('vaultToken') as Promise<`0x${string}`>,
+      read('totalOutstandingClaimVt') as Promise<bigint>,
     ]);
     const supply = (await client.readContract({
       address: vaultToken,
-      abi: parseAbi(["function totalSupply() view returns (uint256)"]),
-      functionName: "totalSupply",
+      abi: parseAbi(['function totalSupply() view returns (uint256)']),
+      functionName: 'totalSupply',
     })) as bigint;
-    const capVt =
-      ((supply + outstanding) * BigInt(economics.maxExpansionBps)) / 10_000n;
+    const capVt = ((supply + outstanding) * BigInt(economics.maxExpansionBps)) / 10_000n;
     // The form stores the ETH maximum × 1e6, so × 1e12 gives wei.
     const maxWei = BigInt(Math.round(maxEthMicro)) * 10n ** 12n;
     const wantVt = acquireExpansionVtForWei(maxWei, vtPerEth, vtDecimals);
@@ -5059,46 +4242,34 @@ export class GovernanceService {
       throw new BadRequestException(
         `This expansion would mint ${(wantVt / scale).toLocaleString()} VT, but one expansion can mint at most ` +
           `${(capVt / scale).toLocaleString()} VT (${economics.maxExpansionBps / 100}% of the supply). ` +
-          `Lower the maximum to about ${maxFittingEth.toPrecision(4)} ETH or raise the price.`,
+          `Lower the maximum to about ${maxFittingEth.toPrecision(4)} ETH or raise the price.`
       );
     }
   }
 
   private async evmFreeTerminationAssets(
-    vaultAddress: string,
-  ): Promise<{
-    native: bigint;
-    erc20Count: number;
-    erc20: { token: `0x${string}`; amount: bigint }[];
-  }> {
+    vaultAddress: string
+  ): Promise<{ native: bigint; erc20Count: number; erc20: { token: `0x${string}`; amount: bigint }[] }> {
     const client = this.evmContractReader.publicClient;
     const address = vaultAddress as `0x${string}`;
     const [native, tokens] = await Promise.all([
-      client.readContract({
-        address,
-        abi: VAULT_ABI,
-        functionName: "availableNativeForOperations",
-      }) as Promise<bigint>,
-      client.readContract({
-        address,
-        abi: VAULT_ABI,
-        functionName: "custodyTokens",
-      }) as Promise<`0x${string}`[]>,
+      client.readContract({ address, abi: VAULT_ABI, functionName: 'availableNativeForOperations' }) as Promise<bigint>,
+      client.readContract({ address, abi: VAULT_ABI, functionName: 'custodyTokens' }) as Promise<`0x${string}`[]>,
     ]);
     const free = await Promise.all(
       tokens.map(
-        (token) =>
+        token =>
           client.readContract({
             address,
             abi: VAULT_ABI,
-            functionName: "availableErc20ForOperations",
+            functionName: 'availableErc20ForOperations',
             args: [token],
-          }) as Promise<bigint>,
-      ),
+          }) as Promise<bigint>
+      )
     );
     return {
       native,
-      erc20Count: free.filter((f) => f > 0n).length,
+      erc20Count: free.filter(f => f > 0n).length,
       erc20: tokens.map((token, i) => ({ token, amount: free[i] })),
     };
   }
@@ -5127,7 +4298,7 @@ export class GovernanceService {
         recoverableLpTokenUnit: null,
         totalUnrecoverableAda: 0,
         blockingReason: null,
-        warning: "Testnet: LP validation skipped",
+        warning: 'Testnet: LP validation skipped',
       };
     }
 
@@ -5163,19 +4334,14 @@ export class GovernanceService {
       }
 
       // Get VyFi pools and check which LP tokens exist in admin wallet
-      const vyfiPools = allPools.filter((pool) =>
-        pool.exchange.toLowerCase().includes("vyfi"),
-      );
+      const vyfiPools = allPools.filter(pool => pool.exchange.toLowerCase().includes('vyfi'));
       let recoverableLpTokenUnit: string | null = null;
 
       if (vyfiPools.length > 0) {
         try {
           // Get admin wallet assets to check which VyFi LP tokens we actually hold
-          const adminAddressInfo = await this.blockfrost.addressesExtended(
-            this.adminAddress,
-          );
-          const adminAssetUnits =
-            adminAddressInfo.amount?.map((a) => a.unit) || [];
+          const adminAddressInfo = await this.blockfrost.addressesExtended(this.adminAddress);
+          const adminAssetUnits = adminAddressInfo.amount?.map(a => a.unit) || [];
 
           // Find which VyFi LP token unit exists in admin wallet
           for (const vyfiPool of vyfiPools) {
@@ -5186,7 +4352,7 @@ export class GovernanceService {
           }
         } catch (error) {
           this.logger.warn(
-            `Failed to check admin wallet for VyFi LP tokens: ${error instanceof Error ? error.message : "Unknown"}`,
+            `Failed to check admin wallet for VyFi LP tokens: ${error instanceof Error ? error.message : 'Unknown'}`
           );
         }
       }
@@ -5194,13 +4360,12 @@ export class GovernanceService {
       // Build pool information with recoverability status.
       // Per TapTools pool semantics, an empty/null tokenB indicates an ADA-quoted pair.
       // Non-empty tokenB entries are non-ADA pairs and must not be counted as ADA liquidity.
-      const poolsInfo = allPools.map((pool) => {
-        const isVyFi = pool.exchange.toLowerCase().includes("vyfi");
-        const isAdaQuotedPool = !pool.tokenB || pool.tokenB === "";
+      const poolsInfo = allPools.map(pool => {
+        const isVyFi = pool.exchange.toLowerCase().includes('vyfi');
+        const isAdaQuotedPool = !pool.tokenB || pool.tokenB === '';
         const adaAmount = isAdaQuotedPool ? pool.tokenBLocked : 0;
         const vtAmount = pool.tokenALocked;
-        const isRecoverable =
-          isVyFi && pool.lpTokenUnit === recoverableLpTokenUnit;
+        const isRecoverable = isVyFi && pool.lpTokenUnit === recoverableLpTokenUnit;
 
         return {
           dex: pool.exchange,
@@ -5212,11 +4377,8 @@ export class GovernanceService {
       });
 
       // Calculate total ADA in unrecoverable pools
-      const unrecoverablePools = poolsInfo.filter((p) => !p.isRecoverable);
-      const totalUnrecoverableAda = unrecoverablePools.reduce(
-        (sum, pool) => sum + pool.adaAmount,
-        0,
-      );
+      const unrecoverablePools = poolsInfo.filter(p => !p.isRecoverable);
+      const totalUnrecoverableAda = unrecoverablePools.reduce((sum, pool) => sum + pool.adaAmount, 0);
 
       const MIN_ADA_TO_BLOCK_TERMINATION = 10;
       const canTerminate = totalUnrecoverableAda < MIN_ADA_TO_BLOCK_TERMINATION;
@@ -5225,7 +4387,7 @@ export class GovernanceService {
       let warning: string | null = null;
 
       if (!canTerminate) {
-        const poolList = unrecoverablePools.map((p) => p.dex).join(", ");
+        const poolList = unrecoverablePools.map(p => p.dex).join(', ');
         blockingReason =
           `Vault has ${totalUnrecoverableAda.toFixed(2)} ADA in unrecoverable LP pools (${poolList}). ` +
           `Please remove liquidity before termination.`;
@@ -5245,9 +4407,7 @@ export class GovernanceService {
         warning,
       };
     } catch (error) {
-      this.logger.error(
-        `Error validating LP for termination: ${error instanceof Error ? error.message : "Unknown"}`,
-      );
+      this.logger.error(`Error validating LP for termination: ${error instanceof Error ? error.message : 'Unknown'}`);
 
       // On error, allow termination but warn
       return {
@@ -5257,7 +4417,7 @@ export class GovernanceService {
         recoverableLpTokenUnit: null,
         totalUnrecoverableAda: 0,
         blockingReason: null,
-        warning: "Failed to check LP pools. Proceed with caution.",
+        warning: 'Failed to check LP pools. Proceed with caution.',
       };
     }
   }
@@ -5272,28 +4432,16 @@ export class GovernanceService {
           origin_type: AssetOriginType.CONTRIBUTED,
           deleted: false,
         },
-        relations: ["vault"],
-        select: [
-          "id",
-          "policy_id",
-          "asset_id",
-          "type",
-          "quantity",
-          "dex_price",
-          "floor_price",
-          "metadata",
-        ],
+        relations: ['vault'],
+        select: ['id', 'policy_id', 'asset_id', 'type', 'quantity', 'dex_price', 'floor_price', 'metadata'],
       });
 
       return plainToInstance(AssetBuySellDto, assets, {
         excludeExtraneousValues: true,
       });
     } catch (error) {
-      this.logger.error(
-        `Error getting assets to burn for vault ${vaultId}: ${error.message}`,
-        error.stack,
-      );
-      throw new InternalServerErrorException("Error getting assets to burn");
+      this.logger.error(`Error getting assets to burn for vault ${vaultId}: ${error.message}`, error.stack);
+      throw new InternalServerErrorException('Error getting assets to burn');
     }
   }
 
@@ -5302,45 +4450,33 @@ export class GovernanceService {
       // Get all assets in the vault
       const assets: Pick<
         Asset,
-        | "id"
-        | "policy_id"
-        | "quantity"
-        | "dex_price"
-        | "floor_price"
-        | "metadata"
-        | "type"
-        | "name"
-        | "image"
+        'id' | 'policy_id' | 'quantity' | 'dex_price' | 'floor_price' | 'metadata' | 'type' | 'name' | 'image'
       >[] = await this.assetRepository.find({
         where: [
           {
             vault: { id: vaultId },
             type: In([AssetType.NFT]),
             status: In([AssetStatus.LOCKED, AssetStatus.EXTRACTED]),
-            origin_type: In([
-              AssetOriginType.CONTRIBUTED,
-              AssetOriginType.BOUGHT,
-            ]),
+            origin_type: In([AssetOriginType.CONTRIBUTED, AssetOriginType.BOUGHT]),
           },
         ],
         select: [
-          "id",
-          "policy_id",
-          "quantity",
-          "dex_price",
-          "floor_price",
-          "metadata",
-          "type",
-          "name",
-          "image",
-          "listing_market",
-          "listing_price",
-          "listing_tx_hash",
+          'id',
+          'policy_id',
+          'quantity',
+          'dex_price',
+          'floor_price',
+          'metadata',
+          'type',
+          'name',
+          'image',
+          'listing_market',
+          'listing_price',
+          'listing_tx_hash',
         ],
       });
 
-      const treasuryWalletBalance =
-        await this.treasuryWalletService.getTreasuryWalletBalance(vaultId);
+      const treasuryWalletBalance = await this.treasuryWalletService.getTreasuryWalletBalance(vaultId);
 
       return {
         assets: plainToInstance(AssetBuySellDto, assets, {
@@ -5349,12 +4485,8 @@ export class GovernanceService {
         treasuryWalletBalance,
       };
     } catch (error) {
-      this.logger.error(
-        `Error getting assets for sell proposals for vault ${vaultId}: ${error.message}`,
-      );
-      throw new InternalServerErrorException(
-        "Error getting assets for selling",
-      );
+      this.logger.error(`Error getting assets for sell proposals for vault ${vaultId}: ${error.message}`);
+      throw new InternalServerErrorException('Error getting assets for selling');
     }
   }
 
@@ -5362,7 +4494,7 @@ export class GovernanceService {
     vaultId: string,
     page: number = 1,
     limit: number = 10,
-    search?: string,
+    search?: string
   ): Promise<PaginatedResponseDto<AssetBuySellDto>> {
     try {
       const safePage = page > 0 ? page : 1;
@@ -5370,51 +4502,51 @@ export class GovernanceService {
       const skip = (safePage - 1) * safeLimit;
 
       const query = this.assetRepository
-        .createQueryBuilder("asset")
-        .where("asset.vault_id = :vaultId", { vaultId })
-        .andWhere("asset.type = :type", { type: AssetType.NFT })
-        .andWhere("asset.status = :status", { status: AssetStatus.OFFERED })
-        .andWhere("asset.origin_type = :originType", {
+        .createQueryBuilder('asset')
+        .where('asset.vault_id = :vaultId', { vaultId })
+        .andWhere('asset.type = :type', { type: AssetType.NFT })
+        .andWhere('asset.status = :status', { status: AssetStatus.OFFERED })
+        .andWhere('asset.origin_type = :originType', {
           originType: AssetOriginType.OFFERED,
         })
-        .andWhere("asset.deleted = :deleted", { deleted: false })
-        .andWhere("asset.listing_tx_hash IS NOT NULL");
+        .andWhere('asset.deleted = :deleted', { deleted: false })
+        .andWhere('asset.listing_tx_hash IS NOT NULL');
 
       const trimmedSearch = search?.trim();
       if (trimmedSearch) {
         query.andWhere(
-          new Brackets((qb) => {
-            qb.where("asset.name ILIKE :search", {
+          new Brackets(qb => {
+            qb.where('asset.name ILIKE :search', {
               search: `%${trimmedSearch}%`,
             })
-              .orWhere("asset.policy_id ILIKE :search", {
+              .orWhere('asset.policy_id ILIKE :search', {
                 search: `%${trimmedSearch}%`,
               })
-              .orWhere("asset.asset_id ILIKE :search", {
+              .orWhere('asset.asset_id ILIKE :search', {
                 search: `%${trimmedSearch}%`,
               });
-          }),
+          })
         );
       }
 
       const [assets, total] = await query
         .select([
-          "asset.id",
-          "asset.name",
-          "asset.policy_id",
-          "asset.asset_id",
-          "asset.quantity",
-          "asset.dex_price",
-          "asset.floor_price",
-          "asset.image",
-          "asset.metadata",
-          "asset.type",
-          "asset.listing_market",
-          "asset.listing_price",
-          "asset.listing_tx_hash",
-          "asset.listed_at",
+          'asset.id',
+          'asset.name',
+          'asset.policy_id',
+          'asset.asset_id',
+          'asset.quantity',
+          'asset.dex_price',
+          'asset.floor_price',
+          'asset.image',
+          'asset.metadata',
+          'asset.type',
+          'asset.listing_market',
+          'asset.listing_price',
+          'asset.listing_tx_hash',
+          'asset.listed_at',
         ])
-        .orderBy("asset.listed_at", "DESC")
+        .orderBy('asset.listed_at', 'DESC')
         .skip(skip)
         .take(safeLimit)
         .getManyAndCount();
@@ -5431,10 +4563,8 @@ export class GovernanceService {
         totalPages: Math.ceil(total / safeLimit) || 0,
       };
     } catch (error) {
-      this.logger.error(
-        `Error getting offers to cancel for vault ${vaultId}: ${error.message}`,
-      );
-      throw new InternalServerErrorException("Error getting offers to cancel");
+      this.logger.error(`Error getting offers to cancel for vault ${vaultId}: ${error.message}`);
+      throw new InternalServerErrorException('Error getting offers to cancel');
     }
   }
 
@@ -5450,19 +4580,19 @@ export class GovernanceService {
           },
         ],
         select: [
-          "id",
-          "name",
-          "policy_id",
-          "quantity",
-          "dex_price",
-          "floor_price",
-          "image",
-          "metadata",
-          "type",
-          "listing_market",
-          "listing_price",
-          "listing_tx_hash",
-          "listed_at",
+          'id',
+          'name',
+          'policy_id',
+          'quantity',
+          'dex_price',
+          'floor_price',
+          'image',
+          'metadata',
+          'type',
+          'listing_market',
+          'listing_price',
+          'listing_tx_hash',
+          'listed_at',
         ],
       });
 
@@ -5470,12 +4600,8 @@ export class GovernanceService {
         excludeExtraneousValues: true,
       });
     } catch (error) {
-      this.logger.error(
-        `Error getting assets to unlist for vault ${vaultId}: ${error.message}`,
-      );
-      throw new InternalServerErrorException(
-        "Error getting assets for unlisting",
-      );
+      this.logger.error(`Error getting assets to unlist for vault ${vaultId}: ${error.message}`);
+      throw new InternalServerErrorException('Error getting assets for unlisting');
     }
   }
 
@@ -5491,19 +4617,19 @@ export class GovernanceService {
           },
         ],
         select: [
-          "id",
-          "name",
-          "policy_id",
-          "quantity",
-          "dex_price",
-          "floor_price",
-          "image",
-          "metadata",
-          "type",
-          "listing_market",
-          "listing_price",
-          "listing_tx_hash",
-          "listed_at",
+          'id',
+          'name',
+          'policy_id',
+          'quantity',
+          'dex_price',
+          'floor_price',
+          'image',
+          'metadata',
+          'type',
+          'listing_market',
+          'listing_price',
+          'listing_tx_hash',
+          'listed_at',
         ],
       });
 
@@ -5511,12 +4637,8 @@ export class GovernanceService {
         excludeExtraneousValues: true,
       });
     } catch (error) {
-      this.logger.error(
-        `Error getting assets to update listing for vault ${vaultId}: ${error.message}`,
-      );
-      throw new InternalServerErrorException(
-        "Error getting assets for updating listings",
-      );
+      this.logger.error(`Error getting assets to update listing for vault ${vaultId}: ${error.message}`);
+      throw new InternalServerErrorException('Error getting assets for updating listings');
     }
   }
 
@@ -5530,15 +4652,13 @@ export class GovernanceService {
     const hexPattern = /^[a-fA-F0-9]{56}([a-fA-F0-9]{2})*$/;
     if (!unit || !hexPattern.test(unit)) {
       throw new BadRequestException(
-        "Invalid asset unit format. Must be 56 hexadecimal characters (policy ID) plus an optional even-length hex asset name",
+        'Invalid asset unit format. Must be 56 hexadecimal characters (policy ID) plus an optional even-length hex asset name'
       );
     }
 
     // Check cache first (1 hour TTL)
     const cacheKey = `asset_metadata:${unit}`;
-    const cached = this.assetMetadataCache.get<{ displayName: string }>(
-      cacheKey,
-    );
+    const cached = this.assetMetadataCache.get<{ displayName: string }>(cacheKey);
 
     if (cached) {
       this.logger.debug(`Cache hit for asset metadata: ${unit}`);
@@ -5550,15 +4670,13 @@ export class GovernanceService {
       const assetInfo = await this.blockfrost.assetsById(unit);
 
       // Extract display name with fallback priority: onchain_metadata.name → asset_name → "Unknown Asset"
-      let displayName = "Unknown Asset";
+      let displayName = 'Unknown Asset';
       if (assetInfo.onchain_metadata?.name) {
         displayName = assetInfo?.onchain_metadata?.name as any;
       } else if (assetInfo.asset_name) {
         // Convert hex asset name to UTF-8 if possible
         try {
-          displayName = Buffer.from(assetInfo.asset_name, "hex").toString(
-            "utf8",
-          );
+          displayName = Buffer.from(assetInfo.asset_name, 'hex').toString('utf8');
         } catch {
           displayName = assetInfo.asset_name;
         }
@@ -5571,30 +4689,21 @@ export class GovernanceService {
 
       return result;
     } catch (error) {
-      this.logger.error(
-        `Error fetching asset metadata for unit ${unit}: ${error.message}`,
-      );
+      this.logger.error(`Error fetching asset metadata for unit ${unit}: ${error.message}`);
 
       // Handle Blockfrost-specific errors
       if (error.status_code === 404) {
-        throw new NotFoundException(
-          `Asset with unit ${unit} not found on-chain`,
-        );
+        throw new NotFoundException(`Asset with unit ${unit} not found on-chain`);
       }
 
-      throw new InternalServerErrorException(
-        `Failed to fetch asset metadata: ${error.message}`,
-      );
+      throw new InternalServerErrorException(`Failed to fetch asset metadata: ${error.message}`);
     }
   }
 
-  async canUserCreateProposal(
-    vaultId: string,
-    userId: string,
-  ): Promise<boolean> {
+  async canUserCreateProposal(vaultId: string, userId: string): Promise<boolean> {
     const vault = await this.vaultRepository.findOne({
       where: { id: vaultId },
-      select: ["id", "vault_status", "distribution_processed"],
+      select: ['id', 'vault_status', 'distribution_processed'],
     });
 
     const cacheKey = `can_create_proposal:${vaultId}:${userId}`;
@@ -5609,43 +4718,27 @@ export class GovernanceService {
 
     try {
       // Allow proposal creation for both locked and expansion vaults
-      if (
-        !vault ||
-        (vault.vault_status !== VaultStatus.locked &&
-          vault.vault_status !== VaultStatus.expansion)
-      ) {
+      if (!vault || (vault.vault_status !== VaultStatus.locked && vault.vault_status !== VaultStatus.expansion)) {
         if (vault?.distribution_processed) {
-          this.proposalCreationCache.set(
-            cacheKey,
-            false,
-            this.CACHE_TTL.CAN_CREATE_PROPOSAL,
-          );
+          this.proposalCreationCache.set(cacheKey, false, this.CACHE_TTL.CAN_CREATE_PROPOSAL);
         }
         return false;
       }
-      await this.getVotingPower(vaultId, userId, "create_proposal");
+      await this.getVotingPower(vaultId, userId, 'create_proposal');
       if (vault.distribution_processed) {
-        this.proposalCreationCache.set(
-          cacheKey,
-          true,
-          this.CACHE_TTL.CAN_CREATE_PROPOSAL,
-        );
+        this.proposalCreationCache.set(cacheKey, true, this.CACHE_TTL.CAN_CREATE_PROPOSAL);
       }
       return true;
     } catch {
       if (vault?.distribution_processed) {
-        this.proposalCreationCache.set(
-          cacheKey,
-          false,
-          this.CACHE_TTL.CAN_CREATE_PROPOSAL,
-        );
+        this.proposalCreationCache.set(cacheKey, false, this.CACHE_TTL.CAN_CREATE_PROPOSAL);
       }
       return false;
     }
   }
 
   private async ensureAssetWhitelistTokensAreVerified(
-    whitelistItems: Array<{ policyId: string; assetName?: string }>,
+    whitelistItems: Array<{ policyId: string; assetName?: string }>
   ): Promise<void> {
     if (!this.isMainnet) {
       return;
@@ -5654,11 +4747,11 @@ export class GovernanceService {
     const unverifiedPolicyIds: string[] = [];
 
     // Batch fetch all token verifications in a single query to avoid N+1
-    const policyIds = [...new Set(whitelistItems.map((item) => item.policyId))];
+    const policyIds = [...new Set(whitelistItems.map(item => item.policyId))];
     const existingVerifications = policyIds.length
       ? await this.tokenVerificationRepository.find({
           where: { policy_id: In(policyIds) },
-          order: { updated_at: "DESC" },
+          order: { updated_at: 'DESC' },
         })
       : [];
 
@@ -5678,29 +4771,25 @@ export class GovernanceService {
         continue;
       }
 
-      const tokenId = `${item.policyId}${item.assetName || ""}`;
-      const dexHunterData =
-        await this.dexHunterService.fetchTokenVerification(tokenId);
+      const tokenId = `${item.policyId}${item.assetName || ''}`;
+      const dexHunterData = await this.dexHunterService.fetchTokenVerification(tokenId);
       if (dexHunterData?.isVerified) {
         continue;
       }
 
       try {
-        const wayupResponse =
-          await this.wayUpPricingService.getCollectionAssets({
-            policyId: item.policyId,
-          });
+        const wayupResponse = await this.wayUpPricingService.getCollectionAssets({
+          policyId: item.policyId,
+        });
         const firstAsset = wayupResponse.results?.[0];
-        const hasResults =
-          Array.isArray(wayupResponse.results) &&
-          wayupResponse.results.length > 0;
+        const hasResults = Array.isArray(wayupResponse.results) && wayupResponse.results.length > 0;
 
         if (hasResults && firstAsset?.collection?.verified) {
           continue;
         }
       } catch (error) {
         this.logger.warn(
-          `Failed to verify whitelist token ${item.policyId}: ${error instanceof Error ? error.message : error}`,
+          `Failed to verify whitelist token ${item.policyId}: ${error instanceof Error ? error.message : error}`
         );
       }
 
@@ -5710,7 +4799,7 @@ export class GovernanceService {
     if (unverifiedPolicyIds.length > 0) {
       const uniquePolicyIds = [...new Set(unverifiedPolicyIds)];
       throw new BadRequestException(
-        `All whitelist tokens must be verified. Unverified policy IDs: ${uniquePolicyIds.join(", ")}.`,
+        `All whitelist tokens must be verified. Unverified policy IDs: ${uniquePolicyIds.join(', ')}.`
       );
     }
   }
@@ -5739,7 +4828,7 @@ export class GovernanceService {
 
     // Return sorted array excluding 0
     return Array.from(combinations)
-      .filter((c) => c > 0)
+      .filter(c => c > 0)
       .sort((a, b) => a - b);
   }
 
@@ -5775,7 +4864,7 @@ export class GovernanceService {
     // Get vault with treasury wallet info
     const vault = await this.vaultRepository.findOne({
       where: { id: vaultId },
-      relations: ["treasury_wallet"],
+      relations: ['treasury_wallet'],
     });
 
     if (!vault) {
@@ -5789,20 +4878,11 @@ export class GovernanceService {
         type: AssetType.FT,
         status: In([AssetStatus.LOCKED, AssetStatus.EXTRACTED]),
       },
-      select: [
-        "id",
-        "policy_id",
-        "asset_id",
-        "name",
-        "metadata",
-        "dex_price",
-        "quantity",
-        "status",
-      ],
+      select: ['id', 'policy_id', 'asset_id', 'name', 'metadata', 'dex_price', 'quantity', 'status'],
     });
 
     // Filter assets with available quantity
-    const availableAssets = ftAssets.filter((asset) => asset.quantity > 0);
+    const availableAssets = ftAssets.filter(asset => asset.quantity > 0);
 
     if (availableAssets.length === 0) {
       return [];
@@ -5812,20 +4892,16 @@ export class GovernanceService {
     const treasuryBalances = new Map<string, number>();
     if (vault.treasury_wallet?.treasury_address) {
       try {
-        const treasuryInfo = await this.blockfrost.addresses(
-          vault.treasury_wallet.treasury_address,
-        );
+        const treasuryInfo = await this.blockfrost.addresses(vault.treasury_wallet.treasury_address);
         for (const amount of treasuryInfo.amount) {
-          if (amount.unit !== "lovelace") {
+          if (amount.unit !== 'lovelace') {
             treasuryBalances.set(amount.unit, parseInt(amount.quantity));
           }
         }
       } catch (error) {
         // Treasury wallet empty or not found - that's ok
         if (error.status_code !== 404) {
-          this.logger.warn(
-            `Failed to fetch treasury balance: ${error.message}`,
-          );
+          this.logger.warn(`Failed to fetch treasury balance: ${error.message}`);
         }
       }
     }
@@ -5854,10 +4930,8 @@ export class GovernanceService {
           });
         } else {
           // First occurrence of this token
-          const lockedQty =
-            asset.status === AssetStatus.LOCKED ? asset.quantity : 0;
-          const extractedQty =
-            asset.status === AssetStatus.EXTRACTED ? asset.quantity : 0;
+          const lockedQty = asset.status === AssetStatus.LOCKED ? asset.quantity : 0;
+          const extractedQty = asset.status === AssetStatus.EXTRACTED ? asset.quantity : 0;
           const treasuryQty = treasuryBalances.get(tokenUnit) || 0;
 
           acc.set(tokenKey, {
@@ -5898,40 +4972,32 @@ export class GovernanceService {
           treasuryQuantity: number;
           assetRecords: Array<{ id: string; quantity: number; status: string }>;
         }
-      >(),
+      >()
     );
 
     // Convert map to array and build token IDs for price fetching
     const combinedAssetsList = Array.from(combinedAssets.values());
-    const tokenIds = combinedAssetsList.map(
-      (asset) => asset.policy_id + asset.asset_id,
-    );
+    const tokenIds = combinedAssetsList.map(asset => asset.policy_id + asset.asset_id);
 
     // Batch fetch prices from DexHunter
-    const priceMap =
-      await this.dexHunterPricingService.getTokenPrices(tokenIds);
+    const priceMap = await this.dexHunterPricingService.getTokenPrices(tokenIds);
 
     // Map assets with pricing data
-    return combinedAssetsList.map((asset) => {
+    return combinedAssetsList.map(asset => {
       const tokenId = asset.policy_id + asset.asset_id;
       const currentPriceAda = priceMap.get(tokenId) || asset.dex_price || null;
       const totalQuantity = asset.quantity;
-      const estimatedAdaValue = currentPriceAda
-        ? totalQuantity * currentPriceAda
-        : null;
+      const estimatedAdaValue = currentPriceAda ? totalQuantity * currentPriceAda : null;
 
       // Sort records by quantity (smallest first) for greedy algorithm
-      const sortedRecords = asset.assetRecords.sort(
-        (a, b) => a.quantity - b.quantity,
-      );
+      const sortedRecords = asset.assetRecords.sort((a, b) => a.quantity - b.quantity);
 
       // Both LOCKED (in vault) and EXTRACTED (already in treasury) can be swapped
       // LOCKED assets need extraction first, EXTRACTED assets can swap directly
       const swappableRecords = sortedRecords.filter(
-        (r) =>
-          r.status === AssetStatus.LOCKED || r.status === AssetStatus.EXTRACTED,
+        r => r.status === AssetStatus.LOCKED || r.status === AssetStatus.EXTRACTED
       );
-      const swappableAmounts = swappableRecords.map((r) => r.quantity);
+      const swappableAmounts = swappableRecords.map(r => r.quantity);
 
       return {
         id: asset.id, // First asset ID (for backwards compatibility)
@@ -5957,14 +5023,12 @@ export class GovernanceService {
   private async _getVotingPowerUncached(
     vaultId: string,
     userId: string,
-    action?: "vote" | "create_proposal",
-    snapshotId?: string,
+    action?: 'vote' | 'create_proposal',
+    snapshotId?: string
   ): Promise<string> {
     try {
       let snapshot = await this.snapshotRepository.findOne(
-        snapshotId
-          ? { where: { id: snapshotId, vaultId } }
-          : { where: { vaultId }, order: { createdAt: "DESC" } },
+        snapshotId ? { where: { id: snapshotId, vaultId } } : { where: { vaultId }, order: { createdAt: 'DESC' } }
       );
 
       // EVM vault with no snapshot yet: create one on-demand so voting power
@@ -5972,24 +5036,18 @@ export class GovernanceService {
       if (!snapshot) {
         const vaultForChainCheck = await this.vaultRepository.findOne({
           where: { id: vaultId },
-          select: ["id", "chain_type", "vault_status"],
+          select: ['id', 'chain_type', 'vault_status'],
         });
         const retryAt = this.evmOnDemandSnapshotRetryAt.get(vaultId) ?? 0;
-        if (
-          vaultForChainCheck?.chain_type === ChainType.robinhood &&
-          Date.now() >= retryAt
-        ) {
+        if (vaultForChainCheck?.chain_type === ChainType.robinhood && Date.now() >= retryAt) {
           try {
             snapshot = await this.evmSnapshotService.createSnapshot(vaultId);
             this.evmOnDemandSnapshotRetryAt.delete(vaultId);
           } catch (error) {
             // Back off: every voting-power poll otherwise re-runs the holders API + replay.
-            this.evmOnDemandSnapshotRetryAt.set(
-              vaultId,
-              Date.now() + 10 * 60 * 1000,
-            );
+            this.evmOnDemandSnapshotRetryAt.set(vaultId, Date.now() + 10 * 60 * 1000);
             this.logger.warn(
-              `[EVM Snapshot] On-demand snapshot failed for vault ${vaultId} (retry in 10m): ${(error as Error).message}`,
+              `[EVM Snapshot] On-demand snapshot failed for vault ${vaultId} (retry in 10m): ${(error as Error).message}`
             );
             // Fall through to the NotFoundException below.
           }
@@ -5997,85 +5055,71 @@ export class GovernanceService {
       }
 
       if (!snapshot) {
-        throw new NotFoundException("No voting snapshot found for this vault");
+        throw new NotFoundException('No voting snapshot found for this vault');
       }
 
       const vault = await this.vaultRepository.findOne({
         where: { id: vaultId },
-        select: ["creation_threshold", "vote_threshold"],
+        select: ['creation_threshold', 'vote_threshold'],
       });
 
       if (!vault) {
-        throw new NotFoundException("Vault not found");
+        throw new NotFoundException('Vault not found');
       }
 
       const user = await this.userRepository.findOne({
         where: { id: userId },
-        select: ["id", "address"],
+        select: ['id', 'address'],
       });
 
       if (!user) {
-        throw new NotFoundException("User not found");
+        throw new NotFoundException('User not found');
       }
 
       // Verify user is not the pool address (LP VTs should not have voting power)
       if (user.address === this.poolAddress) {
         throw new BadRequestException(
-          "NO_VOTING_POWER",
-          "Liquidity pool addresses cannot vote. VT tokens in LP are excluded from governance.",
+          'NO_VOTING_POWER',
+          'Liquidity pool addresses cannot vote. VT tokens in LP are excluded from governance.'
         );
       }
 
-      const voteWeight = String(
-        votingBalances(snapshot).get(user.address.toLowerCase()) ?? 0n,
-      );
+      const voteWeight = String(votingBalances(snapshot).get(user.address.toLowerCase()) ?? 0n);
 
-      if (voteWeight === "0") {
+      if (voteWeight === '0') {
         throw new BadRequestException(
-          "NO_VOTING_POWER",
-          "You have no voting power in this vault. You must hold vault tokens to vote.",
+          'NO_VOTING_POWER',
+          'You have no voting power in this vault. You must hold vault tokens to vote.'
         );
       }
 
-      const voteWeightPercentFromAll =
-        (BigInt(voteWeight) * BigInt(100)) / snapshotVotingPower(snapshot);
+      const voteWeightPercentFromAll = (BigInt(voteWeight) * BigInt(100)) / snapshotVotingPower(snapshot);
 
-      if (
-        voteWeightPercentFromAll < vault.creation_threshold &&
-        action === "create_proposal"
-      ) {
+      if (voteWeightPercentFromAll < vault.creation_threshold && action === 'create_proposal') {
         throw new BadRequestException(
-          "BELOW_THRESHOLD",
-          `Your voting power (${voteWeightPercentFromAll}) is below the minimum threshold (${vault.creation_threshold}).`,
+          'BELOW_THRESHOLD',
+          `Your voting power (${voteWeightPercentFromAll}) is below the minimum threshold (${vault.creation_threshold}).`
         );
       }
 
-      if (
-        voteWeightPercentFromAll < vault.vote_threshold &&
-        action === "vote"
-      ) {
+      if (voteWeightPercentFromAll < vault.vote_threshold && action === 'vote') {
         throw new BadRequestException(
-          "BELOW_THRESHOLD",
-          `Your voting power (${voteWeightPercentFromAll}) is below the minimum threshold (${vault.vote_threshold}).`,
+          'BELOW_THRESHOLD',
+          `Your voting power (${voteWeightPercentFromAll}) is below the minimum threshold (${vault.vote_threshold}).`
         );
       }
 
       return voteWeight;
     } catch (error) {
-      if (
-        error instanceof BadRequestException ||
-        error instanceof NotFoundException
-      ) {
+      if (error instanceof BadRequestException || error instanceof NotFoundException) {
         throw error;
       }
 
       this.logger.error(
         `Error getting voting power for user ${userId} in vault ${vaultId}: ${error.message}`,
-        error.stack,
+        error.stack
       );
-      throw new InternalServerErrorException(
-        "Error getting voting power. Please try again later.",
-      );
+      throw new InternalServerErrorException('Error getting voting power. Please try again later.');
     }
   }
 
@@ -6087,14 +5131,11 @@ export class GovernanceService {
    * @param amounts - Array of available individual quantities
    * @returns true if target can be achieved by summing a subset of amounts
    */
-  private isValidQuantityCombination(
-    target: number,
-    amounts: number[],
-  ): boolean {
+  private isValidQuantityCombination(target: number, amounts: number[]): boolean {
     // Handle floating point precision by working with integers (multiply by 100 for 2 decimal places)
     const precision = 100;
     const targetInt = Math.round(target * precision);
-    const amountsInt = amounts.map((a) => Math.round(a * precision));
+    const amountsInt = amounts.map(a => Math.round(a * precision));
 
     // Use dynamic programming subset sum
     const possible = new Set<number>([0]);
@@ -6128,8 +5169,8 @@ export class GovernanceService {
    */
   private floatToRawBigInt(value: number, decimals: number): bigint {
     const fixed = value.toFixed(decimals); // e.g. "522963.340000"
-    const [intPart, fracPart = ""] = fixed.split(".");
-    return BigInt(intPart + fracPart.padEnd(decimals, "0").slice(0, decimals));
+    const [intPart, fracPart = ''] = fixed.split('.');
+    return BigInt(intPart + fracPart.padEnd(decimals, '0').slice(0, decimals));
   }
 }
 

@@ -1,55 +1,52 @@
-import { Injectable, Logger } from "@nestjs/common";
-import { EventEmitter2 } from "@nestjs/event-emitter";
-import { Cron, CronExpression } from "@nestjs/schedule";
-import { InjectRepository } from "@nestjs/typeorm";
-import { DataSource, In, Not, Repository } from "typeorm";
+import { Injectable, Logger } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { Cron, CronExpression } from '@nestjs/schedule';
+import { InjectRepository } from '@nestjs/typeorm';
+import { DataSource, In, Not, Repository } from 'typeorm';
 
-import { ClaimsService } from "../../claims/claims.service";
-import { TransactionsService } from "../../processing-tx/offchain-tx/transactions.service";
-import { ExpansionService } from "../governance/expansion.service";
+import { ClaimsService } from '../../claims/claims.service';
+import { TransactionsService } from '../../processing-tx/offchain-tx/transactions.service';
+import { ExpansionService } from '../governance/expansion.service';
 
-import { Asset } from "@/database/asset.entity";
-import { AssetsWhitelistEntity } from "@/database/assetsWhitelist.entity";
-import { Claim } from "@/database/claim.entity";
-import { EvmAllocation } from "@/database/evm-allocation.entity";
-import {
-  EvmSnapshotStatus,
-  EvmValuationSnapshot,
-} from "@/database/evm-valuation-snapshot.entity";
-import { Proposal } from "@/database/proposal.entity";
-import { TokenRegistry } from "@/database/tokenRegistry.entity";
-import { Transaction } from "@/database/transaction.entity";
-import { User } from "@/database/user.entity";
-import { Vault } from "@/database/vault.entity";
-import { AlertsService } from "@/modules/alerts/alerts.service";
-import { DistributionCalculationService } from "@/modules/distribution/distribution-calculation.service";
-import { SystemSettingsService } from "@/modules/globals/system-settings/system-settings.service";
-import { TaptoolsService } from "@/modules/taptools/taptools.service";
-import { EvmV13LpSaleService } from "@/modules/vaults/index-vault/evm-v13-lp-sale.service";
-import { IndexVaultService } from "@/modules/vaults/index-vault/index-vault.service";
+import { Asset } from '@/database/asset.entity';
+import { AssetsWhitelistEntity } from '@/database/assetsWhitelist.entity';
+import { Claim } from '@/database/claim.entity';
+import { EvmAllocation } from '@/database/evm-allocation.entity';
+import { EvmSnapshotStatus, EvmValuationSnapshot } from '@/database/evm-valuation-snapshot.entity';
+import { Proposal } from '@/database/proposal.entity';
+import { TokenRegistry } from '@/database/tokenRegistry.entity';
+import { Transaction } from '@/database/transaction.entity';
+import { User } from '@/database/user.entity';
+import { Vault } from '@/database/vault.entity';
+import { AlertsService } from '@/modules/alerts/alerts.service';
+import { DistributionCalculationService } from '@/modules/distribution/distribution-calculation.service';
+import { SystemSettingsService } from '@/modules/globals/system-settings/system-settings.service';
+import { TaptoolsService } from '@/modules/taptools/taptools.service';
+import { EvmV13LpSaleService } from '@/modules/vaults/index-vault/evm-v13-lp-sale.service';
+import { IndexVaultService } from '@/modules/vaults/index-vault/index-vault.service';
 import {
   acquireExpansionIsFull,
   latestOutstandingAcquireDeadline,
-} from "@/modules/vaults/processing-tx/onchain/evm-acquire-signatures";
-import { isExpansionWindowTooShortReason } from "@/modules/vaults/processing-tx/onchain/evm-admin-signer.service";
-import { EvmAirdropOrchestrator } from "@/modules/vaults/processing-tx/onchain/evm-airdrop-orchestrator.service";
+} from '@/modules/vaults/processing-tx/onchain/evm-acquire-signatures';
+import { isExpansionWindowTooShortReason } from '@/modules/vaults/processing-tx/onchain/evm-admin-signer.service';
+import { EvmAirdropOrchestrator } from '@/modules/vaults/processing-tx/onchain/evm-airdrop-orchestrator.service';
 import {
   EmptyAllocationError,
   EvmAllocationService,
-} from "@/modules/vaults/processing-tx/onchain/evm-allocation.service";
-import { EvmContractReader } from "@/modules/vaults/processing-tx/onchain/evm-contract-reader.service";
-import { EvmContributionCapsService } from "@/modules/vaults/processing-tx/onchain/evm-contribution-caps.service";
-import { EvmCycleCloseService } from "@/modules/vaults/processing-tx/onchain/evm-cycle-close.service";
-import { EvmFeeWithdrawService } from "@/modules/vaults/processing-tx/onchain/evm-fee-withdraw.service";
-import { EvmLiquidityService } from "@/modules/vaults/processing-tx/onchain/evm-liquidity.service";
+} from '@/modules/vaults/processing-tx/onchain/evm-allocation.service';
+import { EvmContractReader } from '@/modules/vaults/processing-tx/onchain/evm-contract-reader.service';
+import { EvmContributionCapsService } from '@/modules/vaults/processing-tx/onchain/evm-contribution-caps.service';
+import { EvmCycleCloseService } from '@/modules/vaults/processing-tx/onchain/evm-cycle-close.service';
+import { EvmFeeWithdrawService } from '@/modules/vaults/processing-tx/onchain/evm-fee-withdraw.service';
+import { EvmLiquidityService } from '@/modules/vaults/processing-tx/onchain/evm-liquidity.service';
 import {
   ContributionValueMap,
   EvmLockTimePricingService,
   MissingPriceError,
-} from "@/modules/vaults/processing-tx/onchain/evm-lock-time-pricing.service";
-import { EvmLpExitService } from "@/modules/vaults/processing-tx/onchain/evm-lp-exit.service";
-import { EvmRefundOrchestrator } from "@/modules/vaults/processing-tx/onchain/evm-refund-orchestrator.service";
-import { EvmTerminationService } from "@/modules/vaults/processing-tx/onchain/evm-termination.service";
+} from '@/modules/vaults/processing-tx/onchain/evm-lock-time-pricing.service';
+import { EvmLpExitService } from '@/modules/vaults/processing-tx/onchain/evm-lp-exit.service';
+import { EvmRefundOrchestrator } from '@/modules/vaults/processing-tx/onchain/evm-refund-orchestrator.service';
+import { EvmTerminationService } from '@/modules/vaults/processing-tx/onchain/evm-termination.service';
 import {
   acquireExpansionCapacity,
   isV13Version,
@@ -57,21 +54,18 @@ import {
   type V13CycleView,
   v13ExpansionEarliestClose,
   VAULT_V13_ABI,
-} from "@/modules/vaults/processing-tx/onchain/evm-v13";
-import { MetadataRegistryApiService } from "@/modules/vaults/processing-tx/onchain/metadata-register.service";
-import { ProtocolFeeType } from "@/modules/vaults/processing-tx/onchain/protocol-fee-config.abi";
-import { VaultManagingService } from "@/modules/vaults/processing-tx/onchain/vault-managing.service";
-import {
-  EvmCycleStatus,
-  VAULT_ABI,
-} from "@/modules/vaults/processing-tx/onchain/vault.abi";
-import { TreasuryWalletService } from "@/modules/vaults/treasure/treasure-wallet.service";
-import { AssetOriginType } from "@/types/asset.types";
-import { ClaimStatus, ClaimType } from "@/types/claim.types";
-import { VaultArchetype } from "@/types/index-vault.types";
-import { ProposalStatus, ProposalType } from "@/types/proposal.types";
-import { TokenRegistryStatus } from "@/types/tokenRegistry.types";
-import { TransactionStatus, TransactionType } from "@/types/transaction.types";
+} from '@/modules/vaults/processing-tx/onchain/evm-v13';
+import { MetadataRegistryApiService } from '@/modules/vaults/processing-tx/onchain/metadata-register.service';
+import { ProtocolFeeType } from '@/modules/vaults/processing-tx/onchain/protocol-fee-config.abi';
+import { VaultManagingService } from '@/modules/vaults/processing-tx/onchain/vault-managing.service';
+import { EvmCycleStatus, VAULT_ABI } from '@/modules/vaults/processing-tx/onchain/vault.abi';
+import { TreasuryWalletService } from '@/modules/vaults/treasure/treasure-wallet.service';
+import { AssetOriginType } from '@/types/asset.types';
+import { ClaimStatus, ClaimType } from '@/types/claim.types';
+import { VaultArchetype } from '@/types/index-vault.types';
+import { ProposalStatus, ProposalType } from '@/types/proposal.types';
+import { TokenRegistryStatus } from '@/types/tokenRegistry.types';
+import { TransactionStatus, TransactionType } from '@/types/transaction.types';
 import {
   ChainType,
   ContributionWindowType,
@@ -79,13 +73,13 @@ import {
   SmartContractVaultStatus,
   VaultFailureReason,
   VaultStatus,
-} from "@/types/vault.types";
+} from '@/types/vault.types';
 
 /** Margin after the last outstanding contribution signature expires (block inclusion, clock skew). */
 const EVM_EARLY_CLOSE_MARGIN_MS = 2 * 60 * 1000;
 
 /** Postgres advisory-lock key for the lifecycle cron (one tick cluster-wide at a time). */
-const LIFECYCLE_CLUSTER_LOCK_KEY = "lifecycle-transitions-tick";
+const LIFECYCLE_CLUSTER_LOCK_KEY = 'lifecycle-transitions-tick';
 
 @Injectable()
 export class LifecycleService {
@@ -133,7 +127,7 @@ export class LifecycleService {
     private readonly evmTerminationService: EvmTerminationService,
     private readonly indexVaultService: IndexVaultService,
     private readonly evmLpExitService: EvmLpExitService,
-    private readonly evmV13LpSaleService: EvmV13LpSaleService,
+    private readonly evmV13LpSaleService: EvmV13LpSaleService
   ) {}
 
   /**
@@ -146,61 +140,44 @@ export class LifecycleService {
   private async navAcquireExpansionOverride(
     vaultId: string,
     cycleId: bigint,
-    contributionValues: ContributionValueMap,
+    contributionValues: ContributionValueMap
   ): Promise<Map<string, bigint>> {
     const vault = await this.vaultRepository.findOneOrFail({
       where: { id: vaultId },
     });
     if (vault.vault_archetype !== VaultArchetype.index_weighted) {
-      throw new Error(
-        `NAV pricing is only available for index vaults (vault ${vault.id})`,
-      );
+      throw new Error(`NAV pricing is only available for index vaults (vault ${vault.id})`);
     }
     const vaultAddress = vault.contract_address as `0x${string}`;
     const [{ navNative, vtOutstanding }, feeBps, rawCycle] = await Promise.all([
       this.indexVaultService.readNavForPricing(vault),
-      this.evmContractReader.protocolFeeBps(
-        vaultAddress,
-        ProtocolFeeType.Contribution,
-      ),
+      this.evmContractReader.protocolFeeBps(vaultAddress, ProtocolFeeType.Contribution),
       this.evmContractReader.publicClient.readContract({
         address: vaultAddress,
         abi: VAULT_V13_ABI,
-        functionName: "cycleV13",
+        functionName: 'cycleV13',
         args: [cycleId],
       }),
     ]);
-    const cycleView: V13CycleView = toV13CycleView(
-      rawCycle as readonly unknown[],
-    );
+    const cycleView: V13CycleView = toV13CycleView(rawCycle as readonly unknown[]);
     if (navNative <= 0n || vtOutstanding <= 0n) {
-      throw new Error(
-        `NAV pricing: vault ${vault.id} has nav=${navNative} vtOutstanding=${vtOutstanding}`,
-      );
+      throw new Error(`NAV pricing: vault ${vault.id} has nav=${navNative} vtOutstanding=${vtOutstanding}`);
     }
 
-    const totalWei = [...contributionValues.values()].reduce<bigint>(
-      (sum, v) => sum + BigInt(v.valueNative),
-      0n,
-    );
+    const totalWei = [...contributionValues.values()].reduce<bigint>((sum, v) => sum + BigInt(v.valueNative), 0n);
     const netWei = (totalWei * BigInt(10_000 - feeBps)) / 10_000n;
     let totalVt: bigint = (netWei * vtOutstanding) / navNative;
-    const room: bigint =
-      cycleView.vtCap > cycleView.fixedVtTotal
-        ? cycleView.vtCap - cycleView.fixedVtTotal
-        : 0n;
+    const room: bigint = cycleView.vtCap > cycleView.fixedVtTotal ? cycleView.vtCap - cycleView.fixedVtTotal : 0n;
     if (totalVt > room) {
       this.logger.warn(
-        `NAV pricing: vault=${vault.id} cycle=${cycleId} VT ${totalVt} above cycle room ${room}; clamped`,
+        `NAV pricing: vault=${vault.id} cycle=${cycleId} VT ${totalVt} above cycle room ${room}; clamped`
       );
       totalVt = room;
     }
     // Zero VT for real contributions would reach EmptyAllocationError, which cancels the whole
     // vault. Fail loudly instead and leave the cycle for an operator.
     if (totalVt === 0n && netWei > 0n) {
-      throw new Error(
-        `NAV pricing: vault ${vault.id} cycle ${cycleId} has no VT room for ${netWei} wei`,
-      );
+      throw new Error(`NAV pricing: vault ${vault.id} cycle ${cycleId} has no VT room for ${netWei} wei`);
     }
 
     // Native rows are split pro rata by ETH downstream; per-row values keep the same shares.
@@ -211,7 +188,7 @@ export class LifecycleService {
     }
     this.logger.log(
       `EVM acquire-expansion NAV override: vault=${vault.id} cycle=${cycleId} nav=${navNative} ` +
-        `vtOutstanding=${vtOutstanding} raisedWei=${totalWei} feeBps=${feeBps} totalVt=${totalVt}`,
+        `vtOutstanding=${vtOutstanding} raisedWei=${totalWei} feeBps=${feeBps} totalVt=${totalVt}`
     );
     return override;
   }
@@ -219,9 +196,7 @@ export class LifecycleService {
   @Cron(CronExpression.EVERY_MINUTE)
   async handleVaultLifecycleTransitions(): Promise<void> {
     if (this.isRunning) {
-      this.logger.warn(
-        "Distribution process already running, skipping this execution",
-      );
+      this.logger.warn('Distribution process already running, skipping this execution');
       return;
     }
 
@@ -232,15 +207,12 @@ export class LifecycleService {
     await runner.connect();
     let clusterLocked = false;
     try {
-      const [{ locked }] = await runner.query(
-        "SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS locked",
-        [LIFECYCLE_CLUSTER_LOCK_KEY],
-      );
+      const [{ locked }] = await runner.query('SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS locked', [
+        LIFECYCLE_CLUSTER_LOCK_KEY,
+      ]);
       clusterLocked = Boolean(locked);
       if (!clusterLocked) {
-        this.logger.warn(
-          "Lifecycle tick is running on another instance, skipping this execution",
-        );
+        this.logger.warn('Lifecycle tick is running on another instance, skipping this execution');
         return;
       }
       this.isRunning = true;
@@ -249,9 +221,7 @@ export class LifecycleService {
       this.isRunning = false;
       if (clusterLocked) {
         await runner
-          .query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [
-            LIFECYCLE_CLUSTER_LOCK_KEY,
-          ])
+          .query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [LIFECYCLE_CLUSTER_LOCK_KEY])
           .catch(() => undefined);
       }
       await runner.release();
@@ -284,10 +254,7 @@ export class LifecycleService {
   private async executePhaseTransition(data: {
     vaultId: string;
     newStatus: VaultStatus;
-    phaseStartField?:
-      | "contribution_phase_start"
-      | "acquire_phase_start"
-      | "governance_phase_start";
+    phaseStartField?: 'contribution_phase_start' | 'acquire_phase_start' | 'governance_phase_start';
     newScStatus?: SmartContractVaultStatus;
     txHash?: string;
     acquire_multiplier?: [string, string | null, number][];
@@ -302,13 +269,11 @@ export class LifecycleService {
     try {
       const vault = await this.vaultRepository.findOne({
         where: { id: data.vaultId },
-        relations: ["owner"],
+        relations: ['owner'],
       });
 
       if (!vault) {
-        this.logger.error(
-          `Vault ${data.vaultId} not found for phase transition`,
-        );
+        this.logger.error(`Vault ${data.vaultId} not found for phase transition`);
         return;
       }
 
@@ -328,57 +293,48 @@ export class LifecycleService {
             vault_id: data.vaultId,
             status: TokenRegistryStatus.PENDING,
           },
-          select: ["id", "pr_number"],
+          select: ['id', 'pr_number'],
         });
 
         if (pr) {
           try {
             await this.metadataRegistryApiService.closePullRequest(
               pr.pr_number,
-              `Closing PR automatically because vault ${vault.name} has failed.`,
+              `Closing PR automatically because vault ${vault.name} has failed.`
             );
-            this.logger.log(
-              `Successfully closed PR #${pr.pr_number} for failed vault ${data.vaultId}`,
-            );
+            this.logger.log(`Successfully closed PR #${pr.pr_number} for failed vault ${data.vaultId}`);
           } catch (error) {
-            this.logger.error(
-              `Failed to close PR #${pr.pr_number} for vault ${data.vaultId}:`,
-              error,
-            );
+            this.logger.error(`Failed to close PR #${pr.pr_number} for vault ${data.vaultId}:`, error);
           }
         }
       }
 
       if (data.newStatus === VaultStatus.contribution) {
-        this.eventEmitter.emit("vault.launched", {
+        this.eventEmitter.emit('vault.launched', {
           vaultId: vault.id,
           address: vault.owner.address,
           vaultName: vault.name,
-          contributionStartDate: new Date(
-            vault.contribution_phase_start,
-          ).toLocaleDateString(),
-          contributionStartTime: new Date(
-            vault.contribution_phase_start,
-          ).toLocaleTimeString(),
+          contributionStartDate: new Date(vault.contribution_phase_start).toLocaleDateString(),
+          contributionStartTime: new Date(vault.contribution_phase_start).toLocaleTimeString(),
         });
 
-        this.eventEmitter.emit("vault.launched.email", {
+        this.eventEmitter.emit('vault.launched.email', {
           vault,
         });
 
-        this.eventEmitter.emit("vault.phase.email", {
+        this.eventEmitter.emit('vault.phase.email', {
           vault,
-          phaseStatus: "launched",
+          phaseStatus: 'launched',
         });
       } else if (data.newStatus === VaultStatus.acquire) {
-        this.eventEmitter.emit("vault.phase.email", {
+        this.eventEmitter.emit('vault.phase.email', {
           vault,
-          phaseStatus: "launched",
+          phaseStatus: 'launched',
         });
       } else if (data.newStatus === VaultStatus.locked) {
-        this.eventEmitter.emit("vault.phase.email", {
+        this.eventEmitter.emit('vault.phase.email', {
           vault,
-          phaseStatus: "launched",
+          phaseStatus: 'launched',
         });
 
         try {
@@ -386,10 +342,7 @@ export class LifecycleService {
             vaultId: vault.id,
           });
         } catch (error) {
-          this.logger.error(
-            `Failed to create treasury wallet for vault ${vault.id}:`,
-            error,
-          );
+          this.logger.error(`Failed to create treasury wallet for vault ${vault.id}:`, error);
         }
       }
 
@@ -403,10 +356,7 @@ export class LifecycleService {
         vault.ada_distribution = data.ada_distribution;
         vault.fdv = data.fdv;
         // fdv_tvl column is numeric(12,6)
-        vault.fdv_tvl =
-          data.fdvTvl != null
-            ? Math.min(Math.round(data.fdvTvl * 100) / 100, 999999.99)
-            : data.fdvTvl;
+        vault.fdv_tvl = data.fdvTvl != null ? Math.min(Math.round(data.fdvTvl * 100) / 100, 999999.99) : data.fdvTvl;
 
         // Set initial value for gains calculation (baseline for future price changes)
         // This is the total value of all contributed assets at the moment of locking
@@ -426,13 +376,10 @@ export class LifecycleService {
 
       this.logger.log(
         `Executed immediate phase transition for vault ${vault.id} to ${data.newStatus}` +
-          (data.phaseStartField ? ` and set ${data.phaseStartField}` : ""),
+          (data.phaseStartField ? ` and set ${data.phaseStartField}` : '')
       );
     } catch (error) {
-      this.logger.error(
-        `Failed to execute phase transition for vault ${data.vaultId}:`,
-        error,
-      );
+      this.logger.error(`Failed to execute phase transition for vault ${data.vaultId}:`, error);
       throw error;
     }
   }
@@ -459,31 +406,21 @@ export class LifecycleService {
     const { vault, contributorClaims, acquirerClaims } = params;
 
     // Step 1: Calculate multipliers (pure calculation, no mutations)
-    const {
-      acquireMultiplier,
-      adaDistribution,
-      recalculatedClaimAmounts,
-      recalculatedLovelaceAmounts,
-    } = this.distributionCalculationService.calculateAcquireMultipliers({
-      contributorsClaims: contributorClaims,
-      acquirerClaims: acquirerClaims,
-    });
+    const { acquireMultiplier, adaDistribution, recalculatedClaimAmounts, recalculatedLovelaceAmounts } =
+      this.distributionCalculationService.calculateAcquireMultipliers({
+        contributorsClaims: contributorClaims,
+        acquirerClaims: acquirerClaims,
+      });
 
     // Step 2: Update contributor claims with recalculated amounts to match smart contract calculation (qty × multiplier)
-    if (
-      recalculatedClaimAmounts.size > 0 ||
-      recalculatedLovelaceAmounts.size > 0
-    ) {
+    if (recalculatedClaimAmounts.size > 0 || recalculatedLovelaceAmounts.size > 0) {
       const claimsToUpdate: Claim[] = [];
       for (const claim of contributorClaims) {
         const recalculatedVt = recalculatedClaimAmounts.get(claim.id);
         const recalculatedLovelace = recalculatedLovelaceAmounts.get(claim.id);
-        const vtNeedsUpdate =
-          recalculatedVt !== undefined &&
-          String(recalculatedVt) !== claim.amount;
+        const vtNeedsUpdate = recalculatedVt !== undefined && String(recalculatedVt) !== claim.amount;
         const lovelaceNeedsUpdate =
-          recalculatedLovelace !== undefined &&
-          String(recalculatedLovelace) !== claim.lovelace_amount;
+          recalculatedLovelace !== undefined && String(recalculatedLovelace) !== claim.lovelace_amount;
 
         if (vtNeedsUpdate || lovelaceNeedsUpdate) {
           if (vtNeedsUpdate) {
@@ -497,28 +434,20 @@ export class LifecycleService {
       }
       if (claimsToUpdate.length > 0) {
         await this.claimRepository.save(claimsToUpdate);
-        this.logger.log(
-          `Updated ${claimsToUpdate.length} contributor claim amounts to match multiplier calculation`,
-        );
+        this.logger.log(`Updated ${claimsToUpdate.length} contributor claim amounts to match multiplier calculation`);
       }
     }
 
     // Step 3: Log multiplier stats for verification
-    const maxMultiplier = Math.max(...acquireMultiplier.map((m) => m[2]), 0);
-    const minMultiplier = Math.min(
-      ...acquireMultiplier.map((m) => m[2]).filter((m) => m > 0),
-      Infinity,
-    );
-    const maxAdaDistribution = Math.max(...adaDistribution.map((d) => d[2]), 0);
-    const minAdaDistribution = Math.min(
-      ...adaDistribution.map((d) => d[2]).filter((d) => d > 0),
-      Infinity,
-    );
+    const maxMultiplier = Math.max(...acquireMultiplier.map(m => m[2]), 0);
+    const minMultiplier = Math.min(...acquireMultiplier.map(m => m[2]).filter(m => m > 0), Infinity);
+    const maxAdaDistribution = Math.max(...adaDistribution.map(d => d[2]), 0);
+    const minAdaDistribution = Math.min(...adaDistribution.map(d => d[2]).filter(d => d > 0), Infinity);
 
     this.logger.log(
       `Vault ${vault.id} final multiplier stats (decimals=${vault.ft_token_decimals}): ` +
-        `maxMultiplier=${maxMultiplier}, minMultiplier=${minMultiplier === Infinity ? "N/A" : minMultiplier}, ` +
-        `maxAdaDist=${maxAdaDistribution}, minAdaDist=${minAdaDistribution === Infinity ? "N/A" : minAdaDistribution}`,
+        `maxMultiplier=${maxMultiplier}, minMultiplier=${minMultiplier === Infinity ? 'N/A' : minMultiplier}, ` +
+        `maxAdaDist=${maxAdaDistribution}, minAdaDist=${minAdaDistribution === Infinity ? 'N/A' : minAdaDistribution}`
     );
 
     return {
@@ -542,26 +471,19 @@ export class LifecycleService {
   private async validateClaimsBeforeDistribution(
     vault: Vault,
     claims: Partial<Claim>[],
-    acquireMultiplier: [string, string | null, number][],
+    acquireMultiplier: [string, string | null, number][]
   ): Promise<boolean> {
-    const totalClaimAmount = claims.reduce(
-      (sum, claim) => sum + Number(claim.amount || 0),
-      0,
-    );
-    const totalSupplyWithDecimals =
-      vault.ft_token_supply * Math.pow(10, vault.ft_token_decimals);
+    const totalClaimAmount = claims.reduce((sum, claim) => sum + Number(claim.amount || 0), 0);
+    const totalSupplyWithDecimals = vault.ft_token_supply * Math.pow(10, vault.ft_token_decimals);
     const minExpectedAmount = totalSupplyWithDecimals * 0.1; // 10% threshold
-    const claimPercentage =
-      totalSupplyWithDecimals > 0
-        ? (totalClaimAmount / totalSupplyWithDecimals) * 100
-        : 0;
+    const claimPercentage = totalSupplyWithDecimals > 0 ? (totalClaimAmount / totalSupplyWithDecimals) * 100 : 0;
 
     if (totalClaimAmount < minExpectedAmount) {
       this.logger.error(
         `🚨 CRITICAL: Vault ${vault.id} claim amounts are suspiciously low! ` +
           `Total claims: ${totalClaimAmount} (${claimPercentage.toFixed(2)}%), ` +
           `Expected: ${totalSupplyWithDecimals} (100%). ` +
-          `This indicates multiplier underflow. Setting manual_distribution_mode = true.`,
+          `This indicates multiplier underflow. Setting manual_distribution_mode = true.`
       );
 
       // Set manual distribution mode to prevent automatic processing
@@ -570,11 +492,11 @@ export class LifecycleService {
         {
           manual_distribution_mode: true,
           distribution_in_progress: false,
-        },
+        }
       );
 
       // Send Slack alert
-      await this.alertsService.sendAlert("multiplier_underflow_detected", {
+      await this.alertsService.sendAlert('multiplier_underflow_detected', {
         vaultId: vault.id,
         vaultName: vault.name || vault.asset_vault_name,
         totalClaimAmount,
@@ -583,11 +505,11 @@ export class LifecycleService {
         decimals: vault.ft_token_decimals,
         contributorCount: claims.length,
         acquireMultiplier: JSON.stringify(acquireMultiplier),
-        action: "Vault set to manual_distribution_mode for admin review",
+        action: 'Vault set to manual_distribution_mode for admin review',
       });
 
       this.logger.log(
-        `Vault ${vault.id} distribution halted. Administrator must manually review multipliers and distribution.`,
+        `Vault ${vault.id} distribution halted. Administrator must manually review multipliers and distribution.`
       );
 
       return false; // Validation failed
@@ -595,7 +517,7 @@ export class LifecycleService {
 
     this.logger.log(
       `Vault ${vault.id} claim validation passed: ${totalClaimAmount} base units ` +
-        `(${claimPercentage.toFixed(2)}% of supply). Proceeding with distribution.`,
+        `(${claimPercentage.toFixed(2)}% of supply). Proceeding with distribution.`
     );
 
     return true; // Validation passed
@@ -612,25 +534,22 @@ export class LifecycleService {
       const result = await this.assetsWhitelistRepository.update(
         {
           vault: { id: vaultId },
-          valuation_method: "custom",
+          valuation_method: 'custom',
         },
         {
-          valuation_method: "market",
+          valuation_method: 'market',
           custom_price_ada: null, // Clear custom price since we're switching to market
           custom_price_native_wei: null,
-        },
+        }
       );
 
       if (result.affected && result.affected > 0) {
         this.logger.log(
-          `Vault ${vaultId}: Switched ${result.affected} asset whitelist entries from custom to market pricing`,
+          `Vault ${vaultId}: Switched ${result.affected} asset whitelist entries from custom to market pricing`
         );
       }
     } catch (error) {
-      this.logger.error(
-        `Failed to switch custom prices to market for vault ${vaultId}:`,
-        error,
-      );
+      this.logger.error(`Failed to switch custom prices to market for vault ${vaultId}:`, error);
       // Don't throw - continue with price update even if this fails
     }
   }
@@ -638,44 +557,36 @@ export class LifecycleService {
   private async handlePublishedToContribution(): Promise<void> {
     // Handle immediate start vaults
     const immediateStartVaults = await this.vaultRepository
-      .createQueryBuilder("vault")
-      .leftJoin("transactions", "tx", "tx.vault_id = vault.id")
-      .where("vault.vault_status = :status", { status: VaultStatus.published })
-      .andWhere("vault.contract_address IS NOT NULL")
-      .andWhere("vault.is_acquire_only IS NOT TRUE")
-      .andWhere("vault.contribution_open_window_type = :type", {
-        type: ContributionWindowType.uponVaultLaunch,
-      })
-      .andWhere("tx.type = :txType", { txType: TransactionType.createVault })
-      .andWhere("tx.status = :txStatus", {
-        txStatus: TransactionStatus.confirmed,
-      })
+      .createQueryBuilder('vault')
+      .leftJoin('transactions', 'tx', 'tx.vault_id = vault.id')
+      .where('vault.vault_status = :status', { status: VaultStatus.published })
+      .andWhere('vault.contract_address IS NOT NULL')
+      .andWhere('vault.is_acquire_only IS NOT TRUE')
+      .andWhere('vault.contribution_open_window_type = :type', { type: ContributionWindowType.uponVaultLaunch })
+      .andWhere('tx.type = :txType', { txType: TransactionType.createVault })
+      .andWhere('tx.status = :txStatus', { txStatus: TransactionStatus.confirmed })
       .getMany();
 
     for (const vault of immediateStartVaults) {
       await this.executePhaseTransition({
         vaultId: vault.id,
         newStatus: VaultStatus.contribution,
-        phaseStartField: "contribution_phase_start",
+        phaseStartField: 'contribution_phase_start',
         newScStatus: SmartContractVaultStatus.OPEN,
       });
     }
 
     // Handle custom start time vaults
     const customStartVaults = await this.vaultRepository
-      .createQueryBuilder("vault")
-      .leftJoin("transactions", "tx", "tx.vault_id = vault.id")
-      .where("vault.vault_status = :status", { status: VaultStatus.published })
-      .andWhere("vault.contribution_open_window_type = :type", {
-        type: ContributionWindowType.custom,
-      })
-      .andWhere("vault.contribution_open_window_time IS NOT NULL")
-      .andWhere("vault.contract_address IS NOT NULL")
-      .andWhere("vault.is_acquire_only IS NOT TRUE")
-      .andWhere("tx.type = :txType", { txType: TransactionType.createVault })
-      .andWhere("tx.status = :txStatus", {
-        txStatus: TransactionStatus.confirmed,
-      })
+      .createQueryBuilder('vault')
+      .leftJoin('transactions', 'tx', 'tx.vault_id = vault.id')
+      .where('vault.vault_status = :status', { status: VaultStatus.published })
+      .andWhere('vault.contribution_open_window_type = :type', { type: ContributionWindowType.custom })
+      .andWhere('vault.contribution_open_window_time IS NOT NULL')
+      .andWhere('vault.contract_address IS NOT NULL')
+      .andWhere('vault.is_acquire_only IS NOT TRUE')
+      .andWhere('tx.type = :txType', { txType: TransactionType.createVault })
+      .andWhere('tx.status = :txStatus', { txStatus: TransactionStatus.confirmed })
       .getMany();
 
     for (const vault of customStartVaults) {
@@ -687,7 +598,7 @@ export class LifecycleService {
         await this.executePhaseTransition({
           vaultId: vault.id,
           newStatus: VaultStatus.contribution,
-          phaseStartField: "contribution_phase_start",
+          phaseStartField: 'contribution_phase_start',
           newScStatus: SmartContractVaultStatus.OPEN,
         });
       }
@@ -714,44 +625,29 @@ export class LifecycleService {
     // Skip vaults with manual_distribution = true from automatic phase transitions
     // Manual distribution vaults require admin intervention and should not auto-transition
     const contributionVaults = await this.vaultRepository
-      .createQueryBuilder("vault")
-      .where("vault.vault_status = :status", {
-        status: VaultStatus.contribution,
+      .createQueryBuilder('vault')
+      .where('vault.vault_status = :status', { status: VaultStatus.contribution })
+      .andWhere('vault.contribution_phase_start IS NOT NULL')
+      .andWhere('vault.contribution_duration IS NOT NULL')
+      .andWhere(`vault.contribution_phase_start + (vault.contribution_duration * interval '1 millisecond') <= :now`, {
+        now,
       })
-      .andWhere("vault.contribution_phase_start IS NOT NULL")
-      .andWhere("vault.contribution_duration IS NOT NULL")
-      .andWhere(
-        `vault.contribution_phase_start + (vault.contribution_duration * interval '1 millisecond') <= :now`,
-        {
-          now,
-        },
-      )
       // EVM (Robinhood) vaults use handleEvmAcquireToLocked / airdrop cron for
       // their end-of-contribution flow. Never run the Cardano pricing +
       // multiplier math against them.
       .andWhere(`(vault.chain_type IS NULL OR vault.chain_type <> :evmChain)`, {
         evmChain: ChainType.robinhood,
       })
-      .andWhere("vault.id NOT IN (:...processingIds)", {
+      .andWhere('vault.id NOT IN (:...processingIds)', {
         processingIds:
-          this.processingVaults.size > 0
-            ? Array.from(this.processingVaults)
-            : ["00000000-0000-0000-0000-000000000000"], // Dummy UUID to avoid empty array
+          this.processingVaults.size > 0 ? Array.from(this.processingVaults) : ['00000000-0000-0000-0000-000000000000'], // Dummy UUID to avoid empty array
       })
-      .andWhere(
-        "(vault.manual_distribution_mode IS NULL OR vault.manual_distribution_mode = :manualDist)",
-        {
-          manualDist: false,
-        },
-      )
-      .leftJoinAndSelect("vault.owner", "owner")
-      .leftJoinAndSelect("vault.assets_whitelist", "assets_whitelist")
-      .leftJoinAndSelect(
-        "vault.assets",
-        "assets",
-        "assets.deleted = :deleted",
-        { deleted: false },
-      )
+      .andWhere('(vault.manual_distribution_mode IS NULL OR vault.manual_distribution_mode = :manualDist)', {
+        manualDist: false,
+      })
+      .leftJoinAndSelect('vault.owner', 'owner')
+      .leftJoinAndSelect('vault.assets_whitelist', 'assets_whitelist')
+      .leftJoinAndSelect('vault.assets', 'assets', 'assets.deleted = :deleted', { deleted: false })
       .getMany();
 
     for (const vault of contributionVaults) {
@@ -771,7 +667,7 @@ export class LifecycleService {
 
       if (failedTransactionsCount >= this.MAX_FAILED_ATTEMPTS) {
         this.logger.warn(
-          `Skipping vault ${vault.id} - exceeded max failed attempts (${failedTransactionsCount}/${this.MAX_FAILED_ATTEMPTS}) for update-vault transactions`,
+          `Skipping vault ${vault.id} - exceeded max failed attempts (${failedTransactionsCount}/${this.MAX_FAILED_ATTEMPTS}) for update-vault transactions`
         );
         continue;
       }
@@ -779,23 +675,16 @@ export class LifecycleService {
       await this.transactionsService.syncVaultTransactions(vault.id);
 
       // Check if vault has any contributed assets (excluding fee-type assets)
-      const contributedAssets = vault.assets.filter(
-        (asset) => asset.origin_type === AssetOriginType.CONTRIBUTED,
-      );
+      const contributedAssets = vault.assets.filter(asset => asset.origin_type === AssetOriginType.CONTRIBUTED);
 
       if (contributedAssets.length === 0) {
-        this.logger.warn(
-          `Vault ${vault.id} has no contributed assets. Failing vault.`,
-        );
+        this.logger.warn(`Vault ${vault.id} has no contributed assets. Failing vault.`);
 
         const response = await this.vaultManagingService.updateVaultMetadataTx({
           vault,
           vaultStatus: SmartContractVaultStatus.CANCELLED,
         });
-        await this.claimsService.createCancellationClaims(
-          vault,
-          "no_contributions",
-        );
+        await this.claimsService.createCancellationClaims(vault, 'no_contributions');
         await this.executePhaseTransition({
           vaultId: vault.id,
           newStatus: VaultStatus.failed,
@@ -803,7 +692,7 @@ export class LifecycleService {
           txHash: response.txHash,
           failureReason: VaultFailureReason.NO_CONTRIBUTIONS,
           failureDetails: {
-            message: "No assets were contributed to the vault",
+            message: 'No assets were contributed to the vault',
             totalAssets: vault.assets.length,
             contributedAssets: 0,
           },
@@ -821,16 +710,11 @@ export class LifecycleService {
           counts[asset.policy_id] += asset.normalizedQuantity;
           return counts;
         },
-        {} as Record<string, number>,
+        {} as Record<string, number>
       );
 
       let assetsWithinThreshold = true;
-      const thresholdViolations: Array<{
-        policyId: string;
-        count: number;
-        min: number;
-        max: number;
-      }> = [];
+      const thresholdViolations: Array<{ policyId: string; count: number; min: number; max: number }> = [];
 
       // Check if vault has at least one contributed asset (already validated above)
       const hasAnyAssets = contributedAssets.length > 0;
@@ -867,26 +751,22 @@ export class LifecycleService {
 
         if (!assetsWithinThreshold) {
           this.logger.warn(
-            `Vault ${vault.id} assets do not meet threshold requirements: ${JSON.stringify(thresholdViolations)}`,
+            `Vault ${vault.id} assets do not meet threshold requirements: ${JSON.stringify(thresholdViolations)}`
           );
 
           // Check for failed transactions before attempting cancellation update
           if (failedTransactionsCount >= this.MAX_FAILED_ATTEMPTS) {
             this.logger.warn(
-              `Skipping vault ${vault.id} cancellation update - exceeded max failed attempts (${failedTransactionsCount}/${this.MAX_FAILED_ATTEMPTS}) for update-vault transactions`,
+              `Skipping vault ${vault.id} cancellation update - exceeded max failed attempts (${failedTransactionsCount}/${this.MAX_FAILED_ATTEMPTS}) for update-vault transactions`
             );
             continue;
           }
 
-          const response =
-            await this.vaultManagingService.updateVaultMetadataTx({
-              vault,
-              vaultStatus: SmartContractVaultStatus.CANCELLED,
-            });
-          await this.claimsService.createCancellationClaims(
+          const response = await this.vaultManagingService.updateVaultMetadataTx({
             vault,
-            "threshold_violation",
-          );
+            vaultStatus: SmartContractVaultStatus.CANCELLED,
+          });
+          await this.claimsService.createCancellationClaims(vault, 'threshold_violation');
           await this.executePhaseTransition({
             vaultId: vault.id,
             newStatus: VaultStatus.failed,
@@ -894,7 +774,7 @@ export class LifecycleService {
             txHash: response.txHash,
             failureReason: VaultFailureReason.ASSET_THRESHOLD_VIOLATION,
             failureDetails: {
-              message: "Assets do not meet threshold requirements",
+              message: 'Assets do not meet threshold requirements',
               thresholdViolations,
             },
           });
@@ -907,7 +787,7 @@ export class LifecycleService {
       if (Number(vault.tokens_for_acquires) === 0) {
         this.logger.log(
           `Vault ${vault.id} has 0% tokens for acquirers. ` +
-            `Skipping acquire phase and transitioning directly to governance.`,
+            `Skipping acquire phase and transitioning directly to governance.`
         );
 
         // Calculate distributions without acquire phase
@@ -937,27 +817,18 @@ export class LifecycleService {
   private async reconcileOnChain(vault: Vault): Promise<void> {
     if (vault.chain_type === ChainType.robinhood) return;
     try {
-      const { released } =
-        await this.transactionsService.reconcileCardanoContributionUtxos(
-          vault.id,
-        );
+      const { released } = await this.transactionsService.reconcileCardanoContributionUtxos(vault.id);
       if (released.length) {
-        await this.alertsService.sendAlert(
-          "contribution_utxo_spent_externally",
-          {
-            vaultId: vault.id,
-            vaultName: vault.name || vault.asset_vault_name,
-            count: released.length,
-            details: JSON.stringify(released),
-            action:
-              "Transactions marked refunded and assets released; they no longer count toward this vault",
-          },
-        );
+        await this.alertsService.sendAlert('contribution_utxo_spent_externally', {
+          vaultId: vault.id,
+          vaultName: vault.name || vault.asset_vault_name,
+          count: released.length,
+          details: JSON.stringify(released),
+          action: 'Transactions marked refunded and assets released; they no longer count toward this vault',
+        });
       }
     } catch (error) {
-      this.logger.error(
-        `[reconcile] vault ${vault.id} failed: ${(error as Error).message}`,
-      );
+      this.logger.error(`[reconcile] vault ${vault.id} failed: ${(error as Error).message}`);
     }
   }
 
@@ -974,16 +845,14 @@ export class LifecycleService {
           VaultStatus.acquire_expansion,
         ]),
       },
-      select: ["id", "name", "asset_vault_name", "chain_type"],
+      select: ['id', 'name', 'asset_vault_name', 'chain_type'],
     });
     for (const vault of vaults) {
       await this.reconcileOnChain(vault);
     }
   }
 
-  private async executeContributionToAcquireTransition(
-    vault: Vault,
-  ): Promise<void> {
+  private async executeContributionToAcquireTransition(vault: Vault): Promise<void> {
     try {
       await this.reconcileOnChain(vault);
 
@@ -994,10 +863,7 @@ export class LifecycleService {
       try {
         await this.taptoolsService.updateAssetPrices([vault.id]);
       } catch (error) {
-        this.logger.error(
-          `Failed to update asset prices for vault ${vault.id}:`,
-          error,
-        );
+        this.logger.error(`Failed to update asset prices for vault ${vault.id}:`, error);
       }
 
       // Step 3: Recalculate and persist vault TVL with updated market prices
@@ -1006,20 +872,10 @@ export class LifecycleService {
       // Reload vault to get fresh TVL values
       const freshVault: Pick<
         Vault,
-        | "id"
-        | "total_assets_cost_ada"
-        | "total_assets_cost_usd"
-        | "tokens_for_acquires"
-        | "acquire_reserve"
+        'id' | 'total_assets_cost_ada' | 'total_assets_cost_usd' | 'tokens_for_acquires' | 'acquire_reserve'
       > = await this.vaultRepository.findOne({
         where: { id: vault.id },
-        select: [
-          "id",
-          "total_assets_cost_ada",
-          "total_assets_cost_usd",
-          "tokens_for_acquires",
-          "acquire_reserve",
-        ],
+        select: ['id', 'total_assets_cost_ada', 'total_assets_cost_usd', 'tokens_for_acquires', 'acquire_reserve'],
       });
 
       vault.total_assets_cost_ada = freshVault.total_assets_cost_ada;
@@ -1027,57 +883,40 @@ export class LifecycleService {
 
       // Calculate threshold Price
       vault.require_reserved_cost_ada =
-        vault.total_assets_cost_ada *
-        (vault.tokens_for_acquires * 0.01) *
-        (vault.acquire_reserve * 0.01);
+        vault.total_assets_cost_ada * (vault.tokens_for_acquires * 0.01) * (vault.acquire_reserve * 0.01);
       vault.require_reserved_cost_usd =
-        vault.total_assets_cost_usd *
-        (vault.tokens_for_acquires * 0.01) *
-        (vault.acquire_reserve * 0.01);
+        vault.total_assets_cost_usd * (vault.tokens_for_acquires * 0.01) * (vault.acquire_reserve * 0.01);
 
       const emitContributionCompleteEvent = async (): Promise<void> => {
         try {
           const assets = await this.assetsRepository.find({
             where: { vault: { id: vault.id }, deleted: false },
-            relations: ["added_by"],
+            relations: ['added_by'],
           });
 
-          const contributorIds = [
-            ...new Set(
-              assets.map((asset) => asset.added_by?.id).filter(Boolean),
-            ),
-          ];
-          this.eventEmitter.emit("vault.contribution_complete", {
+          const contributorIds = [...new Set(assets.map(asset => asset.added_by?.id).filter(Boolean))];
+          this.eventEmitter.emit('vault.contribution_complete', {
             vaultId: vault.id,
             vaultName: vault.name,
             totalValueLocked: vault.total_assets_cost_ada || 0,
             contributorIds,
           });
         } catch (error) {
-          this.logger.error(
-            `Error emitting contribution complete event for vault ${vault.id}:`,
-            error,
-          );
+          this.logger.error(`Error emitting contribution complete event for vault ${vault.id}:`, error);
         }
       };
 
       // For immediate acquire start
-      if (
-        vault.acquire_open_window_type ===
-        InvestmentWindowType.uponAssetWindowClosing
-      ) {
+      if (vault.acquire_open_window_type === InvestmentWindowType.uponAssetWindowClosing) {
         await this.executePhaseTransition({
           vaultId: vault.id,
           newStatus: VaultStatus.acquire,
-          phaseStartField: "acquire_phase_start",
+          phaseStartField: 'acquire_phase_start',
         });
         await emitContributionCompleteEvent();
       }
       // For custom acquire start time
-      else if (
-        vault.acquire_open_window_type === InvestmentWindowType.custom &&
-        vault.acquire_open_window_time
-      ) {
+      else if (vault.acquire_open_window_type === InvestmentWindowType.custom && vault.acquire_open_window_time) {
         const now = new Date();
         const customTime = new Date(vault.acquire_open_window_time);
 
@@ -1085,17 +924,14 @@ export class LifecycleService {
           await this.executePhaseTransition({
             vaultId: vault.id,
             newStatus: VaultStatus.acquire,
-            phaseStartField: "acquire_phase_start",
+            phaseStartField: 'acquire_phase_start',
           });
           await emitContributionCompleteEvent();
         }
         // Otherwise, skip - the cron will pick it up when time arrives
       }
     } catch (error) {
-      this.logger.error(
-        `Error executing contribution to acquire transition for vault ${vault.id}`,
-        error,
-      );
+      this.logger.error(`Error executing contribution to acquire transition for vault ${vault.id}`, error);
     }
   }
 
@@ -1119,35 +955,27 @@ export class LifecycleService {
     // Skip vaults with manual_distribution = true from automatic phase transitions
     // Manual distribution vaults require admin intervention and should not auto-transition
     const acquireVaults = await this.vaultRepository
-      .createQueryBuilder("vault")
-      .where("vault.vault_status = :status", { status: VaultStatus.acquire })
-      .andWhere("vault.acquire_phase_start IS NOT NULL")
-      .andWhere("vault.acquire_window_duration IS NOT NULL")
-      .andWhere(
-        `vault.acquire_phase_start + (vault.acquire_window_duration * interval '1 millisecond') <= :now`,
-        {
-          now,
-        },
-      )
-      .andWhere("vault.is_acquire_only IS NOT TRUE")
+      .createQueryBuilder('vault')
+      .where('vault.vault_status = :status', { status: VaultStatus.acquire })
+      .andWhere('vault.acquire_phase_start IS NOT NULL')
+      .andWhere('vault.acquire_window_duration IS NOT NULL')
+      .andWhere(`vault.acquire_phase_start + (vault.acquire_window_duration * interval '1 millisecond') <= :now`, {
+        now,
+      })
+      .andWhere('vault.is_acquire_only IS NOT TRUE')
       // EVM (Robinhood) vaults are handled by handleEvmAcquireToLocked instead.
       .andWhere(`(vault.chain_type IS NULL OR vault.chain_type <> :evmChain)`, {
-        evmChain: "robinhood",
+        evmChain: 'robinhood',
       })
-      .andWhere("vault.id NOT IN (:...processingIds)", {
+      .andWhere('vault.id NOT IN (:...processingIds)', {
         processingIds:
-          this.processingVaults.size > 0
-            ? Array.from(this.processingVaults)
-            : ["00000000-0000-0000-0000-000000000000"], // Dummy UUID to avoid empty array
+          this.processingVaults.size > 0 ? Array.from(this.processingVaults) : ['00000000-0000-0000-0000-000000000000'], // Dummy UUID to avoid empty array
       })
-      .andWhere(
-        "(vault.manual_distribution_mode IS NULL OR vault.manual_distribution_mode = :manualDist)",
-        {
-          manualDist: false,
-        },
-      )
-      .leftJoinAndSelect("vault.owner", "owner")
-      .leftJoinAndSelect("vault.assets", "assets")
+      .andWhere('(vault.manual_distribution_mode IS NULL OR vault.manual_distribution_mode = :manualDist)', {
+        manualDist: false,
+      })
+      .leftJoinAndSelect('vault.owner', 'owner')
+      .leftJoinAndSelect('vault.assets', 'assets')
       .getMany();
 
     if (acquireVaults.length === 0) {
@@ -1167,7 +995,7 @@ export class LifecycleService {
 
       if (failedTransactionsCount >= this.MAX_FAILED_ATTEMPTS) {
         this.logger.warn(
-          `Skipping vault ${vault.id} - exceeded max failed attempts (${failedTransactionsCount}/${this.MAX_FAILED_ATTEMPTS}) for update-vault transactions`,
+          `Skipping vault ${vault.id} - exceeded max failed attempts (${failedTransactionsCount}/${this.MAX_FAILED_ATTEMPTS}) for update-vault transactions`
         );
         continue;
       }
@@ -1210,9 +1038,7 @@ export class LifecycleService {
    * - NFT assets:  WayUp Marketplace
    * - Fallback to hardcoded prices if API fails
    */
-  private async executeAcquireToGovernanceTransition(
-    vault: Vault,
-  ): Promise<void> {
+  private async executeAcquireToGovernanceTransition(vault: Vault): Promise<void> {
     try {
       await this.reconcileOnChain(vault);
 
@@ -1222,10 +1048,7 @@ export class LifecycleService {
       try {
         await this.taptoolsService.updateAssetPrices([vault.id]);
       } catch (error) {
-        this.logger.error(
-          `Failed to update asset prices for vault ${vault.id}:`,
-          error,
-        );
+        this.logger.error(`Failed to update asset prices for vault ${vault.id}:`, error);
       }
 
       // 1. First get all relevant transactions for this vault
@@ -1235,8 +1058,8 @@ export class LifecycleService {
           type: TransactionType.acquire,
           status: TransactionStatus.confirmed,
         },
-        relations: ["user"],
-        order: { created_at: "ASC" },
+        relations: ['user'],
+        order: { created_at: 'ASC' },
       });
 
       // Calculate total ADA from acquisitions
@@ -1262,8 +1085,8 @@ export class LifecycleService {
           type: TransactionType.contribute,
           status: TransactionStatus.confirmed,
         },
-        relations: ["user"],
-        order: { created_at: "ASC" },
+        relations: ['user'],
+        order: { created_at: 'ASC' },
       });
 
       // Calculate total value of contributed assets
@@ -1323,10 +1146,7 @@ export class LifecycleService {
               });
             }
           } catch (error) {
-            this.logger.error(
-              `Error getting price for asset ${asset.policy_id}.${asset.asset_id}:`,
-              error.message,
-            );
+            this.logger.error(`Error getting price for asset ${asset.policy_id}.${asset.asset_id}:`, error.message);
           }
         }
 
@@ -1342,51 +1162,35 @@ export class LifecycleService {
       }
 
       const requiredThresholdAda =
-        totalContributedValueAda *
-        vault.tokens_for_acquires *
-        0.01 *
-        vault.acquire_reserve *
-        0.01;
+        totalContributedValueAda * vault.tokens_for_acquires * 0.01 * vault.acquire_reserve * 0.01;
       const meetsThreshold = totalAcquiredAda >= requiredThresholdAda;
 
-      await this.vaultRepository.update(
-        { id: vault.id },
-        { total_acquired_value_ada: totalAcquiredAda },
-      );
+      await this.vaultRepository.update({ id: vault.id }, { total_acquired_value_ada: totalAcquiredAda });
 
       this.logger.log(
         `Total acquired ADA across all users in vault ${vault.id}: ${totalAcquiredAda}, ` +
           `Total contributed value ADA: ${totalContributedValueAda}` +
-          `Required: ${requiredThresholdAda} ADA`,
+          `Required: ${requiredThresholdAda} ADA`
       );
 
       if (meetsThreshold) {
         // Use raw units for claim calculations (on-chain minting needs decimal-adjusted amounts)
-        const vtSupply =
-          vault.ft_token_supply * 10 ** vault.ft_token_decimals || 0;
+        const vtSupply = vault.ft_token_supply * 10 ** vault.ft_token_decimals || 0;
         const ASSETS_OFFERED_PERCENT = vault.tokens_for_acquires * 0.01;
         const LP_PERCENT = vault.liquidity_pool_contribution * 0.01;
         // 3. Calculate LP Tokens
-        const {
-          lpAdaAmount,
-          lpVtAmount,
-          vtPrice,
-          fdv,
-          adjustedVtLpAmount,
-          adaPairMultiplier,
-          lpMultiplierRatio,
-        } = this.distributionCalculationService.calculateLpTokens({
-          vtSupply,
-          totalAcquiredAda,
-          totalContributedValueAda,
-          assetsOfferedPercent: ASSETS_OFFERED_PERCENT,
-          lpPercent: LP_PERCENT,
-        });
+        const { lpAdaAmount, lpVtAmount, vtPrice, fdv, adjustedVtLpAmount, adaPairMultiplier, lpMultiplierRatio } =
+          this.distributionCalculationService.calculateLpTokens({
+            vtSupply,
+            totalAcquiredAda,
+            totalContributedValueAda,
+            assetsOfferedPercent: ASSETS_OFFERED_PERCENT,
+            lpPercent: LP_PERCENT,
+          });
 
         // Check if LP is configured and validate minimum threshold
         const lpAdaInLovelace = Math.floor(lpAdaAmount * 1_000_000);
-        const minLpLiquidity =
-          this.systemSettingsService.lpRecommendedMinLiquidity;
+        const minLpLiquidity = this.systemSettingsService.lpRecommendedMinLiquidity;
         const hasLpConfigured = vault.liquidity_pool_contribution > 0;
 
         if (hasLpConfigured && lpAdaInLovelace < minLpLiquidity) {
@@ -1395,30 +1199,24 @@ export class LifecycleService {
             `Vault ${vault.id} FAILED: LP configured but insufficient liquidity. ` +
               `LP ADA: ${lpAdaAmount} ADA (${lpAdaInLovelace} lovelace) is below ` +
               `required minimum ${minLpLiquidity / 1_000_000} ADA (${minLpLiquidity} lovelace). ` +
-              `Vault will transition to FAILED status and users will be refunded.`,
+              `Vault will transition to FAILED status and users will be refunded.`
           );
 
           // Transition vault to failed status
-          const cancellationResponse =
-            await this.vaultManagingService.updateVaultMetadataTx({
-              vault,
-              acquireMultiplier: [],
-              adaDistribution: [],
-              adaPairMultiplier: 0,
-              vaultStatus: SmartContractVaultStatus.CANCELLED,
-            });
+          const cancellationResponse = await this.vaultManagingService.updateVaultMetadataTx({
+            vault,
+            acquireMultiplier: [],
+            adaDistribution: [],
+            adaPairMultiplier: 0,
+            vaultStatus: SmartContractVaultStatus.CANCELLED,
+          });
 
           if (!cancellationResponse.txHash) {
-            this.logger.error(
-              `Failed to get txHash for vault ${vault.id} cancellation transaction`,
-            );
+            this.logger.error(`Failed to get txHash for vault ${vault.id} cancellation transaction`);
             return;
           }
 
-          await this.claimsService.createCancellationClaims(
-            vault,
-            "insufficient_lp_liquidity",
-          );
+          await this.claimsService.createCancellationClaims(vault, 'insufficient_lp_liquidity');
 
           await this.executePhaseTransition({
             vaultId: vault.id,
@@ -1435,7 +1233,7 @@ export class LifecycleService {
             },
           });
 
-          this.eventEmitter.emit("vault.failed", {
+          this.eventEmitter.emit('vault.failed', {
             vaultId: vault.id,
             vaultName: vault.name,
             reason: VaultFailureReason.INSUFFICIENT_LP_LIQUIDITY,
@@ -1450,27 +1248,21 @@ export class LifecycleService {
         // This avoids needing to recalculate everything later
         const minAcquirerMultiplier =
           vtSupply > 0 && totalAcquiredAda > 0
-            ? Math.floor(
-                ((vtSupply - lpVtAmount) * ASSETS_OFFERED_PERCENT) /
-                  totalAcquiredAda,
-              )
+            ? Math.floor(((vtSupply - lpVtAmount) * ASSETS_OFFERED_PERCENT) / totalAcquiredAda)
             : Infinity;
 
         this.logger.log(
           `Vault ${vault.id} pre-claim decimal check: ` +
-            `minAcquirerMultiplier=${minAcquirerMultiplier === Infinity ? "N/A" : minAcquirerMultiplier}, ` +
-            `lpMultiplierRatio=${lpMultiplierRatio?.toFixed(4) || "N/A"}, ` +
-            `currentDecimals=${vault.ft_token_decimals}`,
+            `minAcquirerMultiplier=${minAcquirerMultiplier === Infinity ? 'N/A' : minAcquirerMultiplier}, ` +
+            `lpMultiplierRatio=${lpMultiplierRatio?.toFixed(4) || 'N/A'}, ` +
+            `currentDecimals=${vault.ft_token_decimals}`
         );
 
-        const optimalDecimals =
-          this.distributionCalculationService.calculateOptimalDecimals(
-            vault.ft_token_supply || 1_000_000,
-            minAcquirerMultiplier === Infinity
-              ? undefined
-              : minAcquirerMultiplier,
-            lpMultiplierRatio,
-          );
+        const optimalDecimals = this.distributionCalculationService.calculateOptimalDecimals(
+          vault.ft_token_supply || 1_000_000,
+          minAcquirerMultiplier === Infinity ? undefined : minAcquirerMultiplier,
+          lpMultiplierRatio
+        );
 
         // Upgrade decimals if needed (before creating any claims)
         let finalVtSupply = vtSupply;
@@ -1484,25 +1276,22 @@ export class LifecycleService {
 
           this.logger.log(
             `Upgrading vault ${vault.id} decimals from ${oldDecimals} to ${optimalDecimals} ` +
-              `BEFORE creating claims (multiplier: ${decimalMultiplier}x)`,
+              `BEFORE creating claims (multiplier: ${decimalMultiplier}x)`
           );
 
           vault.ft_token_decimals = optimalDecimals;
-          await this.vaultRepository.update(vault.id, {
-            ft_token_decimals: optimalDecimals,
-          });
+          await this.vaultRepository.update(vault.id, { ft_token_decimals: optimalDecimals });
 
           // Recalculate all values with new decimals
           finalVtSupply = vault.ft_token_supply * Math.pow(10, optimalDecimals);
 
-          const recalculatedLp =
-            this.distributionCalculationService.calculateLpTokens({
-              vtSupply: finalVtSupply,
-              totalAcquiredAda,
-              totalContributedValueAda,
-              assetsOfferedPercent: ASSETS_OFFERED_PERCENT,
-              lpPercent: LP_PERCENT,
-            });
+          const recalculatedLp = this.distributionCalculationService.calculateLpTokens({
+            vtSupply: finalVtSupply,
+            totalAcquiredAda,
+            totalContributedValueAda,
+            assetsOfferedPercent: ASSETS_OFFERED_PERCENT,
+            lpPercent: LP_PERCENT,
+          });
 
           finalLpVtAmount = recalculatedLp.lpVtAmount;
           finalAdjustedVtLpAmount = recalculatedLp.adjustedVtLpAmount;
@@ -1511,11 +1300,11 @@ export class LifecycleService {
           this.logger.log(
             `Recalculated with ${optimalDecimals} decimals: ` +
               `vtSupply=${finalVtSupply}, lpVtAmount=${finalLpVtAmount}, ` +
-              `adjustedVtLpAmount=${finalAdjustedVtLpAmount}, adaPairMultiplier=${finalAdaPairMultiplier}`,
+              `adjustedVtLpAmount=${finalAdjustedVtLpAmount}, adaPairMultiplier=${finalAdaPairMultiplier}`
           );
         } else if (optimalDecimals < vault.ft_token_decimals) {
           this.logger.log(
-            `Keeping vault ${vault.id} decimals at ${vault.ft_token_decimals} (optimal: ${optimalDecimals}, but never downgrade)`,
+            `Keeping vault ${vault.id} decimals at ${vault.ft_token_decimals} (optimal: ${optimalDecimals}, but never downgrade)`
           );
         }
 
@@ -1534,7 +1323,7 @@ export class LifecycleService {
               });
               this.logger.log(
                 `Updated existing LP claim: ${finalAdjustedVtLpAmount} VT tokens, ${lpAdaAmount} ADA ` +
-                  `(decimals=${vault.ft_token_decimals})`,
+                  `(decimals=${vault.ft_token_decimals})`
               );
             } else {
               await this.claimRepository.save({
@@ -1545,21 +1334,16 @@ export class LifecycleService {
                 lovelace_amount: String(lpAdaInLovelace),
               });
 
-              this.logger.log(
-                `Created LP claim: ${finalAdjustedVtLpAmount} VT tokens, ${lpAdaAmount} ADA`,
-              );
+              this.logger.log(`Created LP claim: ${finalAdjustedVtLpAmount} VT tokens, ${lpAdaAmount} ADA`);
             }
           } else {
             this.logger.log(
               `No LP claim created (LP % = ${vault.liquidity_pool_contribution}%, ` +
-                `LP VT: ${finalAdjustedVtLpAmount}, LP ADA: ${lpAdaAmount})`,
+                `LP VT: ${finalAdjustedVtLpAmount}, LP ADA: ${lpAdaAmount})`
             );
           }
         } catch (error) {
-          this.logger.error(
-            `Failed to create LP claim for vault ${vault.id}:`,
-            error,
-          );
+          this.logger.error(`Failed to create LP claim for vault ${vault.id}:`, error);
         }
 
         // 4. Create claims for each acquisition transaction (using finalVtSupply and finalLpVtAmount)
@@ -1586,16 +1370,15 @@ export class LifecycleService {
               continue;
             }
 
-            const { vtReceived, multiplier } =
-              this.distributionCalculationService.calculateAcquirerTokens({
-                adaSent,
-                totalAcquiredValueAda: totalAcquiredAda,
-                lpAdaAmount,
-                lpVtAmount: finalLpVtAmount,
-                vtPrice,
-                vtSupply: finalVtSupply,
-                ASSETS_OFFERED_PERCENT,
-              });
+            const { vtReceived, multiplier } = this.distributionCalculationService.calculateAcquirerTokens({
+              adaSent,
+              totalAcquiredValueAda: totalAcquiredAda,
+              lpAdaAmount,
+              lpVtAmount: finalLpVtAmount,
+              vtPrice,
+              vtSupply: finalVtSupply,
+              ASSETS_OFFERED_PERCENT,
+            });
 
             const claim = this.claimRepository.create({
               user: { id: userId },
@@ -1609,33 +1392,23 @@ export class LifecycleService {
             });
             acquirerClaims.push(claim);
           } catch (error) {
-            this.logger.error(
-              `Failed to create acquirer claim for user ${userId} transaction ${tx.id}:`,
-              error,
-            );
+            this.logger.error(`Failed to create acquirer claim for user ${userId} transaction ${tx.id}:`, error);
           }
         }
 
         if (acquirerClaims.length > 0) {
           try {
-            const minMultiplier = Math.min(
-              ...acquirerClaims.map((c) => c.multiplier),
-            );
+            const minMultiplier = Math.min(...acquirerClaims.map(c => c.multiplier));
 
             for (const claim of acquirerClaims) {
-              const transaction = acquisitionTransactions.find(
-                (tx) => tx.id === claim.transaction.id,
-              );
+              const transaction = acquisitionTransactions.find(tx => tx.id === claim.transaction.id);
               claim.amount = String(minMultiplier * transaction.amount);
               claim.multiplier = minMultiplier;
             }
 
             await this.claimRepository.save(acquirerClaims);
           } catch (error) {
-            this.logger.error(
-              `Failed to save batch of acquirer claims:`,
-              error,
-            );
+            this.logger.error(`Failed to save batch of acquirer claims:`, error);
           }
         }
 
@@ -1666,17 +1439,16 @@ export class LifecycleService {
             const userTotalValue = userContributedValueMap[userId] || 0;
 
             // Single method call to get all values
-            const contributorResult =
-              this.distributionCalculationService.calculateContributorTokens({
-                txContributedValue: txValueAda,
-                userTotalValue,
-                totalAcquiredAda,
-                totalTvl: totalContributedValueAda,
-                lpAdaAmount,
-                lpVtAmount: finalLpVtAmount,
-                vtSupply: finalVtSupply,
-                ASSETS_OFFERED_PERCENT,
-              });
+            const contributorResult = this.distributionCalculationService.calculateContributorTokens({
+              txContributedValue: txValueAda,
+              userTotalValue,
+              totalAcquiredAda,
+              totalTvl: totalContributedValueAda,
+              lpAdaAmount,
+              lpVtAmount: finalLpVtAmount,
+              vtSupply: finalVtSupply,
+              ASSETS_OFFERED_PERCENT,
+            });
 
             // Create claim with all calculated values
             const claim = this.claimRepository.create({
@@ -1691,10 +1463,7 @@ export class LifecycleService {
 
             contributorClaims.push(claim);
           } catch (error) {
-            this.logger.error(
-              `Failed to create contributor claim for user ${userId} transaction ${tx.id}:`,
-              error,
-            );
+            this.logger.error(`Failed to create contributor claim for user ${userId} transaction ${tx.id}:`, error);
           }
         }
 
@@ -1702,10 +1471,7 @@ export class LifecycleService {
           try {
             await this.claimRepository.save(contributorClaims);
           } catch (error) {
-            this.logger.error(
-              `Failed to save batch of acquirer claims:`,
-              error,
-            );
+            this.logger.error(`Failed to save batch of acquirer claims:`, error);
           }
         }
 
@@ -1714,30 +1480,25 @@ export class LifecycleService {
             vault: { id: vault.id },
             type: In([ClaimType.CONTRIBUTOR, ClaimType.ACQUIRER, ClaimType.LP]),
           },
-          relations: ["transaction", "transaction.assets"],
-          order: { created_at: "ASC" },
+          relations: ['transaction', 'transaction.assets'],
+          order: { created_at: 'ASC' },
         });
 
-        const finalContributorClaims = finalClaims.filter(
-          (cl) => cl.type === ClaimType.CONTRIBUTOR,
-        );
-        const finalAcquirerClaims = finalClaims.filter(
-          (cl) => cl.type === ClaimType.ACQUIRER,
-        );
+        const finalContributorClaims = finalClaims.filter(cl => cl.type === ClaimType.CONTRIBUTOR);
+        const finalAcquirerClaims = finalClaims.filter(cl => cl.type === ClaimType.ACQUIRER);
 
         // Calculate multipliers and update claim amounts (decimals already finalized)
-        const { acquireMultiplier, adaDistribution } =
-          await this.processMultipliersAndUpdateClaims({
-            vault,
-            contributorClaims: finalContributorClaims,
-            acquirerClaims: finalAcquirerClaims,
-          });
+        const { acquireMultiplier, adaDistribution } = await this.processMultipliersAndUpdateClaims({
+          vault,
+          contributorClaims: finalContributorClaims,
+          acquirerClaims: finalAcquirerClaims,
+        });
 
         // Validate claim amounts — include acquirer claims so 100% acquirer vaults pass
         const validationPassed = await this.validateClaimsBeforeDistribution(
           vault,
           [...finalContributorClaims, ...finalAcquirerClaims],
-          acquireMultiplier,
+          acquireMultiplier
         );
 
         if (!validationPassed) {
@@ -1754,9 +1515,7 @@ export class LifecycleService {
         });
 
         if (!response.txHash) {
-          this.logger.error(
-            `Failed to get txHash for vault ${vault.id} metadata update transaction`,
-          );
+          this.logger.error(`Failed to get txHash for vault ${vault.id} metadata update transaction`);
           return;
         }
 
@@ -1764,21 +1523,16 @@ export class LifecycleService {
         try {
           await this.taptoolsService.updateMultipleVaultTotals([vault.id]);
         } catch (error) {
-          this.logger.error(
-            `Failed to update vault totals for ${vault.id}:`,
-            error,
-          );
+          this.logger.error(`Failed to update vault totals for ${vault.id}:`, error);
         }
 
         // Submit token metadata PR now that decimals are finalized
         try {
-          await this.metadataRegistryApiService.submitVaultTokenMetadata(
-            vault.id,
-          );
+          await this.metadataRegistryApiService.submitVaultTokenMetadata(vault.id);
         } catch (metadataError) {
           this.logger.error(
             `Failed to submit token metadata for vault ${vault.id}: ${metadataError.message}`,
-            metadataError.stack,
+            metadataError.stack
           );
           // Don't fail the transition - PR submission is non-critical
         }
@@ -1786,7 +1540,7 @@ export class LifecycleService {
         await this.executePhaseTransition({
           vaultId: vault.id,
           newStatus: VaultStatus.locked,
-          phaseStartField: "governance_phase_start",
+          phaseStartField: 'governance_phase_start',
           newScStatus: SmartContractVaultStatus.SUCCESSFUL,
           txHash: response.txHash,
           acquire_multiplier: acquireMultiplier,
@@ -1794,39 +1548,27 @@ export class LifecycleService {
           ada_pair_multiplier: finalAdaPairMultiplier,
           vtPrice,
           fdv,
-          fdvTvl:
-            totalContributedValueAda > 0
-              ? +(fdv / totalContributedValueAda).toFixed(2)
-              : 0,
+          fdvTvl: totalContributedValueAda > 0 ? +(fdv / totalContributedValueAda).toFixed(2) : 0,
         });
 
         try {
-          this.eventEmitter.emit("distribution.claim_available", {
+          this.eventEmitter.emit('distribution.claim_available', {
             vaultId: vault.id,
             vaultName: vault.name,
             tokenHolderIds: [
-              ...new Set([
-                ...finalAcquirerClaims.map((c) => c.user_id),
-                ...finalContributorClaims.map((c) => c?.user_id),
-              ]),
+              ...new Set([...finalAcquirerClaims.map(c => c.user_id), ...finalContributorClaims.map(c => c?.user_id)]),
             ],
           });
         } catch (error) {
-          this.logger.error(
-            `Error emitting distribution.claim_available event for vault ${vault.id}:`,
-            error,
-          );
+          this.logger.error(`Error emitting distribution.claim_available event for vault ${vault.id}:`, error);
         }
 
         try {
-          this.eventEmitter.emit("vault.success", {
+          this.eventEmitter.emit('vault.success', {
             vaultId: vault.id,
             vaultName: vault.name,
             tokenHoldersIds: [
-              ...new Set([
-                ...finalAcquirerClaims.map((c) => c.user_id),
-                ...finalContributorClaims.map((c) => c?.user_id),
-              ]),
+              ...new Set([...finalAcquirerClaims.map(c => c.user_id), ...finalContributorClaims.map(c => c?.user_id)]),
             ],
             adaSpent: totalAcquiredAda,
             tokenPercentage: vault.tokens_for_acquires,
@@ -1834,26 +1576,20 @@ export class LifecycleService {
             impliedVaultValue: totalAcquiredAda + totalContributedValueAda,
           });
         } catch (error) {
-          this.logger.error(
-            `Error emitting vault.success event for vault ${vault.id}:`,
-            error,
-          );
+          this.logger.error(`Error emitting vault.success event for vault ${vault.id}:`, error);
         }
       } else {
         this.logger.warn(
           `Vault ${vault.id} does not meet the threshold: ` +
             `Total contributed: ${totalAcquiredAda} ADA, ` +
-            `Required: ${requiredThresholdAda} ADA`,
+            `Required: ${requiredThresholdAda} ADA`
         );
 
         const response = await this.vaultManagingService.updateVaultMetadataTx({
           vault,
           vaultStatus: SmartContractVaultStatus.CANCELLED,
         });
-        await this.claimsService.createCancellationClaims(
-          vault,
-          "threshold_not_met",
-        );
+        await this.claimsService.createCancellationClaims(vault, 'threshold_not_met');
 
         await this.executePhaseTransition({
           vaultId: vault.id,
@@ -1862,39 +1598,27 @@ export class LifecycleService {
           txHash: response.txHash,
           failureReason: VaultFailureReason.ACQUIRE_THRESHOLD_NOT_MET,
           failureDetails: {
-            message: "Required acquisition threshold not met",
+            message: 'Required acquisition threshold not met',
             requiredAda: requiredThresholdAda,
             actualAda: totalAcquiredAda,
           },
         });
 
-        await new Promise((resolve) => setTimeout(resolve, 20000)); // Wait until tx confirms
+        await new Promise(resolve => setTimeout(resolve, 20000)); // Wait until tx confirms
 
         try {
-          this.eventEmitter.emit("vault.failed", {
+          this.eventEmitter.emit('vault.failed', {
             vaultId: vault.id,
             vaultName: vault.name,
-            contributorIds: [
-              ...new Set(
-                contributionTransactions
-                  .map((tx) => tx.user_id)
-                  .filter(Boolean),
-              ),
-            ],
+            contributorIds: [...new Set(contributionTransactions.map(tx => tx.user_id).filter(Boolean))],
           });
-          this.eventEmitter.emit("vault.failed.email", { vault });
+          this.eventEmitter.emit('vault.failed.email', { vault });
         } catch (error) {
-          this.logger.error(
-            `Error emitting vault.failed event for vault ${vault.id}:`,
-            error,
-          );
+          this.logger.error(`Error emitting vault.failed event for vault ${vault.id}:`, error);
         }
       }
     } catch (error) {
-      this.logger.error(
-        `Error executing acquire to governance transition for vault ${vault.id}`,
-        error,
-      );
+      this.logger.error(`Error executing acquire to governance transition for vault ${vault.id}`, error);
     }
   }
 
@@ -1909,22 +1633,20 @@ export class LifecycleService {
    * - No ADA distribution (no acquirers to distribute from)
    * - Contributors receive VT based on their proportional contribution value
    */
-  private async executeContributionDirectToGovernance(
-    vault: Vault,
-  ): Promise<void> {
+  private async executeContributionDirectToGovernance(vault: Vault): Promise<void> {
     try {
       await this.reconcileOnChain(vault);
 
       const freshVault = await this.vaultRepository.findOne({
         where: { id: vault.id },
-        select: ["id", "vault_status"],
+        select: ['id', 'vault_status'],
       });
 
       // Check if vault status has already transitioned (race condition safeguard)
       if (freshVault?.vault_status !== VaultStatus.contribution) {
         this.logger.warn(
           `Vault ${vault.id} status changed to ${freshVault?.vault_status} since initial check. ` +
-            `Skipping duplicate processing.`,
+            `Skipping duplicate processing.`
         );
         return;
       }
@@ -1938,10 +1660,7 @@ export class LifecycleService {
       try {
         await this.taptoolsService.updateAssetPrices([vault.id]);
       } catch (error) {
-        this.logger.error(
-          `Failed to update asset prices for vault ${vault.id}:`,
-          error,
-        );
+        this.logger.error(`Failed to update asset prices for vault ${vault.id}:`, error);
       }
 
       // Step 3: Recalculate and persist vault TVL with updated market prices (includes all asset types for display)
@@ -1954,7 +1673,7 @@ export class LifecycleService {
           origin_type: AssetOriginType.CONTRIBUTED,
           deleted: false,
         },
-        relations: ["transaction"],
+        relations: ['transaction'],
       });
 
       // Calculate total contributed value manually (excluding FEE assets for accurate FDV/distribution)
@@ -1964,8 +1683,7 @@ export class LifecycleService {
       }
 
       // Use raw units for claim calculations (on-chain minting needs decimal-adjusted amounts)
-      const vtSupply =
-        vault.ft_token_supply * 10 ** vault.ft_token_decimals || 0;
+      const vtSupply = vault.ft_token_supply * 10 ** vault.ft_token_decimals || 0;
 
       // Calculate FDV and VT price directly (no LP in 0% acquirer scenario)
       const fdv = totalContributedValueAda; // FDV = TVL when no acquirers (excluding FEE assets)
@@ -1973,7 +1691,7 @@ export class LifecycleService {
 
       this.logger.log(
         `Vault ${vault.id} (0% acquirers): FDV = ${fdv} ADA (from contributed assets, excluding fees), ` +
-          `VT Price = ${vtPrice} ADA, No LP created (no incoming ADA)`,
+          `VT Price = ${vtPrice} ADA, No LP created (no incoming ADA)`
       );
 
       // Get contribution transactions with their assets
@@ -1983,47 +1701,42 @@ export class LifecycleService {
           type: TransactionType.contribute,
           status: TransactionStatus.confirmed,
         },
-        relations: ["user", "assets"],
-        order: { created_at: "ASC" },
+        relations: ['user', 'assets'],
+        order: { created_at: 'ASC' },
       });
 
       // STEP 1: Calculate multipliers using centralized distribution-calculation service
       // This handles policy grouping logic (same price → policy-level, different prices → asset-level)
-      const calculationResult =
-        this.distributionCalculationService.calculateMultipliersFromAssets({
-          assets: allContributedAssets,
-          totalContributedValueAda,
-          vtSupply,
-        });
+      const calculationResult = this.distributionCalculationService.calculateMultipliersFromAssets({
+        assets: allContributedAssets,
+        totalContributedValueAda,
+        vtSupply,
+      });
       let acquireMultiplier = calculationResult.acquireMultiplier;
       let adaDistribution = calculationResult.adaDistribution;
       const multipliersByAssetId = calculationResult.multipliersByAssetId;
 
       this.logger.log(
         `Vault ${vault.id}: Calculated ${acquireMultiplier.length} multiplier entries ` +
-          `for ${allContributedAssets.length} contributed assets`,
+          `for ${allContributedAssets.length} contributed assets`
       );
 
       // STEP 1.5: Check optimal decimals BEFORE creating claims
       // Calculate min/max multipliers for optimal decimal determination
-      const maxMultiplier = Math.max(...acquireMultiplier.map((m) => m[2]), 0);
-      const minMultiplier = Math.min(
-        ...acquireMultiplier.map((m) => m[2]).filter((m) => m > 0),
-        Infinity,
-      );
+      const maxMultiplier = Math.max(...acquireMultiplier.map(m => m[2]), 0);
+      const minMultiplier = Math.min(...acquireMultiplier.map(m => m[2]).filter(m => m > 0), Infinity);
 
       this.logger.log(
         `Vault ${vault.id} multiplier stats: ` +
-          `maxMultiplier=${maxMultiplier}, minMultiplier=${minMultiplier === Infinity ? "N/A" : minMultiplier}, ` +
-          `acquireMultiplier entries=${acquireMultiplier.length}`,
+          `maxMultiplier=${maxMultiplier}, minMultiplier=${minMultiplier === Infinity ? 'N/A' : minMultiplier}, ` +
+          `acquireMultiplier entries=${acquireMultiplier.length}`
       );
 
-      const optimalDecimals =
-        this.distributionCalculationService.calculateOptimalDecimals(
-          vault.ft_token_supply || 1_000_000,
-          minMultiplier === Infinity ? undefined : minMultiplier,
-          undefined, // No LP multiplier in 0% acquirer scenario
-        );
+      const optimalDecimals = this.distributionCalculationService.calculateOptimalDecimals(
+        vault.ft_token_supply || 1_000_000,
+        minMultiplier === Infinity ? undefined : minMultiplier,
+        undefined // No LP multiplier in 0% acquirer scenario
+      );
 
       // Store final values to use for claim creation (may be recalculated if decimals upgraded)
       let finalMultipliersByAssetId = multipliersByAssetId;
@@ -2035,23 +1748,21 @@ export class LifecycleService {
 
         this.logger.log(
           `Upgrading vault ${vault.id} decimals from ${oldDecimals} to ${optimalDecimals} ` +
-            `(multiplier: ${decimalMultiplier}x). Recalculating multipliers with new decimals.`,
+            `(multiplier: ${decimalMultiplier}x). Recalculating multipliers with new decimals.`
         );
 
         vault.ft_token_decimals = optimalDecimals;
         await this.vaultRepository.save(vault);
 
         // Recalculate vtSupply with new decimals
-        const recalculatedVtSupply =
-          vault.ft_token_supply * 10 ** vault.ft_token_decimals;
+        const recalculatedVtSupply = vault.ft_token_supply * 10 ** vault.ft_token_decimals;
 
         // Recalculate multipliers with new decimals
-        const recalculated =
-          this.distributionCalculationService.calculateMultipliersFromAssets({
-            assets: allContributedAssets,
-            totalContributedValueAda,
-            vtSupply: recalculatedVtSupply,
-          });
+        const recalculated = this.distributionCalculationService.calculateMultipliersFromAssets({
+          assets: allContributedAssets,
+          totalContributedValueAda,
+          vtSupply: recalculatedVtSupply,
+        });
 
         // Update to use recalculated values
         acquireMultiplier = recalculated.acquireMultiplier;
@@ -2060,16 +1771,14 @@ export class LifecycleService {
 
         this.logger.log(
           `Recalculated with ${optimalDecimals} decimals: ` +
-            `${acquireMultiplier.length} multipliers (no LP in 0% acquirer scenario)`,
+            `${acquireMultiplier.length} multipliers (no LP in 0% acquirer scenario)`
         );
       } else if (optimalDecimals < vault.ft_token_decimals) {
         this.logger.log(
-          `Keeping vault ${vault.id} decimals at ${vault.ft_token_decimals} (optimal: ${optimalDecimals}, but never downgrade)`,
+          `Keeping vault ${vault.id} decimals at ${vault.ft_token_decimals} (optimal: ${optimalDecimals}, but never downgrade)`
         );
       } else {
-        this.logger.log(
-          `Vault ${vault.id} decimals already optimal at ${vault.ft_token_decimals}`,
-        );
+        this.logger.log(`Vault ${vault.id} decimals already optimal at ${vault.ft_token_decimals}`);
       }
 
       // STEP 2: Create claims directly using pre-calculated multipliers (with finalized decimals)
@@ -2080,14 +1789,10 @@ export class LifecycleService {
         if (!tx.user || !tx.user.id) continue;
 
         // Get assets for this transaction
-        const txAssets = allContributedAssets.filter(
-          (asset) => asset.transaction?.id === tx.id,
-        );
+        const txAssets = allContributedAssets.filter(asset => asset.transaction?.id === tx.id);
 
         if (txAssets.length === 0) {
-          this.logger.warn(
-            `No assets found for contribution transaction ${tx.id}`,
-          );
+          this.logger.warn(`No assets found for contribution transaction ${tx.id}`);
           continue;
         }
 
@@ -2107,9 +1812,7 @@ export class LifecycleService {
         }
 
         if (claimAmount <= 0) {
-          this.logger.warn(
-            `Calculated claim amount is 0 for transaction ${tx.id}`,
-          );
+          this.logger.warn(`Calculated claim amount is 0 for transaction ${tx.id}`);
           continue;
         }
 
@@ -2123,9 +1826,7 @@ export class LifecycleService {
           });
 
           if (claimExists) {
-            this.logger.log(
-              `Claim already exists for contributor transaction ${tx.id}`,
-            );
+            this.logger.log(`Claim already exists for contributor transaction ${tx.id}`);
             continue;
           }
 
@@ -2135,7 +1836,7 @@ export class LifecycleService {
             vault: { id: vault.id },
             type: ClaimType.CONTRIBUTOR,
             amount: String(Math.floor(claimAmount)),
-            lovelace_amount: "0", // No ADA for 0% acquirers case
+            lovelace_amount: '0', // No ADA for 0% acquirers case
             status: ClaimStatus.PENDING,
             transaction: { id: tx.id },
             metadata: {
@@ -2145,10 +1846,7 @@ export class LifecycleService {
 
           contributorClaims.push(claim);
         } catch (error) {
-          this.logger.error(
-            `Failed to create contributor claim for transaction ${tx.id}:`,
-            error,
-          );
+          this.logger.error(`Failed to create contributor claim for transaction ${tx.id}:`, error);
         }
       }
 
@@ -2158,28 +1856,21 @@ export class LifecycleService {
           await this.claimRepository.save(contributorClaims);
           this.logger.log(
             `Saved ${contributorClaims.length} contributor claims for vault ${vault.id} ` +
-              `(amounts pre-calculated using multipliers, no recalculation needed)`,
+              `(amounts pre-calculated using multipliers, no recalculation needed)`
           );
         } catch (error) {
-          this.logger.error(
-            `Failed to save batch of contributor claims for vault ${vault.id}:`,
-            error,
-          );
+          this.logger.error(`Failed to save batch of contributor claims for vault ${vault.id}:`, error);
           throw error;
         }
       } else {
         this.logger.warn(
           `No contributor claims created for vault ${vault.id}. ` +
-            `This may indicate an issue with contribution value calculations.`,
+            `This may indicate an issue with contribution value calculations.`
         );
       }
 
       // STEP 2.5: Validate claim amounts to detect multiplier underflow
-      const validationPassed = await this.validateClaimsBeforeDistribution(
-        vault,
-        contributorClaims,
-        acquireMultiplier,
-      );
+      const validationPassed = await this.validateClaimsBeforeDistribution(vault, contributorClaims, acquireMultiplier);
 
       if (!validationPassed) {
         return; // Vault set to manual mode, exit early
@@ -2196,34 +1887,27 @@ export class LifecycleService {
       });
 
       if (!response.txHash) {
-        this.logger.error(
-          `Failed to get txHash for vault ${vault.id} metadata update transaction`,
-        );
-        throw new Error("Failed to update vault metadata");
+        this.logger.error(`Failed to get txHash for vault ${vault.id} metadata update transaction`);
+        throw new Error('Failed to update vault metadata');
       }
 
       // Recalculate vault totals with fresh prices after successful metadata update
       try {
         await this.taptoolsService.updateMultipleVaultTotals([vault.id]);
       } catch (error) {
-        this.logger.error(
-          `Failed to update vault totals for ${vault.id}:`,
-          error,
-        );
+        this.logger.error(`Failed to update vault totals for ${vault.id}:`, error);
       }
 
       // Submit token metadata PR now that decimals are finalized
       try {
         this.logger.log(
-          `Submitting token metadata PR for vault ${vault.id} with finalized decimals: ${vault.ft_token_decimals}`,
+          `Submitting token metadata PR for vault ${vault.id} with finalized decimals: ${vault.ft_token_decimals}`
         );
-        await this.metadataRegistryApiService.submitVaultTokenMetadata(
-          vault.id,
-        );
+        await this.metadataRegistryApiService.submitVaultTokenMetadata(vault.id);
       } catch (metadataError) {
         this.logger.error(
           `Failed to submit token metadata for vault ${vault.id}: ${metadataError.message}`,
-          metadataError.stack,
+          metadataError.stack
         );
         // Don't fail the transition - PR submission is non-critical
       }
@@ -2232,7 +1916,7 @@ export class LifecycleService {
       await this.executePhaseTransition({
         vaultId: vault.id,
         newStatus: VaultStatus.locked,
-        phaseStartField: "governance_phase_start",
+        phaseStartField: 'governance_phase_start',
         newScStatus: SmartContractVaultStatus.SUCCESSFUL,
         txHash: response.txHash,
         acquire_multiplier: acquireMultiplier,
@@ -2245,7 +1929,7 @@ export class LifecycleService {
 
       this.logger.log(
         `Successfully transitioned vault ${vault.id} directly to governance ` +
-          `(0% acquirers). FDV: ${fdv} ADA, VT Price: ${vtPrice} ADA`,
+          `(0% acquirers). FDV: ${fdv} ADA, VT Price: ${vtPrice} ADA`
       );
 
       // Emit events
@@ -2256,20 +1940,18 @@ export class LifecycleService {
             vault: { id: vault.id },
             type: ClaimType.CONTRIBUTOR,
           },
-          select: ["user_id"],
+          select: ['user_id'],
         });
 
-        const tokenHolderIds = [
-          ...new Set(savedClaims.map((c) => c.user_id).filter(Boolean)),
-        ];
+        const tokenHolderIds = [...new Set(savedClaims.map(c => c.user_id).filter(Boolean))];
 
-        this.eventEmitter.emit("distribution.claim_available", {
+        this.eventEmitter.emit('distribution.claim_available', {
           vaultId: vault.id,
           vaultName: vault.name,
           tokenHolderIds,
         });
 
-        this.eventEmitter.emit("vault.success", {
+        this.eventEmitter.emit('vault.success', {
           vaultId: vault.id,
           vaultName: vault.name,
           tokenHoldersIds: tokenHolderIds,
@@ -2279,16 +1961,10 @@ export class LifecycleService {
           impliedVaultValue: totalContributedValueAda, // FDV = TVL
         });
       } catch (error) {
-        this.logger.error(
-          `Error emitting events for vault ${vault.id}:`,
-          error,
-        );
+        this.logger.error(`Error emitting events for vault ${vault.id}:`, error);
       }
     } catch (error) {
-      this.logger.error(
-        `Error in direct contribution to governance for vault ${vault.id}:`,
-        error,
-      );
+      this.logger.error(`Error in direct contribution to governance for vault ${vault.id}:`, error);
       throw error;
     }
   }
@@ -2304,42 +1980,33 @@ export class LifecycleService {
     // Find vaults in expansion phase whose expansion duration has expired
     const durationExpiredVaults: Pick<
       Vault,
-      | "id"
-      | "vault_status"
-      | "expansion_phase_start"
-      | "vt_price"
-      | "ft_token_decimals"
+      'id' | 'vault_status' | 'expansion_phase_start' | 'vt_price' | 'ft_token_decimals'
     >[] = await this.vaultRepository
-      .createQueryBuilder("vault")
-      .where("vault.vault_status = :status", { status: VaultStatus.expansion })
-      .andWhere("vault.expansion_phase_start IS NOT NULL")
-      .andWhere("vault.expansion_duration IS NOT NULL")
-      .andWhere(
-        `vault.expansion_phase_start + (vault.expansion_duration * interval '1 millisecond') <= :now`,
-        { now },
-      )
+      .createQueryBuilder('vault')
+      .where('vault.vault_status = :status', { status: VaultStatus.expansion })
+      .andWhere('vault.expansion_phase_start IS NOT NULL')
+      .andWhere('vault.expansion_duration IS NOT NULL')
+      .andWhere(`vault.expansion_phase_start + (vault.expansion_duration * interval '1 millisecond') <= :now`, { now })
       // Expansion is Cardano-only for now — never run against EVM vaults.
       .andWhere(`(vault.chain_type IS NULL OR vault.chain_type <> :evmChain)`, {
         evmChain: ChainType.robinhood,
       })
-      .andWhere("vault.id NOT IN (:...processingIds)", {
+      .andWhere('vault.id NOT IN (:...processingIds)', {
         processingIds:
-          this.processingVaults.size > 0
-            ? Array.from(this.processingVaults)
-            : ["00000000-0000-0000-0000-000000000000"],
+          this.processingVaults.size > 0 ? Array.from(this.processingVaults) : ['00000000-0000-0000-0000-000000000000'],
       })
       .select([
-        "vault.id",
-        "vault.vault_status",
-        "vault.expansion_phase_start",
-        "vault.vt_price",
-        "vault.ft_token_decimals",
+        'vault.id',
+        'vault.vault_status',
+        'vault.expansion_phase_start',
+        'vault.vt_price',
+        'vault.ft_token_decimals',
       ])
       .getMany();
 
     if (durationExpiredVaults.length > 0) {
       this.logger.log(
-        `Found ${durationExpiredVaults.length} vault(s) with expired expansion phase: ${durationExpiredVaults.map((v) => v.id).join(", ")}`,
+        `Found ${durationExpiredVaults.length} vault(s) with expired expansion phase: ${durationExpiredVaults.map(v => v.id).join(', ')}`
       );
     }
 
@@ -2349,14 +2016,7 @@ export class LifecycleService {
     // Combine both sets, removing duplicates
     const expansionVaultsMap = new Map<
       string,
-      Pick<
-        Vault,
-        | "id"
-        | "vault_status"
-        | "expansion_phase_start"
-        | "vt_price"
-        | "ft_token_decimals"
-      >
+      Pick<Vault, 'id' | 'vault_status' | 'expansion_phase_start' | 'vt_price' | 'ft_token_decimals'>
     >();
     for (const vault of [...durationExpiredVaults, ...assetMaxReachedVaults]) {
       expansionVaultsMap.set(vault.id, vault);
@@ -2376,7 +2036,7 @@ export class LifecycleService {
       } catch (error) {
         this.logger.error(
           `Failed to process expansion->locked transition for vault ${vault.id}: ${error.message}`,
-          error.stack,
+          error.stack
         );
       } finally {
         this.processingVaults.delete(vault.id);
@@ -2389,41 +2049,21 @@ export class LifecycleService {
    * Queries expansion proposals to check if currentAssetCount >= assetMax
    */
   private async findExpansionVaultsAtAssetMax(): Promise<
-    Pick<
-      Vault,
-      | "id"
-      | "vault_status"
-      | "expansion_phase_start"
-      | "vt_price"
-      | "ft_token_decimals"
-    >[]
+    Pick<Vault, 'id' | 'vault_status' | 'expansion_phase_start' | 'vt_price' | 'ft_token_decimals'>[]
   > {
     // Find all expansion vaults not already being processed (Cardano only)
     const expansionVaults: Pick<
       Vault,
-      | "id"
-      | "vault_status"
-      | "expansion_phase_start"
-      | "vt_price"
-      | "ft_token_decimals"
+      'id' | 'vault_status' | 'expansion_phase_start' | 'vt_price' | 'ft_token_decimals'
     >[] = await this.vaultRepository.find({
       where: {
         vault_status: VaultStatus.expansion,
         chain_type: Not(ChainType.robinhood),
       },
-      select: [
-        "id",
-        "vault_status",
-        "expansion_phase_start",
-        "vt_price",
-        "ft_token_decimals",
-      ],
+      select: ['id', 'vault_status', 'expansion_phase_start', 'vt_price', 'ft_token_decimals'],
     });
 
-    const vaultsAtMax: Pick<
-      Vault,
-      "id" | "vault_status" | "expansion_phase_start"
-    >[] = [];
+    const vaultsAtMax: Pick<Vault, 'id' | 'vault_status' | 'expansion_phase_start'>[] = [];
 
     for (const vault of expansionVaults) {
       if (this.processingVaults.has(vault.id)) {
@@ -2437,7 +2077,7 @@ export class LifecycleService {
           proposalType: ProposalType.EXPANSION,
           status: ProposalStatus.EXECUTED,
         },
-        order: { executionDate: "DESC" },
+        order: { executionDate: 'DESC' },
       });
 
       if (!expansionProposal?.metadata?.expansion) {
@@ -2455,7 +2095,7 @@ export class LifecycleService {
       const currentAssetCount = expansionConfig.currentAssetCount || 0;
       if (currentAssetCount >= expansionConfig.assetMax) {
         this.logger.log(
-          `Vault ${vault.id} reached expansion asset max: ${currentAssetCount}/${expansionConfig.assetMax}`,
+          `Vault ${vault.id} reached expansion asset max: ${currentAssetCount}/${expansionConfig.assetMax}`
         );
         vaultsAtMax.push(vault);
       }
@@ -2475,50 +2115,37 @@ export class LifecycleService {
     // Find vaults in acquire_expansion phase with active acquire expansion proposals whose duration has expired
     const durationExpiredVaults: Pick<
       Vault,
-      | "id"
-      | "vault_status"
-      | "expansion_phase_start"
-      | "vt_price"
-      | "ft_token_decimals"
-      | "ft_token_supply"
+      'id' | 'vault_status' | 'expansion_phase_start' | 'vt_price' | 'ft_token_decimals' | 'ft_token_supply'
     >[] = await this.vaultRepository
-      .createQueryBuilder("vault")
-      .where("vault.vault_status = :status", {
-        status: VaultStatus.acquire_expansion,
-      })
-      .andWhere("vault.expansion_phase_start IS NOT NULL")
-      .andWhere("vault.expansion_duration IS NOT NULL")
-      .andWhere(
-        `vault.expansion_phase_start + (vault.expansion_duration * interval '1 millisecond') <= :now`,
-        { now },
-      )
+      .createQueryBuilder('vault')
+      .where('vault.vault_status = :status', { status: VaultStatus.acquire_expansion })
+      .andWhere('vault.expansion_phase_start IS NOT NULL')
+      .andWhere('vault.expansion_duration IS NOT NULL')
+      .andWhere(`vault.expansion_phase_start + (vault.expansion_duration * interval '1 millisecond') <= :now`, { now })
       // Acquire expansion is Cardano-only for now — never run against EVM vaults.
       .andWhere(`(vault.chain_type IS NULL OR vault.chain_type <> :evmChain)`, {
         evmChain: ChainType.robinhood,
       })
-      .andWhere("vault.id NOT IN (:...processingIds)", {
+      .andWhere('vault.id NOT IN (:...processingIds)', {
         processingIds:
-          this.processingVaults.size > 0
-            ? Array.from(this.processingVaults)
-            : ["00000000-0000-0000-0000-000000000000"],
+          this.processingVaults.size > 0 ? Array.from(this.processingVaults) : ['00000000-0000-0000-0000-000000000000'],
       })
       .select([
-        "vault.id",
-        "vault.vault_status",
-        "vault.expansion_phase_start",
-        "vault.vt_price",
-        "vault.ft_token_decimals",
-        "vault.ft_token_supply",
+        'vault.id',
+        'vault.vault_status',
+        'vault.expansion_phase_start',
+        'vault.vt_price',
+        'vault.ft_token_decimals',
+        'vault.ft_token_supply',
       ])
       .getMany();
 
     // Filter for acquire expansion proposals only
-    const acquireExpansionDurationExpired =
-      await this.filterVaultsWithAcquireExpansion(durationExpiredVaults);
+    const acquireExpansionDurationExpired = await this.filterVaultsWithAcquireExpansion(durationExpiredVaults);
 
     if (acquireExpansionDurationExpired.length > 0) {
       this.logger.log(
-        `Found ${acquireExpansionDurationExpired.length} vault(s) with expired acquire expansion phase: ${acquireExpansionDurationExpired.map((v) => v.id).join(", ")}`,
+        `Found ${acquireExpansionDurationExpired.length} vault(s) with expired acquire expansion phase: ${acquireExpansionDurationExpired.map(v => v.id).join(', ')}`
       );
     }
 
@@ -2530,23 +2157,13 @@ export class LifecycleService {
       string,
       Pick<
         Vault,
-        | "id"
-        | "vault_status"
-        | "expansion_phase_start"
-        | "vt_price"
-        | "ft_token_decimals"
-        | "ft_token_supply"
+        'id' | 'vault_status' | 'expansion_phase_start' | 'vt_price' | 'ft_token_decimals' | 'ft_token_supply'
       >
     >();
-    for (const vault of [
-      ...acquireExpansionDurationExpired,
-      ...adaMaxReachedVaults,
-    ]) {
+    for (const vault of [...acquireExpansionDurationExpired, ...adaMaxReachedVaults]) {
       acquireExpansionVaultsMap.set(vault.id, vault);
     }
-    const acquireExpansionVaults = Array.from(
-      acquireExpansionVaultsMap.values(),
-    );
+    const acquireExpansionVaults = Array.from(acquireExpansionVaultsMap.values());
 
     for (const vault of acquireExpansionVaults) {
       // Skip if vault is already being processed
@@ -2557,13 +2174,11 @@ export class LifecycleService {
       this.processingVaults.add(vault.id);
 
       try {
-        await this.expansionService.executeAcquireExpansionToLockedTransition(
-          vault,
-        );
+        await this.expansionService.executeAcquireExpansionToLockedTransition(vault);
       } catch (error) {
         this.logger.error(
           `Failed to process acquire expansion->locked transition for vault ${vault.id}: ${error.message}`,
-          error.stack,
+          error.stack
         );
       } finally {
         this.processingVaults.delete(vault.id);
@@ -2577,22 +2192,12 @@ export class LifecycleService {
   private async filterVaultsWithAcquireExpansion(
     vaults: Pick<
       Vault,
-      | "id"
-      | "vault_status"
-      | "expansion_phase_start"
-      | "vt_price"
-      | "ft_token_decimals"
-      | "ft_token_supply"
-    >[],
+      'id' | 'vault_status' | 'expansion_phase_start' | 'vt_price' | 'ft_token_decimals' | 'ft_token_supply'
+    >[]
   ): Promise<
     Pick<
       Vault,
-      | "id"
-      | "vault_status"
-      | "expansion_phase_start"
-      | "vt_price"
-      | "ft_token_decimals"
-      | "ft_token_supply"
+      'id' | 'vault_status' | 'expansion_phase_start' | 'vt_price' | 'ft_token_decimals' | 'ft_token_supply'
     >[]
   > {
     const acquireExpansionVaults: typeof vaults = [];
@@ -2609,7 +2214,7 @@ export class LifecycleService {
           proposalType: ProposalType.ACQUIRE_EXPANSION,
           status: ProposalStatus.EXECUTED,
         },
-        order: { executionDate: "DESC" },
+        order: { executionDate: 'DESC' },
       });
 
       if (acquireExpansionProposal) {
@@ -2644,39 +2249,27 @@ export class LifecycleService {
     },
     cycleId: bigint,
     nativeCollected: bigint,
-    openedAt: bigint,
+    openedAt: bigint
   ): Promise<void> {
     const proposal = await this.proposalRepository.findOne({
-      where: {
-        vaultId: vault.id,
-        proposalType: ProposalType.ACQUIRE_EXPANSION,
-        status: ProposalStatus.EXECUTED,
-      },
-      order: { executionDate: "DESC" },
+      where: { vaultId: vault.id, proposalType: ProposalType.ACQUIRE_EXPANSION, status: ProposalStatus.EXECUTED },
+      order: { executionDate: 'DESC' },
     });
     const cfg = proposal?.metadata?.acquireExpansion;
     if (!cfg) return;
 
     // The form stores the ETH maximum × 1e6 (the lovelace scale), so × 1e12 gives wei.
-    const ethMaxWei =
-      !cfg.noMax && cfg.maxAda
-        ? BigInt(Math.round(Number(cfg.maxAda))) * 10n ** 12n
-        : null;
-    const vtPerEth =
-      cfg.priceType === "limit" ? Number(cfg.limitPrice) || 0 : 0;
+    const ethMaxWei = !cfg.noMax && cfg.maxAda ? BigInt(Math.round(Number(cfg.maxAda))) * 10n ** 12n : null;
+    const vtPerEth = cfg.priceType === 'limit' ? Number(cfg.limitPrice) || 0 : 0;
     let vtCapMaxWei: bigint | null = null;
-    if (
-      isV13Version(vault.evm_protocol_version) &&
-      vtPerEth > 0 &&
-      vault.contract_address
-    ) {
+    if (isV13Version(vault.evm_protocol_version) && vtPerEth > 0 && vault.contract_address) {
       const view = toV13CycleView(
         (await this.evmContractReader.publicClient.readContract({
           address: vault.contract_address as `0x${string}`,
           abi: VAULT_V13_ABI,
-          functionName: "cycleV13",
+          functionName: 'cycleV13',
           args: [cycleId],
-        })) as readonly unknown[],
+        })) as readonly unknown[]
       );
       // ETH the whole cycle can take under its VT cap (nothing used yet).
       vtCapMaxWei = acquireExpansionCapacity({
@@ -2693,89 +2286,52 @@ export class LifecycleService {
           ? ethMaxWei
           : vtCapMaxWei
         : (ethMaxWei ?? vtCapMaxWei);
-    if (maxWei === null || !acquireExpansionIsFull(nativeCollected, maxWei))
-      return;
+    if (maxWei === null || !acquireExpansionIsFull(nativeCollected, maxWei)) return;
 
     // Ending early is only safe where the on-chain acquire window can be closed before the
     // snapshot (see handleEvmContributionToSnapshotReady). Vaults without `closeAcquireWindow`
     // keep their full duration: a cancel after the snapshot would otherwise keep its VT.
     if (!vault.contract_address) return;
-    if (
-      !(await this.evmCycleCloseService.supportsCloseAcquireWindow(
-        vault.contract_address as `0x${string}`,
-      ))
-    )
-      return;
+    if (!(await this.evmCycleCloseService.supportsCloseAcquireWindow(vault.contract_address as `0x${string}`))) return;
 
     const start = new Date(vault.expansion_phase_start as Date).getTime();
     const currentEnd = start + Number(vault.expansion_duration ?? 0);
-    const lastDeadline = await latestOutstandingAcquireDeadline(
-      this.dataSource.getRepository(Transaction),
-      vault.id,
-    );
+    const lastDeadline = await latestOutstandingAcquireDeadline(this.dataSource.getRepository(Transaction), vault.id);
     // V13 refuses to close an expansion before 24 h after it opened (ExpansionWindowTooShort).
     const earliestClose = v13ExpansionEarliestClose(vault, true, openedAt);
     const closeAt =
-      Math.max(
-        Date.now(),
-        (lastDeadline ?? 0) * 1000,
-        earliestClose !== null ? Number(earliestClose) * 1000 : 0,
-      ) + EVM_EARLY_CLOSE_MARGIN_MS;
+      Math.max(Date.now(), (lastDeadline ?? 0) * 1000, earliestClose !== null ? Number(earliestClose) * 1000 : 0) +
+      EVM_EARLY_CLOSE_MARGIN_MS;
     if (closeAt >= currentEnd) return;
 
-    await this.vaultRepository.update(
-      { id: vault.id },
-      { expansion_duration: closeAt - start },
-    );
+    await this.vaultRepository.update({ id: vault.id }, { expansion_duration: closeAt - start });
     this.logger.log(
       `EVM acquire expansion reached its maximum: vault=${vault.id} collected=${nativeCollected} max=${maxWei} wei — ` +
-        `window now ends ${new Date(closeAt).toISOString()} (was ${new Date(currentEnd).toISOString()})`,
+        `window now ends ${new Date(closeAt).toISOString()} (was ${new Date(currentEnd).toISOString()})`
     );
   }
 
   private async findAcquireExpansionVaultsAtAdaMax(): Promise<
     Pick<
       Vault,
-      | "id"
-      | "vault_status"
-      | "expansion_phase_start"
-      | "vt_price"
-      | "ft_token_decimals"
-      | "ft_token_supply"
+      'id' | 'vault_status' | 'expansion_phase_start' | 'vt_price' | 'ft_token_decimals' | 'ft_token_supply'
     >[]
   > {
     // Find all acquire_expansion vaults not already being processed (Cardano only)
     const expansionVaults: Pick<
       Vault,
-      | "id"
-      | "vault_status"
-      | "expansion_phase_start"
-      | "vt_price"
-      | "ft_token_decimals"
-      | "ft_token_supply"
+      'id' | 'vault_status' | 'expansion_phase_start' | 'vt_price' | 'ft_token_decimals' | 'ft_token_supply'
     >[] = await this.vaultRepository.find({
       where: {
         vault_status: VaultStatus.acquire_expansion,
         chain_type: Not(ChainType.robinhood),
       },
-      select: [
-        "id",
-        "vault_status",
-        "expansion_phase_start",
-        "vt_price",
-        "ft_token_decimals",
-        "ft_token_supply",
-      ],
+      select: ['id', 'vault_status', 'expansion_phase_start', 'vt_price', 'ft_token_decimals', 'ft_token_supply'],
     });
 
     const vaultsAtMax: Pick<
       Vault,
-      | "id"
-      | "vault_status"
-      | "expansion_phase_start"
-      | "vt_price"
-      | "ft_token_decimals"
-      | "ft_token_supply"
+      'id' | 'vault_status' | 'expansion_phase_start' | 'vt_price' | 'ft_token_decimals' | 'ft_token_supply'
     >[] = [];
 
     for (const vault of expansionVaults) {
@@ -2790,15 +2346,14 @@ export class LifecycleService {
           proposalType: ProposalType.ACQUIRE_EXPANSION,
           status: ProposalStatus.EXECUTED,
         },
-        order: { executionDate: "DESC" },
+        order: { executionDate: 'DESC' },
       });
 
       if (!acquireExpansionProposal?.metadata?.acquireExpansion) {
         continue;
       }
 
-      const expansionConfig =
-        acquireExpansionProposal.metadata.acquireExpansion;
+      const expansionConfig = acquireExpansionProposal.metadata.acquireExpansion;
 
       // Skip if no max configured
       if (expansionConfig.noMax || !expansionConfig.maxAda) {
@@ -2809,7 +2364,7 @@ export class LifecycleService {
       const currentAdaRaised = expansionConfig.currentAdaRaised || 0;
       if (currentAdaRaised >= expansionConfig.maxAda) {
         this.logger.log(
-          `Vault ${vault.id} reached acquire expansion ADA max: ${currentAdaRaised}/${expansionConfig.maxAda} lovelace`,
+          `Vault ${vault.id} reached acquire expansion ADA max: ${currentAdaRaised}/${expansionConfig.maxAda} lovelace`
         );
         vaultsAtMax.push(vault);
       }
@@ -2828,55 +2383,43 @@ export class LifecycleService {
   private async handlePublishedToAcquire(): Promise<void> {
     // Immediate-start acquire-only vaults (uponAssetWindowClosing = go straight to acquire)
     const immediateStartVaults = await this.vaultRepository
-      .createQueryBuilder("vault")
-      .leftJoin("transactions", "tx", "tx.vault_id = vault.id")
-      .where("vault.vault_status = :status", { status: VaultStatus.published })
-      .andWhere("vault.contract_address IS NOT NULL")
-      .andWhere("vault.is_acquire_only = :isAcquireOnly", {
-        isAcquireOnly: true,
-      })
+      .createQueryBuilder('vault')
+      .leftJoin('transactions', 'tx', 'tx.vault_id = vault.id')
+      .where('vault.vault_status = :status', { status: VaultStatus.published })
+      .andWhere('vault.contract_address IS NOT NULL')
+      .andWhere('vault.is_acquire_only = :isAcquireOnly', { isAcquireOnly: true })
       // Acquire-only Cardano path; EVM handled by handleEvmAcquireToLocked.
       .andWhere(`(vault.chain_type IS NULL OR vault.chain_type <> :evmChain)`, {
         evmChain: ChainType.robinhood,
       })
-      .andWhere("vault.acquire_open_window_type = :type", {
-        type: InvestmentWindowType.uponAssetWindowClosing,
-      })
-      .andWhere("tx.type = :txType", { txType: TransactionType.createVault })
-      .andWhere("tx.status = :txStatus", {
-        txStatus: TransactionStatus.confirmed,
-      })
+      .andWhere('vault.acquire_open_window_type = :type', { type: InvestmentWindowType.uponAssetWindowClosing })
+      .andWhere('tx.type = :txType', { txType: TransactionType.createVault })
+      .andWhere('tx.status = :txStatus', { txStatus: TransactionStatus.confirmed })
       .getMany();
 
     for (const vault of immediateStartVaults) {
       await this.executePhaseTransition({
         vaultId: vault.id,
         newStatus: VaultStatus.acquire,
-        phaseStartField: "acquire_phase_start",
+        phaseStartField: 'acquire_phase_start',
         newScStatus: SmartContractVaultStatus.OPEN,
       });
     }
 
     // Custom-start acquire-only vaults
     const customStartVaults = await this.vaultRepository
-      .createQueryBuilder("vault")
-      .leftJoin("transactions", "tx", "tx.vault_id = vault.id")
-      .where("vault.vault_status = :status", { status: VaultStatus.published })
-      .andWhere("vault.contract_address IS NOT NULL")
-      .andWhere("vault.is_acquire_only = :isAcquireOnly", {
-        isAcquireOnly: true,
-      })
+      .createQueryBuilder('vault')
+      .leftJoin('transactions', 'tx', 'tx.vault_id = vault.id')
+      .where('vault.vault_status = :status', { status: VaultStatus.published })
+      .andWhere('vault.contract_address IS NOT NULL')
+      .andWhere('vault.is_acquire_only = :isAcquireOnly', { isAcquireOnly: true })
       .andWhere(`(vault.chain_type IS NULL OR vault.chain_type <> :evmChain)`, {
         evmChain: ChainType.robinhood,
       })
-      .andWhere("vault.acquire_open_window_type = :type", {
-        type: InvestmentWindowType.custom,
-      })
-      .andWhere("vault.acquire_open_window_time IS NOT NULL")
-      .andWhere("tx.type = :txType", { txType: TransactionType.createVault })
-      .andWhere("tx.status = :txStatus", {
-        txStatus: TransactionStatus.confirmed,
-      })
+      .andWhere('vault.acquire_open_window_type = :type', { type: InvestmentWindowType.custom })
+      .andWhere('vault.acquire_open_window_time IS NOT NULL')
+      .andWhere('tx.type = :txType', { txType: TransactionType.createVault })
+      .andWhere('tx.status = :txStatus', { txStatus: TransactionStatus.confirmed })
       .getMany();
 
     const now = new Date();
@@ -2886,7 +2429,7 @@ export class LifecycleService {
         await this.executePhaseTransition({
           vaultId: vault.id,
           newStatus: VaultStatus.acquire,
-          phaseStartField: "acquire_phase_start",
+          phaseStartField: 'acquire_phase_start',
           newScStatus: SmartContractVaultStatus.OPEN,
         });
       }
@@ -2909,36 +2452,26 @@ export class LifecycleService {
     const now = new Date();
 
     const acquireOnlyVaults = await this.vaultRepository
-      .createQueryBuilder("vault")
-      .where("vault.vault_status = :status", { status: VaultStatus.acquire })
-      .andWhere("vault.is_acquire_only = :isAcquireOnly", {
-        isAcquireOnly: true,
-      })
-      .andWhere("vault.acquire_phase_start IS NOT NULL")
-      .andWhere("vault.acquire_window_duration IS NOT NULL")
+      .createQueryBuilder('vault')
+      .where('vault.vault_status = :status', { status: VaultStatus.acquire })
+      .andWhere('vault.is_acquire_only = :isAcquireOnly', { isAcquireOnly: true })
+      .andWhere('vault.acquire_phase_start IS NOT NULL')
+      .andWhere('vault.acquire_window_duration IS NOT NULL')
       // EVM acquire-only vaults use handleEvmAcquireToLocked / airdrop cron.
       .andWhere(`(vault.chain_type IS NULL OR vault.chain_type <> :evmChain)`, {
         evmChain: ChainType.robinhood,
       })
-      .andWhere(
-        `vault.acquire_phase_start + (vault.acquire_window_duration * interval '1 millisecond') <= :now`,
-        {
-          now,
-        },
-      )
-      .andWhere("vault.id NOT IN (:...processingIds)", {
-        processingIds:
-          this.processingVaults.size > 0
-            ? Array.from(this.processingVaults)
-            : ["00000000-0000-0000-0000-000000000000"],
+      .andWhere(`vault.acquire_phase_start + (vault.acquire_window_duration * interval '1 millisecond') <= :now`, {
+        now,
       })
-      .andWhere(
-        "(vault.manual_distribution_mode IS NULL OR vault.manual_distribution_mode = :manualDist)",
-        {
-          manualDist: false,
-        },
-      )
-      .leftJoinAndSelect("vault.owner", "owner")
+      .andWhere('vault.id NOT IN (:...processingIds)', {
+        processingIds:
+          this.processingVaults.size > 0 ? Array.from(this.processingVaults) : ['00000000-0000-0000-0000-000000000000'],
+      })
+      .andWhere('(vault.manual_distribution_mode IS NULL OR vault.manual_distribution_mode = :manualDist)', {
+        manualDist: false,
+      })
+      .leftJoinAndSelect('vault.owner', 'owner')
       .getMany();
 
     for (const vault of acquireOnlyVaults) {
@@ -2952,7 +2485,7 @@ export class LifecycleService {
 
       if (failedTransactionsCount >= this.MAX_FAILED_ATTEMPTS) {
         this.logger.warn(
-          `Skipping acquire-only vault ${vault.id} - exceeded max failed attempts (${failedTransactionsCount}/${this.MAX_FAILED_ATTEMPTS})`,
+          `Skipping acquire-only vault ${vault.id} - exceeded max failed attempts (${failedTransactionsCount}/${this.MAX_FAILED_ATTEMPTS})`
         );
         continue;
       }
@@ -2987,8 +2520,8 @@ export class LifecycleService {
           type: TransactionType.acquire,
           status: TransactionStatus.confirmed,
         },
-        relations: ["user"],
-        order: { created_at: "ASC" },
+        relations: ['user'],
+        order: { created_at: 'ASC' },
       });
 
       let totalAcquiredAda = 0;
@@ -3003,10 +2536,7 @@ export class LifecycleService {
         userAcquiredAdaMap[tx.user_id] += tx.amount || 0;
       }
 
-      await this.vaultRepository.update(
-        { id: vault.id },
-        { total_acquired_value_ada: totalAcquiredAda },
-      );
+      await this.vaultRepository.update({ id: vault.id }, { total_acquired_value_ada: totalAcquiredAda });
 
       // Check threshold based on whether min_acquire_threshold is set
       const minThresholdLovelace = vault.min_acquire_threshold ?? null;
@@ -3023,61 +2553,49 @@ export class LifecycleService {
 
       this.logger.log(
         `Acquire-only vault ${vault.id}: acquired ${totalAcquiredLovelace} lovelace (${totalAcquiredAda} ADA), ` +
-          `threshold: ${minThresholdLovelace !== null ? `${minThresholdLovelace} lovelace` : "none (any amount)"}, ` +
-          `meets threshold: ${meetsThreshold}`,
+          `threshold: ${minThresholdLovelace !== null ? `${minThresholdLovelace} lovelace` : 'none (any amount)'}, ` +
+          `meets threshold: ${meetsThreshold}`
       );
 
       if (meetsThreshold) {
-        const vtSupply =
-          vault.ft_token_supply * 10 ** vault.ft_token_decimals || 0;
+        const vtSupply = vault.ft_token_supply * 10 ** vault.ft_token_decimals || 0;
         const LP_PERCENT = vault.liquidity_pool_contribution * 0.01;
         const hasLpConfigured = vault.liquidity_pool_contribution > 0;
 
         // Calculate LP amounts (assetsOfferedPercent=1 because 100% tokens go to acquirers, no contributors)
-        const {
-          lpAdaAmount,
-          lpVtAmount,
-          adjustedVtLpAmount,
-          adaPairMultiplier,
-        } = this.distributionCalculationService.calculateLpTokens({
-          vtSupply,
-          totalAcquiredAda,
-          totalContributedValueAda: 0,
-          assetsOfferedPercent: 1,
-          lpPercent: LP_PERCENT,
-        });
+        const { lpAdaAmount, lpVtAmount, adjustedVtLpAmount, adaPairMultiplier } =
+          this.distributionCalculationService.calculateLpTokens({
+            vtSupply,
+            totalAcquiredAda,
+            totalContributedValueAda: 0,
+            assetsOfferedPercent: 1,
+            lpPercent: LP_PERCENT,
+          });
 
         const lpAdaInLovelace = Math.floor(lpAdaAmount * 1_000_000);
-        const minLpLiquidity =
-          this.systemSettingsService.lpRecommendedMinLiquidity;
+        const minLpLiquidity = this.systemSettingsService.lpRecommendedMinLiquidity;
 
         if (hasLpConfigured && lpAdaInLovelace < minLpLiquidity) {
           this.logger.error(
             `Acquire-only vault ${vault.id} FAILED: LP configured but insufficient liquidity. ` +
               `LP ADA: ${lpAdaAmount} ADA (${lpAdaInLovelace} lovelace) is below ` +
-              `required minimum ${minLpLiquidity / 1_000_000} ADA (${minLpLiquidity} lovelace).`,
+              `required minimum ${minLpLiquidity / 1_000_000} ADA (${minLpLiquidity} lovelace).`
           );
 
-          const cancellationResponse =
-            await this.vaultManagingService.updateVaultMetadataTx({
-              vault,
-              acquireMultiplier: [],
-              adaDistribution: [],
-              adaPairMultiplier: 0,
-              vaultStatus: SmartContractVaultStatus.CANCELLED,
-            });
+          const cancellationResponse = await this.vaultManagingService.updateVaultMetadataTx({
+            vault,
+            acquireMultiplier: [],
+            adaDistribution: [],
+            adaPairMultiplier: 0,
+            vaultStatus: SmartContractVaultStatus.CANCELLED,
+          });
 
           if (!cancellationResponse.txHash) {
-            this.logger.error(
-              `Failed to get txHash for vault ${vault.id} cancellation transaction`,
-            );
+            this.logger.error(`Failed to get txHash for vault ${vault.id} cancellation transaction`);
             return;
           }
 
-          await this.claimsService.createCancellationClaims(
-            vault,
-            "insufficient_lp_liquidity",
-          );
+          await this.claimsService.createCancellationClaims(vault, 'insufficient_lp_liquidity');
           await this.executePhaseTransition({
             vaultId: vault.id,
             newStatus: VaultStatus.failed,
@@ -3093,7 +2611,7 @@ export class LifecycleService {
             },
           });
 
-          this.eventEmitter.emit("vault.failed", {
+          this.eventEmitter.emit('vault.failed', {
             vaultId: vault.id,
             vaultName: vault.name,
             reason: VaultFailureReason.INSUFFICIENT_LP_LIQUIDITY,
@@ -3114,9 +2632,7 @@ export class LifecycleService {
               amount: String(adjustedVtLpAmount),
               lovelace_amount: String(lpAdaInLovelace),
             });
-            this.logger.log(
-              `Updated existing LP claim: ${adjustedVtLpAmount} VT, ${lpAdaAmount} ADA`,
-            );
+            this.logger.log(`Updated existing LP claim: ${adjustedVtLpAmount} VT, ${lpAdaAmount} ADA`);
           } else {
             await this.claimRepository.save({
               vault: { id: vault.id },
@@ -3125,28 +2641,19 @@ export class LifecycleService {
               status: ClaimStatus.AVAILABLE,
               lovelace_amount: String(lpAdaInLovelace),
             });
-            this.logger.log(
-              `Created LP claim: ${adjustedVtLpAmount} VT, ${lpAdaAmount} ADA`,
-            );
+            this.logger.log(`Created LP claim: ${adjustedVtLpAmount} VT, ${lpAdaAmount} ADA`);
           }
         }
 
         // Calculate ONE multiplier for the entire vault, excluding LP VT from supply
         // Multiplier = (vtSupply - lpVtAmount) / ADA acquired (in lovelace)
         const totalAcquiredLovelace = totalAcquiredAda * 1_000_000;
-        const distributableVtSupply =
-          vtSupply - (hasLpConfigured ? lpVtAmount : 0);
+        const distributableVtSupply = vtSupply - (hasLpConfigured ? lpVtAmount : 0);
         const vaultMultiplier =
-          totalAcquiredLovelace > 0
-            ? Math.floor(distributableVtSupply / totalAcquiredLovelace)
-            : 0;
+          totalAcquiredLovelace > 0 ? Math.floor(distributableVtSupply / totalAcquiredLovelace) : 0;
 
         // Handle multiplier underflow: increase decimals and skip this cycle
-        if (
-          vaultMultiplier === 0 &&
-          totalAcquiredLovelace > 0 &&
-          distributableVtSupply > 0
-        ) {
+        if (vaultMultiplier === 0 && totalAcquiredLovelace > 0 && distributableVtSupply > 0) {
           // Calculate additional decimals needed: ensure multiplier >= 1
           // We need: (distributableVtSupply * 10^n) / totalAcquiredLovelace >= 1
           // So: n >= log10(totalAcquiredLovelace / distributableVtSupply)
@@ -3157,7 +2664,7 @@ export class LifecycleService {
           this.logger.warn(
             `Acquire-only vault ${vault.id}: multiplier would be 0. ` +
               `Increasing decimals from ${vault.ft_token_decimals} to ${newDecimals} ` +
-              `(+${additionalDecimals} decimals). Deleting existing claims and skipping this cycle.`,
+              `(+${additionalDecimals} decimals). Deleting existing claims and skipping this cycle.`
           );
 
           // Delete any existing claims so next cycle can create them fresh with correct amounts
@@ -3167,10 +2674,7 @@ export class LifecycleService {
           });
 
           // Update vault decimals and exit - next cycle will handle distribution with correct decimals
-          await this.vaultRepository.update(
-            { id: vault.id },
-            { ft_token_decimals: newDecimals },
-          );
+          await this.vaultRepository.update({ id: vault.id }, { ft_token_decimals: newDecimals });
           return;
         }
 
@@ -3200,7 +2704,7 @@ export class LifecycleService {
               transaction: { id: tx.id },
               multiplier: vaultMultiplier,
               is_treasury_claim: true,
-            }),
+            })
           );
         }
 
@@ -3210,7 +2714,7 @@ export class LifecycleService {
 
         // For acquire-only: asset multipliers for ADA (empty policy/name for ADA)
         const acquireMultiplier: [string, string | null, number][] =
-          vaultMultiplier > 0 ? [["", "", vaultMultiplier]] : [];
+          vaultMultiplier > 0 ? [['', '', vaultMultiplier]] : [];
         const adaDistribution: [string, string | null, number][] = [];
 
         const response = await this.vaultManagingService.updateVaultMetadataTx({
@@ -3222,21 +2726,14 @@ export class LifecycleService {
         });
 
         if (!response.txHash) {
-          this.logger.error(
-            `Failed to get txHash for acquire-only vault ${vault.id} metadata update`,
-          );
+          this.logger.error(`Failed to get txHash for acquire-only vault ${vault.id} metadata update`);
           return;
         }
 
         try {
-          await this.metadataRegistryApiService.submitVaultTokenMetadata(
-            vault.id,
-          );
+          await this.metadataRegistryApiService.submitVaultTokenMetadata(vault.id);
         } catch (err) {
-          this.logger.error(
-            `Failed to submit token metadata for acquire-only vault ${vault.id}:`,
-            err.message,
-          );
+          this.logger.error(`Failed to submit token metadata for acquire-only vault ${vault.id}:`, err.message);
         }
 
         const vtPrice = totalAcquiredAda > 0 ? totalAcquiredAda / vtSupply : 0;
@@ -3245,7 +2742,7 @@ export class LifecycleService {
         await this.executePhaseTransition({
           vaultId: vault.id,
           newStatus: VaultStatus.locked,
-          phaseStartField: "governance_phase_start",
+          phaseStartField: 'governance_phase_start',
           newScStatus: SmartContractVaultStatus.SUCCESSFUL,
           txHash: response.txHash,
           acquire_multiplier: acquireMultiplier,
@@ -3257,33 +2754,22 @@ export class LifecycleService {
         });
 
         try {
-          this.eventEmitter.emit("distribution.claim_available", {
+          this.eventEmitter.emit('distribution.claim_available', {
             vaultId: vault.id,
             vaultName: vault.name,
-            tokenHolderIds: [
-              ...new Set(
-                acquisitionTransactions.map((t) => t.user_id).filter(Boolean),
-              ),
-            ],
+            tokenHolderIds: [...new Set(acquisitionTransactions.map(t => t.user_id).filter(Boolean))],
           });
-          this.eventEmitter.emit("vault.success", {
+          this.eventEmitter.emit('vault.success', {
             vaultId: vault.id,
             vaultName: vault.name,
-            tokenHoldersIds: [
-              ...new Set(
-                acquisitionTransactions.map((t) => t.user_id).filter(Boolean),
-              ),
-            ],
+            tokenHoldersIds: [...new Set(acquisitionTransactions.map(t => t.user_id).filter(Boolean))],
             adaSpent: totalAcquiredAda,
             tokenPercentage: 100,
             tokenTicker: vault.vault_token_ticker,
             impliedVaultValue: totalAcquiredAda,
           });
         } catch (err) {
-          this.logger.error(
-            `Error emitting success events for acquire-only vault ${vault.id}:`,
-            err,
-          );
+          this.logger.error(`Error emitting success events for acquire-only vault ${vault.id}:`, err);
         }
       } else {
         const failureMessage =
@@ -3297,10 +2783,7 @@ export class LifecycleService {
           vault,
           vaultStatus: SmartContractVaultStatus.CANCELLED,
         });
-        await this.claimsService.createCancellationClaims(
-          vault,
-          "threshold_not_met",
-        );
+        await this.claimsService.createCancellationClaims(vault, 'threshold_not_met');
 
         await this.executePhaseTransition({
           vaultId: vault.id,
@@ -3319,31 +2802,21 @@ export class LifecycleService {
           },
         });
 
-        await new Promise((resolve) => setTimeout(resolve, 20000));
+        await new Promise(resolve => setTimeout(resolve, 20000));
 
         try {
-          this.eventEmitter.emit("vault.failed", {
+          this.eventEmitter.emit('vault.failed', {
             vaultId: vault.id,
             vaultName: vault.name,
-            acquirerIds: [
-              ...new Set(
-                acquisitionTransactions.map((t) => t.user_id).filter(Boolean),
-              ),
-            ],
+            acquirerIds: [...new Set(acquisitionTransactions.map(t => t.user_id).filter(Boolean))],
           });
-          this.eventEmitter.emit("vault.failed.email", { vault });
+          this.eventEmitter.emit('vault.failed.email', { vault });
         } catch (err) {
-          this.logger.error(
-            `Error emitting failure events for acquire-only vault ${vault.id}:`,
-            err,
-          );
+          this.logger.error(`Error emitting failure events for acquire-only vault ${vault.id}:`, err);
         }
       }
     } catch (error) {
-      this.logger.error(
-        `Error executing acquire-only transition for vault ${vault.id}:`,
-        error,
-      );
+      this.logger.error(`Error executing acquire-only transition for vault ${vault.id}:`, error);
     }
   }
 
@@ -3363,28 +2836,21 @@ export class LifecycleService {
         // The signer opens the on-chain window at max(scheduled, creation), so the DB phase start must match.
         .set({
           vault_status: VaultStatus.acquire,
-          acquire_phase_start: () =>
-            "GREATEST(acquire_open_window_time, created_at)",
+          acquire_phase_start: () => 'GREATEST(acquire_open_window_time, created_at)',
         })
-        .where("chain_type = :evmChain", { evmChain: ChainType.robinhood })
-        .andWhere("vault_status = :status", { status: VaultStatus.published })
-        .andWhere("is_acquire_only = true")
-        .andWhere("contract_address IS NOT NULL")
-        .andWhere("acquire_open_window_type = :type", {
-          type: InvestmentWindowType.custom,
-        })
-        .andWhere("acquire_open_window_time IS NOT NULL")
-        .andWhere("acquire_open_window_time <= :now", { now: new Date() })
+        .where('chain_type = :evmChain', { evmChain: ChainType.robinhood })
+        .andWhere('vault_status = :status', { status: VaultStatus.published })
+        .andWhere('is_acquire_only = true')
+        .andWhere('contract_address IS NOT NULL')
+        .andWhere('acquire_open_window_type = :type', { type: InvestmentWindowType.custom })
+        .andWhere('acquire_open_window_time IS NOT NULL')
+        .andWhere('acquire_open_window_time <= :now', { now: new Date() })
         .execute();
       if (result.affected) {
-        this.logger.log(
-          `EVM scheduled acquire opened for ${result.affected} vault(s)`,
-        );
+        this.logger.log(`EVM scheduled acquire opened for ${result.affected} vault(s)`);
       }
     } catch (error) {
-      this.logger.error(
-        `EVM scheduled acquire open failed: ${(error as Error).message}`,
-      );
+      this.logger.error(`EVM scheduled acquire open failed: ${(error as Error).message}`);
     }
   }
 
@@ -3407,34 +2873,25 @@ export class LifecycleService {
         .createQueryBuilder()
         .update(Vault)
         .set({ vault_status: VaultStatus.acquire, acquire_phase_start: now })
-        .where("chain_type = :evmChain", { evmChain: ChainType.robinhood })
-        .andWhere("vault_status = :status", {
-          status: VaultStatus.contribution,
-        })
-        .andWhere("contribution_phase_start IS NOT NULL")
-        .andWhere("contribution_duration IS NOT NULL")
-        .andWhere(
-          `contribution_phase_start + (contribution_duration * interval '1 millisecond') <= :now`,
-          { now },
-        )
-        .andWhere("evm_root_committed_at IS NULL")
-        .andWhere("evm_cancel_cycle_tx_hash IS NULL")
-        .andWhere("CAST(tokens_for_acquires AS numeric) > 0")
-        .returning(["id"])
+        .where('chain_type = :evmChain', { evmChain: ChainType.robinhood })
+        .andWhere('vault_status = :status', { status: VaultStatus.contribution })
+        .andWhere('contribution_phase_start IS NOT NULL')
+        .andWhere('contribution_duration IS NOT NULL')
+        .andWhere(`contribution_phase_start + (contribution_duration * interval '1 millisecond') <= :now`, { now })
+        .andWhere('evm_root_committed_at IS NULL')
+        .andWhere('evm_cancel_cycle_tx_hash IS NULL')
+        .andWhere('CAST(tokens_for_acquires AS numeric) > 0')
+        .returning(['id'])
         .execute();
       if (result.affected && result.affected > 0) {
-        this.logger.log(
-          `EVM label flip: ${result.affected} vault(s) contribution → acquire`,
-        );
+        this.logger.log(`EVM label flip: ${result.affected} vault(s) contribution → acquire`);
         // Same notification the Cardano contribution → acquire transition sends.
         for (const row of (result.raw ?? []) as { id: string }[]) {
           await this.emitEvmContributionCompleteEvent(row.id);
         }
       }
     } catch (err) {
-      this.logger.error(
-        `EVM contribution→acquire label sweep failed: ${(err as Error).message}`,
-      );
+      this.logger.error(`EVM contribution→acquire label sweep failed: ${(err as Error).message}`);
     }
   }
 
@@ -3467,23 +2924,23 @@ export class LifecycleService {
     const candidates: Array<
       Pick<
         Vault,
-        | "id"
-        | "contract_address"
-        | "vault_status"
-        | "ft_token_decimals"
-        | "acquire_phase_start"
-        | "acquire_window_duration"
-        | "tokens_for_acquires"
-        | "expansion_phase_start"
-        | "expansion_duration"
+        | 'id'
+        | 'contract_address'
+        | 'vault_status'
+        | 'ft_token_decimals'
+        | 'acquire_phase_start'
+        | 'acquire_window_duration'
+        | 'tokens_for_acquires'
+        | 'expansion_phase_start'
+        | 'expansion_duration'
       >
     > = await this.vaultRepository
-      .createQueryBuilder("vault")
-      .where("vault.chain_type = :evmChain", { evmChain: ChainType.robinhood })
-      .andWhere("vault.contract_address IS NOT NULL")
-      .andWhere("vault.evm_root_committed_at IS NULL")
-      .andWhere("vault.evm_cancel_cycle_tx_hash IS NULL")
-      .andWhere("vault.vault_status IN (:...statuses)", {
+      .createQueryBuilder('vault')
+      .where('vault.chain_type = :evmChain', { evmChain: ChainType.robinhood })
+      .andWhere('vault.contract_address IS NOT NULL')
+      .andWhere('vault.evm_root_committed_at IS NULL')
+      .andWhere('vault.evm_cancel_cycle_tx_hash IS NULL')
+      .andWhere('vault.vault_status IN (:...statuses)', {
         statuses: [
           VaultStatus.contribution,
           VaultStatus.acquire,
@@ -3492,23 +2949,21 @@ export class LifecycleService {
           VaultStatus.acquire_expansion,
         ],
       })
-      .andWhere("vault.id NOT IN (:...processingIds)", {
+      .andWhere('vault.id NOT IN (:...processingIds)', {
         processingIds:
-          this.processingVaults.size > 0
-            ? Array.from(this.processingVaults)
-            : ["00000000-0000-0000-0000-000000000000"],
+          this.processingVaults.size > 0 ? Array.from(this.processingVaults) : ['00000000-0000-0000-0000-000000000000'],
       })
       .select([
-        "vault.id",
-        "vault.contract_address",
-        "vault.vault_status",
-        "vault.ft_token_decimals",
-        "vault.acquire_phase_start",
-        "vault.acquire_window_duration",
-        "vault.tokens_for_acquires",
-        "vault.expansion_phase_start",
-        "vault.expansion_duration",
-        "vault.evm_protocol_version",
+        'vault.id',
+        'vault.contract_address',
+        'vault.vault_status',
+        'vault.ft_token_decimals',
+        'vault.acquire_phase_start',
+        'vault.acquire_window_duration',
+        'vault.tokens_for_acquires',
+        'vault.expansion_phase_start',
+        'vault.expansion_duration',
+        'vault.evm_protocol_version',
       ])
       .getMany();
 
@@ -3522,70 +2977,46 @@ export class LifecycleService {
 
       // Vaults with acquirers must pass through the acquire label flip first;
       // only 0% acquirer vaults can snapshot directly from contribution.
-      if (
-        vault.vault_status === VaultStatus.contribution &&
-        Number(vault.tokens_for_acquires) > 0
-      )
-        continue;
+      if (vault.vault_status === VaultStatus.contribution && Number(vault.tokens_for_acquires) > 0) continue;
 
       let cycleId: bigint;
       let nativeCollected: bigint;
       let minThreshold: bigint;
       try {
-        cycleId = await this.evmContractReader.currentCycleId(
-          vault.contract_address as `0x${string}`,
-        );
+        cycleId = await this.evmContractReader.currentCycleId(vault.contract_address as `0x${string}`);
         if (cycleId === 0n) {
-          this.logger.debug(
-            `EVM snapshot skip: vault=${vault.id} reason=no-cycle-opened`,
-          );
+          this.logger.debug(`EVM snapshot skip: vault=${vault.id} reason=no-cycle-opened`);
           continue;
         }
 
-        const cycleView = await this.evmContractReader.getCycle(
-          vault.contract_address as `0x${string}`,
-          cycleId,
-        );
+        const cycleView = await this.evmContractReader.getCycle(vault.contract_address as `0x${string}`, cycleId);
 
         // Only act on Active cycles — Locked/Cancelled are handled elsewhere.
         if (cycleView.status !== EvmCycleStatus.Active) {
           this.logger.debug(
-            `EVM snapshot skip: vault=${vault.id} cycle=${cycleId} reason=cycle-not-active status=${cycleView.status}`,
+            `EVM snapshot skip: vault=${vault.id} cycle=${cycleId} reason=cycle-not-active status=${cycleView.status}`
           );
           continue;
         }
 
         // Both configured windows must have ended. Zero-length windows are
         // treated as already closed.
-        const assetEnded =
-          cycleView.assetWindow.end === 0n ||
-          cycleView.assetWindow.end <= nowSec;
+        const assetEnded = cycleView.assetWindow.end === 0n || cycleView.assetWindow.end <= nowSec;
         // Acquire expansion ends with its governance duration, not the on-chain
         // window ("no limit" opens the window for a year).
         const expansionEnded =
           vault.vault_status === VaultStatus.acquire_expansion &&
           !!vault.expansion_phase_start &&
           vault.expansion_duration != null &&
-          new Date(vault.expansion_phase_start).getTime() +
-            Number(vault.expansion_duration) <=
-            Date.now();
+          new Date(vault.expansion_phase_start).getTime() + Number(vault.expansion_duration) <= Date.now();
 
         // Acquire expansion that reached its "Maximum ETH" ends early: right away when no
         // contribution signature is still usable, otherwise once the last one expires (ETH
         // landing after the snapshot would sit in no Merkle leaf). New signatures are refused
         // at the maximum. The duration-ended path then snapshots, closes the cycle
         // (vault → locked) and mints the VT.
-        if (
-          vault.vault_status === VaultStatus.acquire_expansion &&
-          !expansionEnded &&
-          vault.expansion_phase_start
-        ) {
-          await this.shortenAcquireExpansionAtMax(
-            vault,
-            cycleId,
-            cycleView.nativeCollected,
-            cycleView.openedAt,
-          );
+        if (vault.vault_status === VaultStatus.acquire_expansion && !expansionEnded && vault.expansion_phase_start) {
+          await this.shortenAcquireExpansionAtMax(vault, cycleId, cycleView.nativeCollected, cycleView.openedAt);
         }
         if (!assetEnded) continue;
 
@@ -3597,18 +3028,13 @@ export class LifecycleService {
         // close its window on-chain first (vaults created from the post-V10 deployer), and
         // snapshot on a later tick. Older vaults have no `closeAcquireWindow`; they wait for the
         // on-chain end (shortenAcquireExpansionAtMax does not shorten them).
-        const acquireEndedOnChain =
-          cycleView.acquireWindow.end === 0n ||
-          cycleView.acquireWindow.end <= nowSec;
+        const acquireEndedOnChain = cycleView.acquireWindow.end === 0n || cycleView.acquireWindow.end <= nowSec;
         if (!acquireEndedOnChain) {
           if (expansionEnded) {
-            const closed =
-              await this.evmCycleCloseService.closeAcquireWindowIfSupported(
-                vault.id,
-              );
+            const closed = await this.evmCycleCloseService.closeAcquireWindowIfSupported(vault.id);
             const msg =
               `EVM snapshot deferred: vault=${vault.id} cycle=${cycleId} expansion ended but on-chain acquire ` +
-              `window open — ${closed ? "closed it on-chain, snapshot next tick" : "no closeAcquireWindow on this vault, waiting for the on-chain end"}`;
+              `window open — ${closed ? 'closed it on-chain, snapshot next tick' : 'no closeAcquireWindow on this vault, waiting for the on-chain end'}`;
             if (closed) this.logger.log(msg);
             else this.logger.debug(msg);
           }
@@ -3622,13 +3048,11 @@ export class LifecycleService {
         // acquire_window_duration is a bigint column — TypeORM hands it back as a
         // string, so it must be coerced or `+` concatenates instead of adding.
         if (vault.acquire_phase_start && vault.acquire_window_duration) {
-          const dbAcquireEnd =
-            new Date(vault.acquire_phase_start).getTime() +
-            Number(vault.acquire_window_duration);
+          const dbAcquireEnd = new Date(vault.acquire_phase_start).getTime() + Number(vault.acquire_window_duration);
           if (dbAcquireEnd > Date.now()) {
             this.logger.debug(
               `EVM snapshot skip: vault=${vault.id} cycle=${cycleId} reason=db-acquire-window-open ` +
-                `endsAt=${new Date(dbAcquireEnd).toISOString()}`,
+                `endsAt=${new Date(dbAcquireEnd).toISOString()}`
             );
             continue;
           }
@@ -3639,7 +3063,7 @@ export class LifecycleService {
       } catch (err) {
         this.logger.warn(
           `EVM handleEvmContributionToSnapshotReady: on-chain read failed for vault ${vault.id} ` +
-            `(${vault.contract_address}): ${(err as Error).message}`,
+            `(${vault.contract_address}): ${(err as Error).message}`
         );
         continue;
       }
@@ -3648,7 +3072,7 @@ export class LifecycleService {
       if (nativeCollected < minThreshold) {
         this.logger.debug(
           `EVM snapshot skip: vault=${vault.id} cycle=${cycleId} reason=below-min-threshold ` +
-            `collected=${nativeCollected} min=${minThreshold}`,
+            `collected=${nativeCollected} min=${minThreshold}`
         );
         continue;
       }
@@ -3656,20 +3080,18 @@ export class LifecycleService {
       // Parity with Cardano flow: enforce asset whitelist min/max caps before
       // preparing lock snapshot. If violated, cancel on-chain cycle and mark
       // vault failed with explicit details + notifications.
-      const whitelistCheck = await this.validateEvmAssetWhitelistThresholds(
-        vault.id,
-      );
+      const whitelistCheck = await this.validateEvmAssetWhitelistThresholds(vault.id);
       if (!whitelistCheck.isValid) {
         await this.cancelAndFailEvmVault(vault.id, cycleId, {
           failureReason: VaultFailureReason.ASSET_THRESHOLD_VIOLATION,
           failureDetails: {
-            message: "Assets do not meet threshold requirements",
+            message: 'Assets do not meet threshold requirements',
             thresholdViolations: whitelistCheck.thresholdViolations,
             hasAnyAssets: whitelistCheck.hasAnyAssets,
             contributedAssetsCount: whitelistCheck.contributedAssetsCount,
           },
           cancelReason: `Asset whitelist threshold violation at cycle close: ${JSON.stringify(
-            whitelistCheck.thresholdViolations,
+            whitelistCheck.thresholdViolations
           )}`,
         });
         continue;
@@ -3680,7 +3102,7 @@ export class LifecycleService {
       // unnecessary pricing work.)
       const existing = await snapshotsRepo.findOne({
         where: { vault_id: vault.id, cycle_id: cycleId.toString() },
-        select: ["id", "status", "failure_reason", "submit_tx_hash"],
+        select: ['id', 'status', 'failure_reason', 'submit_tx_hash'],
       });
       // A closeCycle refused in simulation with ExpansionWindowTooShort (V13 24 h minimum) sent
       // nothing, yet older code marked its snapshot `failed`, which nothing retries. The cycle is
@@ -3695,116 +3117,86 @@ export class LifecycleService {
           { id: existing.id, status: EvmSnapshotStatus.failed },
           {
             status: EvmSnapshotStatus.calculated,
-            failure_reason:
-              "closeCycle refused before the V13 expansion minimum; rebuilding",
-          },
+            failure_reason: 'closeCycle refused before the V13 expansion minimum; rebuilding',
+          }
         );
         if (!reset.affected) continue;
         existing.status = EvmSnapshotStatus.calculated;
         this.logger.warn(
           `EVM snapshot ${existing.id} (vault=${vault.id} cycle=${cycleId}) failed on ExpansionWindowTooShort — ` +
-            `reset to calculated for a rebuild`,
+            `reset to calculated for a rebuild`
         );
       }
-      if (existing && existing.status !== EvmSnapshotStatus.calculated)
-        continue;
+      if (existing && existing.status !== EvmSnapshotStatus.calculated) continue;
 
       this.processingVaults.add(vault.id);
       try {
         this.logger.log(
-          `EVM snapshot build: vault=${vault.id} cycle=${cycleId} nativeCollected=${nativeCollected} threshold=${minThreshold}`,
+          `EVM snapshot build: vault=${vault.id} cycle=${cycleId} nativeCollected=${nativeCollected} threshold=${minThreshold}`
         );
 
         // An expansion cycle nobody contributed to has nothing to price. Close it
         // with an empty allocation so the vault returns to locked; cancelling it
         // would cancel the whole vault on-chain.
         if (
-          (vault.vault_status === VaultStatus.expansion ||
-            vault.vault_status === VaultStatus.acquire_expansion) &&
+          (vault.vault_status === VaultStatus.expansion || vault.vault_status === VaultStatus.acquire_expansion) &&
           (await this.evmAllocationService.isCycleEmpty(
             vault.id,
             vault.contract_address as `0x${string}`,
             cycleId,
-            nativeCollected,
+            nativeCollected
           ))
         ) {
-          const { snapshotId } =
-            await this.evmAllocationService.computeEmptySnapshot(
-              vault.id,
-              cycleId,
-            );
+          const { snapshotId } = await this.evmAllocationService.computeEmptySnapshot(vault.id, cycleId);
           await this.evmAllocationService.markReady(snapshotId);
-          this.logger.log(
-            `EVM empty expansion cycle: vault=${vault.id} cycle=${cycleId} snapshot=${snapshotId} ready`,
-          );
+          this.logger.log(`EVM empty expansion cycle: vault=${vault.id} cycle=${cycleId} snapshot=${snapshotId} ready`);
           continue;
         }
 
         // 1. Price every active contribution at lock-time.
-        const pricing =
-          await this.evmLockTimePricingService.resolvePricesForCycle(
-            vault.id,
-            cycleId,
-          );
+        const pricing = await this.evmLockTimePricingService.resolvePricesForCycle(vault.id, cycleId);
 
         // 2. For expansion cycles with limit pricing, compute VT entitlements directly
         //    from limitPrice × normalizedQuantity instead of using full vault supply.
         let expansionVtOverride: Map<string, bigint> | undefined;
         if (vault.vault_status === VaultStatus.expansion) {
           const expansionProposal = await this.proposalRepository.findOne({
-            where: {
-              vaultId: vault.id,
-              proposalType: ProposalType.EXPANSION,
-              status: ProposalStatus.EXECUTED,
-            },
-            order: { createdAt: "DESC" },
+            where: { vaultId: vault.id, proposalType: ProposalType.EXPANSION, status: ProposalStatus.EXECUTED },
+            order: { createdAt: 'DESC' },
           });
           const expCfg = expansionProposal?.metadata?.expansion;
-          if (expCfg?.priceType === "limit" && expCfg.limitPrice > 0) {
+          if (expCfg?.priceType === 'limit' && expCfg.limitPrice > 0) {
             const vtDecimals = vault.ft_token_decimals ?? 18;
             const vtDecimalMul = 10n ** BigInt(vtDecimals);
             const SCALE = 1_000_000n;
-            const limitPriceScaled = BigInt(
-              Math.round(expCfg.limitPrice * 1_000_000),
-            );
+            const limitPriceScaled = BigInt(Math.round(expCfg.limitPrice * 1_000_000));
             expansionVtOverride = new Map<string, bigint>();
             for (const [contribId, v] of pricing.contributionValues) {
               const unitPrice = BigInt(v.unitPriceNative);
               if (unitPrice === 0n) continue;
               const valueNative = BigInt(v.valueNative);
               // VT = (valueNative / unitPrice) * limitPrice * 10^vtDecimals
-              expansionVtOverride.set(
-                contribId,
-                (valueNative * limitPriceScaled * vtDecimalMul) /
-                  (unitPrice * SCALE),
-              );
+              expansionVtOverride.set(contribId, (valueNative * limitPriceScaled * vtDecimalMul) / (unitPrice * SCALE));
             }
             this.logger.log(
               `EVM expansion limit-price override: vault=${vault.id} limitPrice=${expCfg.limitPrice} contributions=${expansionVtOverride.size} ` +
-                `totalVt=${[...expansionVtOverride.values()].reduce((a, b) => a + b, 0n)} base units`,
+                `totalVt=${[...expansionVtOverride.values()].reduce((a, b) => a + b, 0n)} base units`
             );
           }
         }
 
         if (vault.vault_status === VaultStatus.acquire_expansion) {
-          const acquireExpansionProposal =
-            await this.proposalRepository.findOne({
-              where: {
-                vaultId: vault.id,
-                proposalType: ProposalType.ACQUIRE_EXPANSION,
-                status: ProposalStatus.EXECUTED,
-              },
-              order: { createdAt: "DESC" },
-            });
+          const acquireExpansionProposal = await this.proposalRepository.findOne({
+            where: { vaultId: vault.id, proposalType: ProposalType.ACQUIRE_EXPANSION, status: ProposalStatus.EXECUTED },
+            order: { createdAt: 'DESC' },
+          });
           const expCfg = acquireExpansionProposal?.metadata?.acquireExpansion;
-          if (expCfg?.priceType === "limit" && expCfg.limitPrice > 0) {
+          if (expCfg?.priceType === 'limit' && expCfg.limitPrice > 0) {
             const vtDecimals = vault.ft_token_decimals ?? 18;
             const vtDecimalMul = 10n ** BigInt(vtDecimals);
             const SCALE = 1_000_000n;
             const NATIVE_UNIT = 10n ** 18n;
-            const limitPriceScaled = BigInt(
-              Math.round(expCfg.limitPrice * 1_000_000),
-            );
+            const limitPriceScaled = BigInt(Math.round(expCfg.limitPrice * 1_000_000));
             expansionVtOverride = new Map<string, bigint>();
             for (const [contribId, v] of pricing.contributionValues) {
               const unitPrice = BigInt(v.unitPriceNative);
@@ -3814,49 +3206,42 @@ export class LifecycleService {
               const valueNative = BigInt(v.valueNative);
               expansionVtOverride.set(
                 contribId,
-                (valueNative * limitPriceScaled * vtDecimalMul) /
-                  (NATIVE_UNIT * SCALE),
+                (valueNative * limitPriceScaled * vtDecimalMul) / (NATIVE_UNIT * SCALE)
               );
             }
             this.logger.log(
               `EVM acquire-expansion limit-price override: vault=${vault.id} limitPrice=${expCfg.limitPrice} contributions=${expansionVtOverride.size} ` +
-                `totalVt=${[...expansionVtOverride.values()].reduce((a, b) => a + b, 0n)} base units`,
+                `totalVt=${[...expansionVtOverride.values()].reduce((a, b) => a + b, 0n)} base units`
             );
-          } else if (expCfg?.priceType === "nav") {
-            expansionVtOverride = await this.navAcquireExpansionOverride(
-              vault.id,
-              cycleId,
-              pricing.contributionValues,
-            );
+          } else if (expCfg?.priceType === 'nav') {
+            expansionVtOverride = await this.navAcquireExpansionOverride(vault.id, cycleId, pricing.contributionValues);
           }
         }
 
         // 3. Compute + persist the snapshot (status='calculated').
-        const { snapshotId, leafCount } =
-          await this.evmAllocationService.computeSnapshot({
-            vaultId: vault.id,
-            cycleId,
-            contributionValues: pricing.contributionValues,
-            priceSource: pricing.priceSource,
-            rawPrices: pricing.rawPrices,
-            normalizedPrices: pricing.normalizedPrices,
-            expansionVtOverride,
-          });
+        const { snapshotId, leafCount } = await this.evmAllocationService.computeSnapshot({
+          vaultId: vault.id,
+          cycleId,
+          contributionValues: pricing.contributionValues,
+          priceSource: pricing.priceSource,
+          rawPrices: pricing.rawPrices,
+          normalizedPrices: pricing.normalizedPrices,
+          expansionVtOverride,
+        });
 
         // 3. Advance to 'ready' so handleEvmAcquireToLocked will broadcast
         //    closeCycle on the next tick.
         await this.evmAllocationService.markReady(snapshotId);
 
         this.logger.log(
-          `EVM snapshot ready: vault=${vault.id} cycle=${cycleId} snapshot=${snapshotId} leaves=${leafCount}`,
+          `EVM snapshot ready: vault=${vault.id} cycle=${cycleId} snapshot=${snapshotId} leaves=${leafCount}`
         );
       } catch (err) {
         if (err instanceof MissingPriceError) {
           await this.cancelAndFailEvmVault(vault.id, cycleId, {
             failureReason: VaultFailureReason.ASSET_THRESHOLD_VIOLATION,
             failureDetails: {
-              message:
-                "Missing lock-time pricing for one or more contributed assets",
+              message: 'Missing lock-time pricing for one or more contributed assets',
               error: err.message,
             },
             cancelReason: `Missing lock-time pricing at cycle close: ${err.message}`,
@@ -3867,8 +3252,7 @@ export class LifecycleService {
           await this.cancelAndFailEvmVault(vault.id, cycleId, {
             failureReason: VaultFailureReason.ACQUIRE_THRESHOLD_NOT_MET,
             failureDetails: {
-              message:
-                "No distributable allocation at cycle close — nothing was acquired",
+              message: 'No distributable allocation at cycle close — nothing was acquired',
               nativeCollected: nativeCollected.toString(),
               tokensForAcquires: vault.tokens_for_acquires,
               error: err.message,
@@ -3878,7 +3262,7 @@ export class LifecycleService {
           continue;
         }
         this.logger.error(
-          `EVM handleEvmContributionToSnapshotReady failed for vault ${vault.id} cycle ${cycleId}: ${(err as Error).message}`,
+          `EVM handleEvmContributionToSnapshotReady failed for vault ${vault.id} cycle ${cycleId}: ${(err as Error).message}`
         );
       } finally {
         this.processingVaults.delete(vault.id);
@@ -3909,14 +3293,12 @@ export class LifecycleService {
 
     const readySnapshots = await this.dataSource
       .getRepository(EvmValuationSnapshot)
-      .createQueryBuilder("snap")
-      .innerJoin(Vault, "vault", "vault.id = snap.vault_id")
-      .where("snap.status = :status", { status: EvmSnapshotStatus.ready })
-      .andWhere("vault.chain_type = :evmChain", {
-        evmChain: ChainType.robinhood,
-      })
-      .andWhere("vault.evm_root_committed_at IS NULL")
-      .select(["snap.id", "snap.vault_id", "snap.cycle_id", "snap.created_at"])
+      .createQueryBuilder('snap')
+      .innerJoin(Vault, 'vault', 'vault.id = snap.vault_id')
+      .where('snap.status = :status', { status: EvmSnapshotStatus.ready })
+      .andWhere('vault.chain_type = :evmChain', { evmChain: ChainType.robinhood })
+      .andWhere('vault.evm_root_committed_at IS NULL')
+      .select(['snap.id', 'snap.vault_id', 'snap.cycle_id', 'snap.created_at'])
       .getMany();
 
     if (readySnapshots.length === 0) return;
@@ -3933,19 +3315,19 @@ export class LifecycleService {
         const vault = await this.vaultRepository.findOne({
           where: { id: snap.vault_id },
           select: [
-            "id",
-            "contract_address",
-            "chain_id",
-            "vault_status",
-            "expansion_phase_start",
-            "expansion_duration",
-            "evm_protocol_version",
+            'id',
+            'contract_address',
+            'chain_id',
+            'vault_status',
+            'expansion_phase_start',
+            'expansion_duration',
+            'evm_protocol_version',
           ],
         });
         if (!vault?.contract_address) continue;
         const cycleView = await this.evmContractReader.getCycle(
           vault.contract_address as `0x${string}`,
-          BigInt(snap.cycle_id),
+          BigInt(snap.cycle_id)
         );
         // Cycle must still be Active on-chain.
         if (cycleView.status !== 0 /* EvmCycleStatus.Active */) continue;
@@ -3953,14 +3335,13 @@ export class LifecycleService {
         // ETH maximum early; closeCycle would revert (ExpansionWindowTooShort). Wait instead.
         const earliestClose = v13ExpansionEarliestClose(
           vault,
-          vault.vault_status === VaultStatus.acquire_expansion ||
-            vault.vault_status === VaultStatus.expansion,
-          cycleView.openedAt,
+          vault.vault_status === VaultStatus.acquire_expansion || vault.vault_status === VaultStatus.expansion,
+          cycleView.openedAt
         );
         if (earliestClose !== null && nowSec < earliestClose) {
           this.logger.debug(
             `EVM closeCycle waiting: vault=${snap.vault_id} cycle=${snap.cycle_id} — V13 expansion closes no ` +
-              `earlier than ${new Date(Number(earliestClose) * 1000).toISOString()}`,
+              `earlier than ${new Date(Number(earliestClose) * 1000).toISOString()}`
           );
           continue;
         }
@@ -3969,39 +3350,30 @@ export class LifecycleService {
         // while the acquire window is open on-chain a contributor can cancel after the
         // snapshot and keep their allocation (see handleEvmContributionToSnapshotReady,
         // which closes an early-ended expansion's window before snapshotting).
-        const assetEnded =
-          cycleView.assetWindow.end === 0n ||
-          cycleView.assetWindow.end <= nowSec;
-        const acquireEnded =
-          cycleView.acquireWindow.end === 0n ||
-          cycleView.acquireWindow.end <= nowSec;
+        const assetEnded = cycleView.assetWindow.end === 0n || cycleView.assetWindow.end <= nowSec;
+        const acquireEnded = cycleView.acquireWindow.end === 0n || cycleView.acquireWindow.end <= nowSec;
         bothWindowsClosed = assetEnded && acquireEnded;
 
         // A snapshot built before the acquire window closed may include a contribution that
         // was cancelled afterwards. Send it back for a rebuild instead of committing it.
         const acquireEndMs = Number(cycleView.acquireWindow.end) * 1000;
-        if (
-          bothWindowsClosed &&
-          acquireEndMs > 0 &&
-          new Date(snap.created_at).getTime() < acquireEndMs
-        ) {
+        if (bothWindowsClosed && acquireEndMs > 0 && new Date(snap.created_at).getTime() < acquireEndMs) {
           await this.dataSource.getRepository(EvmValuationSnapshot).update(
             { id: snap.id, status: EvmSnapshotStatus.ready },
             {
               status: EvmSnapshotStatus.calculated,
-              failure_reason:
-                "built before the acquire window closed on-chain; rebuilding",
-            },
+              failure_reason: 'built before the acquire window closed on-chain; rebuilding',
+            }
           );
           this.logger.warn(
             `EVM closeCycle skipped: vault=${snap.vault_id} cycle=${snap.cycle_id} snapshot=${snap.id} was built ` +
-              `before the acquire window closed on-chain — reset to calculated for a rebuild`,
+              `before the acquire window closed on-chain — reset to calculated for a rebuild`
           );
           continue;
         }
       } catch (err) {
         this.logger.warn(
-          `EVM handleEvmAcquireToLocked window check failed for vault ${snap.vault_id}: ${(err as Error).message}`,
+          `EVM handleEvmAcquireToLocked window check failed for vault ${snap.vault_id}: ${(err as Error).message}`
         );
         continue;
       }
@@ -4009,18 +3381,13 @@ export class LifecycleService {
 
       this.processingVaults.add(snap.vault_id);
       try {
-        this.logger.log(
-          `EVM closeCycle: vault=${snap.vault_id} cycle=${snap.cycle_id} snapshot=${snap.id}`,
-        );
-        await this.evmCycleCloseService.closeCycleForVault(
-          snap.vault_id,
-          BigInt(snap.cycle_id),
-        );
+        this.logger.log(`EVM closeCycle: vault=${snap.vault_id} cycle=${snap.cycle_id} snapshot=${snap.id}`);
+        await this.evmCycleCloseService.closeCycleForVault(snap.vault_id, BigInt(snap.cycle_id));
         // closeCycleForVault returns once the cycle is confirmed and the vault is locked.
         await this.emitEvmVaultLockedEvents(snap.vault_id, snap.cycle_id);
       } catch (err) {
         this.logger.error(
-          `EVM closeCycle failed for vault ${snap.vault_id} cycle ${snap.cycle_id}: ${(err as Error).message}`,
+          `EVM closeCycle failed for vault ${snap.vault_id} cycle ${snap.cycle_id}: ${(err as Error).message}`
         );
       } finally {
         this.processingVaults.delete(snap.vault_id);
@@ -4030,27 +3397,18 @@ export class LifecycleService {
 
   private async validateEvmAssetWhitelistThresholds(vaultId: string): Promise<{
     isValid: boolean;
-    thresholdViolations: Array<{
-      policyId: string;
-      count: number;
-      min: number;
-      max: number;
-    }>;
+    thresholdViolations: Array<{ policyId: string; count: number; min: number; max: number }>;
     hasAnyAssets: boolean;
     contributedAssetsCount: number;
   }> {
     const vault = await this.vaultRepository.findOne({
       where: { id: vaultId },
-      relations: ["assets_whitelist"],
+      relations: ['assets_whitelist'],
     });
 
     // An index vault's whitelist lists the basket it will BUY after lock; nothing
     // is ever contributed against it, so contribution caps do not apply.
-    if (
-      !vault ||
-      !vault.assets_whitelist?.length ||
-      vault.vault_archetype === VaultArchetype.index_weighted
-    ) {
+    if (!vault || !vault.assets_whitelist?.length || vault.vault_archetype === VaultArchetype.index_weighted) {
       return {
         isValid: true,
         thresholdViolations: [],
@@ -4063,21 +3421,13 @@ export class LifecycleService {
     // exist without a contribution, and a cancelled one keeps its row (RELEASED), so counting rows
     // let anyone push a vault over a maximum (failing it) or satisfy a minimum without assets.
     const usage = await this.evmContributionCaps.onChainUsage(vaultId);
-    const policyIdCounts = Object.fromEntries(usage.perAsset) as Record<
-      string,
-      number
-    >;
+    const policyIdCounts = Object.fromEntries(usage.perAsset) as Record<string, number>;
 
     const hasAnyAssets = usage.contributionCount > 0;
-    const thresholdViolations: Array<{
-      policyId: string;
-      count: number;
-      min: number;
-      max: number;
-    }> = [];
+    const thresholdViolations: Array<{ policyId: string; count: number; min: number; max: number }> = [];
 
     for (const whitelistItem of vault.assets_whitelist) {
-      const policyId = (whitelistItem.policy_id || "").toLowerCase();
+      const policyId = (whitelistItem.policy_id || '').toLowerCase();
       const count = Number(policyIdCounts[policyId]) || 0;
       const minRequired = Number(whitelistItem.asset_count_cap_min);
       const maxAllowed = Number(whitelistItem.asset_count_cap_max);
@@ -4111,13 +3461,13 @@ export class LifecycleService {
       failureReason: VaultFailureReason;
       failureDetails: Record<string, any>;
       cancelReason: string;
-    },
+    }
   ): Promise<void> {
     try {
       const cancelResponse = await this.evmCycleCloseService.cancelCurrentCycle(
         vaultId,
         data.cancelReason,
-        data.failureDetails.message,
+        data.failureDetails.message
       );
 
       await this.executePhaseTransition({
@@ -4135,9 +3485,7 @@ export class LifecycleService {
 
       await this.emitEvmVaultFailedEvents(vaultId);
     } catch (err) {
-      this.logger.error(
-        `EVM cancelAndFail failed for vault ${vaultId} cycle ${cycleId}: ${(err as Error).message}`,
-      );
+      this.logger.error(`EVM cancelAndFail failed for vault ${vaultId} cycle ${cycleId}: ${(err as Error).message}`);
     }
   }
 
@@ -4146,48 +3494,34 @@ export class LifecycleService {
    * `distribution.claim_available`). Recipients are the users behind the
    * cycle's allocation addresses (contributors and acquirers alike).
    */
-  private async emitEvmVaultLockedEvents(
-    vaultId: string,
-    cycleId: string,
-  ): Promise<void> {
+  private async emitEvmVaultLockedEvents(vaultId: string, cycleId: string): Promise<void> {
     try {
       const vault = await this.vaultRepository.findOne({
         where: { id: vaultId },
-        select: [
-          "id",
-          "name",
-          "vault_status",
-          "vault_token_ticker",
-          "tokens_for_acquires",
-        ],
+        select: ['id', 'name', 'vault_status', 'vault_token_ticker', 'tokens_for_acquires'],
       });
       if (!vault || vault.vault_status !== VaultStatus.locked) return;
 
       const allocations = await this.dataSource
         .getRepository(EvmAllocation)
-        .find({
-          where: { vault_id: vaultId, cycle_id: cycleId },
-          select: ["contributor"],
-        });
-      const addresses = [
-        ...new Set(allocations.map((a) => a.contributor.toLowerCase())),
-      ];
+        .find({ where: { vault_id: vaultId, cycle_id: cycleId }, select: ['contributor'] });
+      const addresses = [...new Set(allocations.map(a => a.contributor.toLowerCase()))];
       const holders = addresses.length
         ? await this.dataSource
             .getRepository(User)
-            .createQueryBuilder("user")
-            .select("user.id", "id")
-            .where("LOWER(user.address) IN (:...addresses)", { addresses })
+            .createQueryBuilder('user')
+            .select('user.id', 'id')
+            .where('LOWER(user.address) IN (:...addresses)', { addresses })
             .getRawMany<{ id: string }>()
         : [];
-      const tokenHolderIds = holders.map((h) => h.id);
+      const tokenHolderIds = holders.map(h => h.id);
 
-      this.eventEmitter.emit("distribution.claim_available", {
+      this.eventEmitter.emit('distribution.claim_available', {
         vaultId: vault.id,
         vaultName: vault.name,
         tokenHolderIds,
       });
-      this.eventEmitter.emit("vault.success", {
+      this.eventEmitter.emit('vault.success', {
         vaultId: vault.id,
         vaultName: vault.name,
         tokenHoldersIds: tokenHolderIds,
@@ -4195,38 +3529,25 @@ export class LifecycleService {
         tokenTicker: vault.vault_token_ticker,
       });
     } catch (err) {
-      this.logger.error(
-        `Error emitting EVM vault locked events for vault ${vaultId}:`,
-        err,
-      );
+      this.logger.error(`Error emitting EVM vault locked events for vault ${vaultId}:`, err);
     }
   }
 
-  private async emitEvmContributionCompleteEvent(
-    vaultId: string,
-  ): Promise<void> {
+  private async emitEvmContributionCompleteEvent(vaultId: string): Promise<void> {
     try {
       const assets = await this.assetsRepository.find({
         where: { vault: { id: vaultId }, deleted: false },
-        relations: ["added_by"],
+        relations: ['added_by'],
       });
-      const vault = await this.vaultRepository.findOne({
-        where: { id: vaultId },
-        select: ["id", "name"],
-      });
+      const vault = await this.vaultRepository.findOne({ where: { id: vaultId }, select: ['id', 'name'] });
       if (!vault) return;
-      this.eventEmitter.emit("vault.contribution_complete", {
+      this.eventEmitter.emit('vault.contribution_complete', {
         vaultId: vault.id,
         vaultName: vault.name,
-        contributorIds: [
-          ...new Set(assets.map((asset) => asset.added_by?.id).filter(Boolean)),
-        ],
+        contributorIds: [...new Set(assets.map(asset => asset.added_by?.id).filter(Boolean))],
       });
     } catch (err) {
-      this.logger.error(
-        `Error emitting EVM contribution complete event for vault ${vaultId}:`,
-        err,
-      );
+      this.logger.error(`Error emitting EVM contribution complete event for vault ${vaultId}:`, err);
     }
   }
 
@@ -4234,29 +3555,22 @@ export class LifecycleService {
     try {
       const vault = await this.vaultRepository.findOne({
         where: { id: vaultId },
-        relations: ["owner", "assets", "assets.added_by"],
+        relations: ['owner', 'assets', 'assets.added_by'],
       });
       if (!vault) return;
 
       const contributorIds = [
-        ...new Set(
-          vault.assets
-            .map((asset) => asset.added_by?.id)
-            .filter((id): id is string => Boolean(id)),
-        ),
+        ...new Set(vault.assets.map(asset => asset.added_by?.id).filter((id): id is string => Boolean(id))),
       ];
 
-      this.eventEmitter.emit("vault.failed", {
+      this.eventEmitter.emit('vault.failed', {
         vaultId: vault.id,
         vaultName: vault.name,
         contributorIds,
       });
-      this.eventEmitter.emit("vault.failed.email", { vault });
+      this.eventEmitter.emit('vault.failed.email', { vault });
     } catch (err) {
-      this.logger.error(
-        `Error emitting EVM vault.failed events for vault ${vaultId}:`,
-        err,
-      );
+      this.logger.error(`Error emitting EVM vault.failed events for vault ${vaultId}:`, err);
     }
   }
 
@@ -4277,9 +3591,7 @@ export class LifecycleService {
       // V13 FromSale: sell the LP slice of each token first; the pool is seeded once all are sold.
       await this.evmV13LpSaleService.runPendingSales();
     } catch (err) {
-      this.logger.error(
-        `EVM V13 LP sale sweep failed: ${(err as Error).message}`,
-      );
+      this.logger.error(`EVM V13 LP sale sweep failed: ${(err as Error).message}`);
     }
     try {
       await this.evmLiquidityService.processPending();
@@ -4299,9 +3611,7 @@ export class LifecycleService {
     try {
       await this.indexVaultService.runPendingInitialBuys();
     } catch (err) {
-      this.logger.error(
-        `EVM index initial-buy sweep failed: ${(err as Error).message}`,
-      );
+      this.logger.error(`EVM index initial-buy sweep failed: ${(err as Error).message}`);
     }
   }
 
@@ -4311,15 +3621,13 @@ export class LifecycleService {
     try {
       await this.indexVaultService.runScheduledRebalances();
     } catch (err) {
-      this.logger.error(
-        `EVM index auto-rebalance sweep failed: ${(err as Error).message}`,
-      );
+      this.logger.error(`EVM index auto-rebalance sweep failed: ${(err as Error).message}`);
     }
   }
 
   private isEvmCycleAutomationEnabled(): boolean {
     const raw = process.env.EVM_CYCLE_AUTOMATION_ENABLED;
-    return raw === undefined || raw === "" || raw === "true" || raw === "1";
+    return raw === undefined || raw === '' || raw === 'true' || raw === '1';
   }
 
   /**
@@ -4335,7 +3643,7 @@ export class LifecycleService {
       const stats = await this.evmAirdropOrchestrator.pushAllVaults();
       if (stats.batchesBroadcast > 0 || stats.alreadyClaimedSkipped > 0) {
         this.logger.log(
-          `EVM airdrop sweep: batches=${stats.batchesBroadcast} claims=${stats.claimsBroadcast} alreadyOnChain=${stats.alreadyClaimedSkipped}`,
+          `EVM airdrop sweep: batches=${stats.batchesBroadcast} claims=${stats.claimsBroadcast} alreadyOnChain=${stats.alreadyClaimedSkipped}`
         );
       }
     } catch (err) {
@@ -4351,17 +3659,14 @@ export class LifecycleService {
   private async handleEvmFailedVaultDetection(): Promise<void> {
     if (!this.isEvmCycleAutomationEnabled()) return;
     try {
-      const stats =
-        await this.evmRefundOrchestrator.detectAndCancelFailedVaults();
+      const stats = await this.evmRefundOrchestrator.detectAndCancelFailedVaults();
       if (stats.cancellationsInitiated > 0 || stats.cancellationsFailed > 0) {
         this.logger.log(
-          `EVM failed-vault sweep: checked=${stats.vaultsChecked} cancelled=${stats.cancellationsInitiated} failed=${stats.cancellationsFailed}`,
+          `EVM failed-vault sweep: checked=${stats.vaultsChecked} cancelled=${stats.cancellationsInitiated} failed=${stats.cancellationsFailed}`
         );
       }
     } catch (err) {
-      this.logger.error(
-        `EVM failed-vault detection failed: ${(err as Error).message}`,
-      );
+      this.logger.error(`EVM failed-vault detection failed: ${(err as Error).message}`);
     }
   }
 
@@ -4377,7 +3682,7 @@ export class LifecycleService {
       const stats = await this.evmRefundOrchestrator.pushAllVaults();
       if (stats.batchesBroadcast > 0 || stats.alreadyRefundedSkipped > 0) {
         this.logger.log(
-          `EVM refund sweep: batches=${stats.batchesBroadcast} refunds=${stats.refundsBroadcast} alreadyOnChain=${stats.alreadyRefundedSkipped}`,
+          `EVM refund sweep: batches=${stats.batchesBroadcast} refunds=${stats.refundsBroadcast} alreadyOnChain=${stats.alreadyRefundedSkipped}`
         );
       }
     } catch (err) {
@@ -4395,14 +3700,10 @@ export class LifecycleService {
     try {
       const stats = await this.evmRefundOrchestrator.finalizeCancelledVaults();
       if (stats.finalized > 0) {
-        this.logger.log(
-          `EVM finalize failed sweep: ${stats.finalized} vault(s) marked failed`,
-        );
+        this.logger.log(`EVM finalize failed sweep: ${stats.finalized} vault(s) marked failed`);
       }
     } catch (err) {
-      this.logger.error(
-        `EVM finalize failed sweep failed: ${(err as Error).message}`,
-      );
+      this.logger.error(`EVM finalize failed sweep failed: ${(err as Error).message}`);
     }
   }
 
@@ -4417,22 +3718,18 @@ export class LifecycleService {
       // during the V4 createVault flow so it reliably gates pre-V4 contracts.
       const vaults = await this.vaultRepository.find({
         where: { chain_type: ChainType.robinhood },
-        select: ["id", "contract_address", "vault_status", "evm_vault_id"],
+        select: ['id', 'contract_address', 'vault_status', 'evm_vault_id'],
       });
       for (const vault of vaults) {
         if (!vault.contract_address || !vault.evm_vault_id) continue;
         try {
           await this.evmFeeWithdrawService.withdrawNativeFees(vault.id);
         } catch (err) {
-          this.logger.error(
-            `EVM fee withdraw failed for vault ${vault.id}: ${(err as Error).message}`,
-          );
+          this.logger.error(`EVM fee withdraw failed for vault ${vault.id}: ${(err as Error).message}`);
         }
       }
     } catch (err) {
-      this.logger.error(
-        `EVM fee withdraw sweep failed: ${(err as Error).message}`,
-      );
+      this.logger.error(`EVM fee withdraw sweep failed: ${(err as Error).message}`);
     }
   }
 
@@ -4452,11 +3749,8 @@ export class LifecycleService {
     if (!this.isEvmCycleAutomationEnabled()) return;
     try {
       const terminatingVaults = await this.vaultRepository.find({
-        where: {
-          chain_type: ChainType.robinhood,
-          vault_status: VaultStatus.terminating,
-        },
-        select: ["id", "contract_address", "termination_metadata"],
+        where: { chain_type: ChainType.robinhood, vault_status: VaultStatus.terminating },
+        select: ['id', 'contract_address', 'termination_metadata'],
       });
 
       for (const vault of terminatingVaults) {
@@ -4467,12 +3761,12 @@ export class LifecycleService {
             this.evmContractReader.publicClient.readContract({
               address: vaultAddress,
               abi: VAULT_ABI,
-              functionName: "status",
+              functionName: 'status',
             }),
             this.evmContractReader.publicClient.readContract({
               address: vaultAddress,
               abi: VAULT_ABI,
-              functionName: "terminationOutstanding",
+              functionName: 'terminationOutstanding',
             }),
           ])) as [number, bigint];
 
@@ -4493,12 +3787,9 @@ export class LifecycleService {
             const vt = (await this.evmContractReader.publicClient.readContract({
               address: vaultAddress,
               abi: VAULT_ABI,
-              functionName: "vaultToken",
+              functionName: 'vaultToken',
             })) as `0x${string}`;
-            const stuck = await this.evmLpExitService.unredeemableVt(
-              vaultAddress,
-              vt,
-            );
+            const stuck = await this.evmLpExitService.unredeemableVt(vaultAddress, vt);
             redeemable = outstanding > stuck ? outstanding - stuck : 0n;
           }
 
@@ -4506,23 +3797,17 @@ export class LifecycleService {
             await this.evmTerminationService.finalizeTermination(vault.id);
             this.logger.log(
               `EVM finalizeTermination submitted for vault ${vault.id}` +
-                (outstanding > 0n
-                  ? ` (${outstanding} VT left is unredeemable: PoolManager/0xdead)`
-                  : ""),
+                (outstanding > 0n ? ` (${outstanding} VT left is unredeemable: PoolManager/0xdead)` : '')
             );
           }
 
           await this.handleEvmTerminationSweep(vault.id, vaultAddress);
         } catch (err) {
-          this.logger.error(
-            `EVM terminating upkeep failed for vault ${vault.id}: ${(err as Error).message}`,
-          );
+          this.logger.error(`EVM terminating upkeep failed for vault ${vault.id}: ${(err as Error).message}`);
         }
       }
     } catch (err) {
-      this.logger.error(
-        `EVM finalize terminating sweep failed: ${(err as Error).message}`,
-      );
+      this.logger.error(`EVM finalize terminating sweep failed: ${(err as Error).message}`);
     }
   }
 
@@ -4533,14 +3818,11 @@ export class LifecycleService {
    * on sweep, so a second call reverts with `AmountZero` and is skipped. Assets
    * already recorded as swept are not retried.
    */
-  private async handleEvmTerminationSweep(
-    vaultId: string,
-    vaultAddress: `0x${string}`,
-  ): Promise<void> {
+  private async handleEvmTerminationSweep(vaultId: string, vaultAddress: `0x${string}`): Promise<void> {
     const deadline = (await this.evmContractReader.publicClient.readContract({
       address: vaultAddress,
       abi: VAULT_ABI,
-      functionName: "terminationDeadline",
+      functionName: 'terminationDeadline',
     })) as bigint;
 
     if (deadline === 0n) return; // rates never committed
@@ -4550,38 +3832,29 @@ export class LifecycleService {
     const committed = (await this.evmContractReader.publicClient.readContract({
       address: vaultAddress,
       abi: VAULT_ABI,
-      functionName: "terminationAssets",
+      functionName: 'terminationAssets',
     })) as `0x${string}`[];
     const waived = (await this.evmContractReader.publicClient.readContract({
       address: vaultAddress,
       abi: VAULT_ABI,
-      functionName: "waivedAssets",
+      functionName: 'waivedAssets',
     })) as `0x${string}`[];
 
-    const vault = await this.vaultRepository.findOne({
-      where: { id: vaultId },
-    });
+    const vault = await this.vaultRepository.findOne({ where: { id: vaultId } });
     const meta = vault?.termination_metadata?.evm;
-    const alreadySwept = new Set(
-      (meta?.sweptAssets ?? []).map((a) => a.toLowerCase()),
-    );
+    const alreadySwept = new Set((meta?.sweptAssets ?? []).map(a => a.toLowerCase()));
     const swept: string[] = [...(meta?.sweptAssets ?? [])];
 
     for (const asset of [...committed, ...waived]) {
       if (alreadySwept.has(asset.toLowerCase())) continue;
       try {
-        await this.evmTerminationService.sweepTerminationRemainder(
-          vaultId,
-          asset,
-        );
+        await this.evmTerminationService.sweepTerminationRemainder(vaultId, asset);
         swept.push(asset);
-        this.logger.log(
-          `EVM sweepTerminationRemainder ok vault=${vaultId} asset=${asset}`,
-        );
+        this.logger.log(`EVM sweepTerminationRemainder ok vault=${vaultId} asset=${asset}`);
       } catch (err) {
         // Nothing left for this asset is the common, expected case.
         this.logger.debug?.(
-          `EVM sweep skipped vault=${vaultId} asset=${asset}: ${(err as Error).message.slice(0, 200)}`,
+          `EVM sweep skipped vault=${vaultId} asset=${asset}: ${(err as Error).message.slice(0, 200)}`
         );
       }
     }
@@ -4592,9 +3865,9 @@ export class LifecycleService {
         {
           termination_metadata: {
             ...vault.termination_metadata!,
-            evm: { ...meta, phase: "claim_window_closed", sweptAssets: swept },
+            evm: { ...meta, phase: 'claim_window_closed', sweptAssets: swept },
           },
-        },
+        }
       );
     }
   }
