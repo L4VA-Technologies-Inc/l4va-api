@@ -2489,10 +2489,10 @@ export class GovernanceService {
         if (vault.vault_status !== VaultStatus.expansion) {
           throw new BadRequestException('This vault has no running expansion to cancel.');
         }
-        const runningExpansion = await this.proposalRepository.findOne({
+        const runningExpansion: Pick<Proposal, 'id' | 'executionDate'> | null = await this.proposalRepository.findOne({
           where: { vaultId, proposalType: ProposalType.EXPANSION, status: ProposalStatus.EXECUTED },
           order: { executionDate: 'DESC' },
-          select: ['id'],
+          select: ['id', 'executionDate'],
         });
         if (!runningExpansion) {
           throw new BadRequestException('Could not find the executed expansion proposal for this vault.');
