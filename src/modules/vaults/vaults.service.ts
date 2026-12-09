@@ -12,7 +12,7 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { instanceToPlain, plainToInstance } from 'class-transformer';
 import * as csv from 'csv-parse';
-import { Brackets, FindOperator, In, MoreThanOrEqual, Not, Raw, Repository } from 'typeorm';
+import { Brackets, FindOperator, In, Not, Raw, Repository } from 'typeorm';
 import {
   keccak256,
   encodePacked,
@@ -62,7 +62,10 @@ import { TerminationStatus } from './phase-management/governance/termination.ser
 import { TransactionsService } from './processing-tx/offchain-tx/transactions.service';
 import { BlockchainWebhookService } from './processing-tx/onchain/blockchain-webhook.service';
 import { BlockchainService } from './processing-tx/onchain/blockchain.service';
-import { sumOutstandingAcquireSignatures } from './processing-tx/onchain/evm-acquire-signatures';
+import {
+  sumExpansionAcquireWei,
+  sumOutstandingAcquireSignatures,
+} from './processing-tx/onchain/evm-acquire-signatures';
 import { EvmContractReader } from './processing-tx/onchain/evm-contract-reader.service';
 import { EvmContributionBackfillService } from './processing-tx/onchain/evm-contribution-backfill.service';
 import { EvmCycleCloseService } from './processing-tx/onchain/evm-cycle-close.service';
@@ -3518,30 +3521,9 @@ export class VaultsService {
    */
   private async confirmedEthRaisedInExpansion(vault: Vault): Promise<bigint> {
     if (!vault.expansion_phase_start) return 0n;
-    const txs = await this.transactionRepository.find({
-      where: {
-        vault_id: vault.id,
-        type: TransactionType.acquire,
-        is_expansion: true,
-        status: TransactionStatus.confirmed,
-        created_at: MoreThanOrEqual(vault.expansion_phase_start),
-      },
-      select: ['id', 'metadata'],
-    });
-    let total = 0n;
-    for (const tx of txs) {
-      const assets: any[] = Array.isArray(tx.metadata?.assets) ? tx.metadata.assets : [];
-      for (const a of assets) {
-        const isEth =
-          String(a?.type || '').toLowerCase() === 'eth' ||
-          String(a?.policyId || '').toLowerCase() === '0x0000000000000000000000000000000000000000';
-        if (!isEth) continue;
-        const raw = String(a.quantity ?? '0').trim(); // wei
-        if (/^\d+$/.test(raw)) total += BigInt(raw);
-        else if (Number.isFinite(Number(raw)) && Number(raw) > 0) total += BigInt(Math.floor(Number(raw)));
-      }
-    }
-    return total;
+    return sumExpansionAcquireWei(this.transactionRepository, vault.id, vault.expansion_phase_start, [
+      TransactionStatus.confirmed,
+    ]);
   }
 
   private acquireExpansionAmounts(
