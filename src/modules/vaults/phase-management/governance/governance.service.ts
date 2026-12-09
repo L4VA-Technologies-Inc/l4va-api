@@ -2204,6 +2204,12 @@ export class GovernanceService {
               'Acquire expansion on Robinhood vaults needs a duration. "No duration limit" is not available.'
             );
           }
+          // One expansion can mint only a share of the VT supply, so "No Max" never meant unlimited
+          // ETH. Every Robinhood acquire expansion states its ETH maximum, and the window closes
+          // early once it is reached.
+          if (acquireExpansionNoMax || !acquireExpansionMaxAda || acquireExpansionMaxAda <= 0) {
+            throw new BadRequestException('Acquire expansion on Robinhood vaults needs a maximum ETH amount.');
+          }
           // Market price is not applied when an EVM acquire-expansion cycle is allocated: the
           // buyers would receive the vault's full VT supply again. Limit price only until it is.
           const maxEvmExpansionDuration = this.systemSettingsService.maxAcquireExpansionDurationEvm;

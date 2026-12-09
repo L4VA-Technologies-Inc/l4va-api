@@ -48,6 +48,8 @@ import { EvmLpExitService } from '@/modules/vaults/processing-tx/onchain/evm-lp-
 import { EvmRefundOrchestrator } from '@/modules/vaults/processing-tx/onchain/evm-refund-orchestrator.service';
 import { EvmTerminationService } from '@/modules/vaults/processing-tx/onchain/evm-termination.service';
 import {
+  acquireExpansionCapacity,
+  isV13Version,
   toV13CycleView,
   type V13CycleView,
   v13ExpansionEarliestClose,
@@ -2228,9 +2230,13 @@ export class LifecycleService {
    * Queries acquire expansion proposals to check if currentAdaRaised >= maxAda
    */
   /**
-   * Robinhood: once an acquire expansion's on-chain `nativeCollected` reaches the proposal's
-   * "Maximum ETH" (or is less than one minimum acquire short of it), move its end to when the last still-usable contribution signature expires
-   * (now, if none), plus a small margin — if that is earlier than the current end. Idempotent.
+   * Robinhood: once an acquire expansion's on-chain `nativeCollected` reaches its maximum (or is
+   * less than one minimum acquire short of it), move its end to when the last still-usable
+   * contribution signature expires (now, if none), plus a small margin — if that is earlier than
+   * the current end. Idempotent.
+   * The maximum is the proposal's "Maximum ETH" and, on V13 at a fixed price, the ETH that fits
+   * under the cycle's VT cap, whichever is lower. The VT cap also covers proposals made with
+   * "No Max" before it was removed.
    */
   private async shortenAcquireExpansionAtMax(
     vault: {
@@ -2239,7 +2245,9 @@ export class LifecycleService {
       expansion_phase_start?: Date | null;
       expansion_duration?: number | string | null;
       evm_protocol_version?: number | null;
+      ft_token_decimals?: number | null;
     },
+    cycleId: bigint,
     nativeCollected: bigint,
     openedAt: bigint
   ): Promise<void> {
@@ -2248,11 +2256,37 @@ export class LifecycleService {
       order: { executionDate: 'DESC' },
     });
     const cfg = proposal?.metadata?.acquireExpansion;
-    if (!cfg || cfg.noMax || !cfg.maxAda) return;
+    if (!cfg) return;
 
     // The form stores the ETH maximum × 1e6 (the lovelace scale), so × 1e12 gives wei.
-    const maxWei = BigInt(Math.round(Number(cfg.maxAda))) * 10n ** 12n;
-    if (!acquireExpansionIsFull(nativeCollected, maxWei)) return;
+    const ethMaxWei = !cfg.noMax && cfg.maxAda ? BigInt(Math.round(Number(cfg.maxAda))) * 10n ** 12n : null;
+    const vtPerEth = cfg.priceType === 'limit' ? Number(cfg.limitPrice) || 0 : 0;
+    let vtCapMaxWei: bigint | null = null;
+    if (isV13Version(vault.evm_protocol_version) && vtPerEth > 0 && vault.contract_address) {
+      const view = toV13CycleView(
+        (await this.evmContractReader.publicClient.readContract({
+          address: vault.contract_address as `0x${string}`,
+          abi: VAULT_V13_ABI,
+          functionName: 'cycleV13',
+          args: [cycleId],
+        })) as readonly unknown[]
+      );
+      // ETH the whole cycle can take under its VT cap (nothing used yet).
+      vtCapMaxWei = acquireExpansionCapacity({
+        vtCap: view.vtCap,
+        fixedVtTotal: view.fixedVtTotal,
+        usedWei: 0n,
+        vtPerEth,
+        vtDecimals: Number(vault.ft_token_decimals ?? 18),
+      }).leftWei;
+    }
+    const maxWei =
+      ethMaxWei !== null && vtCapMaxWei !== null
+        ? ethMaxWei < vtCapMaxWei
+          ? ethMaxWei
+          : vtCapMaxWei
+        : (ethMaxWei ?? vtCapMaxWei);
+    if (maxWei === null || !acquireExpansionIsFull(nativeCollected, maxWei)) return;
 
     // Ending early is only safe where the on-chain acquire window can be closed before the
     // snapshot (see handleEvmContributionToSnapshotReady). Vaults without `closeAcquireWindow`
@@ -2982,7 +3016,7 @@ export class LifecycleService {
         // at the maximum. The duration-ended path then snapshots, closes the cycle
         // (vault → locked) and mints the VT.
         if (vault.vault_status === VaultStatus.acquire_expansion && !expansionEnded && vault.expansion_phase_start) {
-          await this.shortenAcquireExpansionAtMax(vault, cycleView.nativeCollected, cycleView.openedAt);
+          await this.shortenAcquireExpansionAtMax(vault, cycleId, cycleView.nativeCollected, cycleView.openedAt);
         }
         if (!assetEnded) continue;
 

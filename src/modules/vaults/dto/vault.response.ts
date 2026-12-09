@@ -1109,6 +1109,47 @@ export class VaultFullResponse extends VaultShortResponse {
   })
   acquireExpansionMarketPrice?: number;
 
+  @ApiProperty({ description: 'V13: max share of the VT supply (bps) one expansion can mint', required: false })
+  @DtoRepresent({
+    transform: false,
+    expose: { name: 'evmMaxExpansionBps' },
+  })
+  evmMaxExpansionBps?: number;
+
+  @ApiProperty({ description: 'V13 locked vaults: VT a new expansion opened now could mint at most', required: false })
+  @DtoRepresent({
+    transform: false,
+    expose: { name: 'evmExpansionVtCapNow' },
+  })
+  evmExpansionVtCapNow?: number;
+
+  @ApiProperty({ description: 'V13 acquire expansion: VT this expansion can mint in total', required: false })
+  @DtoRepresent({
+    transform: false,
+    expose: { name: 'acquireExpansionVtCap' },
+  })
+  acquireExpansionVtCap?: number;
+
+  @ApiProperty({
+    description: 'V13 fixed-price acquire expansion: VT still mintable (ETH in progress counted)',
+    required: false,
+  })
+  @DtoRepresent({
+    transform: false,
+    expose: { name: 'acquireExpansionVtLeft' },
+  })
+  acquireExpansionVtLeft?: number;
+
+  @ApiProperty({
+    description: 'V13 fixed-price acquire expansion: ETH that still fits under the VT cap',
+    required: false,
+  })
+  @DtoRepresent({
+    transform: false,
+    expose: { name: 'acquireExpansionVtCapEthLeft' },
+  })
+  acquireExpansionVtCapEthLeft?: number;
+
   @ApiProperty({ description: 'Owner of the vault', type: () => User })
   @DtoRepresent({
     transform: false,
