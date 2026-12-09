@@ -2964,6 +2964,7 @@ export class GovernanceService {
           id: true,
           name: true,
           vault_token_ticker: true,
+          ft_token_supply: true,
           vault_status: true,
           // The client branches on this to pick the chain's fee and payment
           // path, so it must be selected — without it every vault reads as
@@ -3301,6 +3302,8 @@ export class GovernanceService {
             id: proposal.vault.id,
             name: proposal.vault.name,
             vault_token_ticker: proposal.vault.vault_token_ticker,
+            // Whole VT; the "What happens if this passes" block shows dilution against it.
+            ftTokenSupply: proposal.vault.ft_token_supply != null ? Number(proposal.vault.ft_token_supply) : null,
             vault_status: proposal.vault.vault_status,
             chainType: proposal.vault.chain_type,
             vaultArchetype: proposal.vault.vault_archetype,
