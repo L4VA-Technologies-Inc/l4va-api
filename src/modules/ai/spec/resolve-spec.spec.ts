@@ -20,6 +20,14 @@ describe('resolveVaultCreationSpec', () => {
     }
   });
 
+  it('lets a Robinhood index vault be public or private, never semi-private', () => {
+    const spec = resolveVaultCreationSpec(ChainType.robinhood, 'mainnet', VaultArchetype.index_weighted);
+    expect(spec.fields.privacy.values).toEqual(['public', 'private']);
+    // Nobody contributes to an index vault: a private one is gated by its acquirer whitelist only.
+    expect(spec.fields.contributorWhitelist.requiredIf).toBeUndefined();
+    expect(spec.fields.acquirerWhitelist.requiredIf).toEqual([{ field: 'privacy', equals: 'private' }]);
+  });
+
   it('leaves Cardano LP contribution at 0–100%', () => {
     const lp = resolveVaultCreationSpec(ChainType.cardano, 'mainnet').fields.liquidityPoolContribution;
     expect(lp).toMatchObject({ min: 0, max: 100 });
