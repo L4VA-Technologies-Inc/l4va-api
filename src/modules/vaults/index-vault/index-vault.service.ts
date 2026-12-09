@@ -44,7 +44,7 @@ import { EvmLiquidityService } from '@/modules/vaults/processing-tx/onchain/evm-
 import { EvmAssetKind } from '@/modules/vaults/processing-tx/onchain/evm-position.service';
 import { basketAssetCapFor, currentEvmVersionRef } from '@/modules/vaults/processing-tx/onchain/evm-protocol-versions';
 import { EvmSwapService, SwapNotBroadcastError } from '@/modules/vaults/processing-tx/onchain/evm-swap.service';
-import { VAULT_V13_ABI } from '@/modules/vaults/processing-tx/onchain/evm-v13';
+import { VAULT_V13_ABI, vaultIsV13 } from '@/modules/vaults/processing-tx/onchain/evm-v13';
 import { VAULT_ABI } from '@/modules/vaults/processing-tx/onchain/vault.abi';
 import {
   INDEX_DEFAULT_DRIFT_TOLERANCE_BPS,
@@ -64,6 +64,9 @@ import {
 } from '@/types/index-vault.types';
 import { MarketplaceAction } from '@/types/proposal.types';
 import { ChainType, VaultStatus } from '@/types/vault.types';
+
+/** A NAV round's ETH maximum may use 80% of the exact cap at today's NAV (the NAV can move before close). */
+export const NAV_ROUND_MAX_MARGIN_BPS = 8_000;
 
 const ERC20_METADATA_ABI = parseAbi([
   'function decimals() view returns (uint8)',
@@ -487,6 +490,11 @@ export class IndexVaultService implements OnApplicationBootstrap {
     minTradeNative: string;
     /** Set while the basket buy after a lock is trading; proposals wait for it. */
     setupPending: string | null;
+    /**
+     * Locked V13 vaults: the most ETH (wei) one NAV-priced acquire expansion round may take, with
+     * the same margin the proposal check uses. The proposal form fills it in as the default maximum.
+     */
+    maxNavRoundWei: string | null;
   }> {
     const vault = await this.requireIndexVault(vaultId);
     const hasHoldings = !!vault.contract_address && HOLDING_STATUSES.includes(vault.vault_status);
@@ -500,6 +508,15 @@ export class IndexVaultService implements OnApplicationBootstrap {
       }),
       vault.vault_status === VaultStatus.locked ? this.basketBuyInProgress(vault) : Promise.resolve(null),
     ]);
+    let maxNavRoundWei: string | null = null;
+    if (vault.vault_status === VaultStatus.locked && vault.contract_address && vaultIsV13(vault)) {
+      maxNavRoundWei = await this.maxNavRaiseWei(vault, NAV_ROUND_MAX_MARGIN_BPS)
+        .then(wei => wei.toString())
+        .catch(err => {
+          this.logger.warn(`Index overview: NAV round maximum failed for vault ${vault.id}: ${(err as Error).message}`);
+          return null;
+        });
+    }
 
     return {
       vaultArchetype: vault.vault_archetype,
@@ -508,6 +525,7 @@ export class IndexVaultService implements OnApplicationBootstrap {
       rebalances: rebalances.map(r => this.serializeRebalance(r)),
       minTradeNative: MIN_TRADE_NATIVE.toString(),
       setupPending,
+      maxNavRoundWei,
     };
   }
 
@@ -860,6 +878,7 @@ export class IndexVaultService implements OnApplicationBootstrap {
    * 0 when the vault cannot expand or has no value yet.
    */
   async maxNavRaiseWei(vault: Vault, marginBps: number): Promise<bigint> {
+    // Read here as well as in governance: keep the form default and the proposal check identical.
     const vaultAddress = vault.contract_address as Address;
     const [{ navNative, vtOutstanding }, economics] = await Promise.all([
       this.readNavForPricing(vault),

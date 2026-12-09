@@ -59,7 +59,7 @@ import { SystemSettingsService } from '@/modules/globals/system-settings/system-
 import { RewardEventProducer } from '@/modules/rewards/services/reward-event-producer.service';
 import { TapToolsClient } from '@/modules/taptools/taptools.client';
 import { PaginatedResponseDto } from '@/modules/vaults/dto/paginated-response.dto';
-import { IndexVaultService } from '@/modules/vaults/index-vault/index-vault.service';
+import { IndexVaultService, NAV_ROUND_MAX_MARGIN_BPS } from '@/modules/vaults/index-vault/index-vault.service';
 import { GetAssetsToListRes } from '@/modules/vaults/phase-management/governance/dto/get-assets-to-list.res';
 import { EvmContractReader } from '@/modules/vaults/processing-tx/onchain/evm-contract-reader.service';
 import { EvmLiquidityService } from '@/modules/vaults/processing-tx/onchain/evm-liquidity.service';
@@ -2273,7 +2273,7 @@ export class GovernanceService {
             }
             const maxRaiseWei = await this.indexVaultService.maxNavRaiseWei(
               await this.indexVaultService.requireIndexVault(vaultId),
-              8_000
+              NAV_ROUND_MAX_MARGIN_BPS
             );
             const maxWei = BigInt(Math.round(acquireExpansionMaxAda)) * 10n ** 12n;
             if (maxWei > maxRaiseWei) {
