@@ -34,6 +34,7 @@ import { EvmGovernanceFeeService, FeePaymentNotVisibleError } from './evm-govern
 import { EvmSnapshotService } from './evm-snapshot.service';
 import { GovernanceFeeService } from './governance-fee.service';
 import { GovernanceRefundService } from './governance-refund.service';
+import { countSnapshotRecipients } from './snapshot-recipients.util';
 import { SnapshotService } from './snapshot.service';
 import { VoteCountingService } from './vote-counting.service';
 import { totalVotingPower as snapshotVotingPower, votingBalances } from './voting-power.util';
@@ -772,16 +773,15 @@ export class GovernanceService {
     await this.getVotingPower(vaultId, userId, 'create_proposal');
 
     const isEvmVote = vault.chain_type === ChainType.robinhood;
-    const minVotingDuration = isEvmVote
-      ? this.systemSettingsService.minVotingDurationEvm
-      : this.systemSettingsService.minVotingDuration;
+    // Dynamic minimum: small vaults (fewer than 10 holders) can vote in 1 hour, others 24 hours.
+    const minVotingDuration = this.systemSettingsService.minVotingDurationFor(countSnapshotRecipients(latestSnapshot));
     const maxVotingDuration = isEvmVote
       ? this.systemSettingsService.maxVotingDurationEvm
       : this.systemSettingsService.maxVotingDuration;
 
     if (createProposalReq.duration < minVotingDuration) {
       throw new BadRequestException(
-        `Voting duration must be at least ${minVotingDuration / 3600000} hours (${minVotingDuration}ms). Provided: ${createProposalReq.duration}ms`
+        `Voting duration must be at least ${minVotingDuration / 60000} minutes for this vault. Provided: ${createProposalReq.duration}ms`
       );
     }
 

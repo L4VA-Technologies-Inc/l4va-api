@@ -486,19 +486,17 @@ export class SystemSettingsService implements OnModuleInit {
     return this.evmFee(this.settings.governance_fee_voting_evm);
   }
 
-  get minVotingDuration(): number {
-    // Environment-based: 5 min (preprod) / 1 day (mainnet)
-    // Always use environment-based value (database setting is ignored for this)
-    return this.isMainnet ? 86400000 : 300000;
+  /**
+   * Shortest voting window for a vault with `holders` VT holders (both chains). Small vaults
+   * (fewer than 10 holders) can vote in 1 hour; others need 24 hours. 5 min on testnet.
+   */
+  minVotingDurationFor(holders: number): number {
+    if (!this.isMainnet) return 300000;
+    return holders < 10 ? 3600000 : 86400000;
   }
 
   get maxVotingDuration(): number {
     return this.settings.max_voting_duration || 259200000; // 3 days default
-  }
-
-  /** Robinhood voting window: 48 hours (5 min on testnet) to 14 days. */
-  get minVotingDurationEvm(): number {
-    return this.isMainnet ? 172800000 : 300000;
   }
 
   get maxVotingDurationEvm(): number {

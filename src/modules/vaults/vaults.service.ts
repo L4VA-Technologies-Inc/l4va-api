@@ -1643,6 +1643,7 @@ export class VaultsService {
     });
 
     const tokenHolders = countSnapshotRecipients(latestSnapshot);
+    const minVotingDurationMs = this.systemSettingsService.minVotingDurationFor(tokenHolders);
 
     const [adaPrice, ethPrice] = await Promise.all([this.priceService.getAdaPrice(), this.priceService.getEthPrice()]);
     const totalAcquiredAda = Number(vault.total_acquired_value_ada ?? 0);
@@ -1805,6 +1806,7 @@ export class VaultsService {
       acquireExpansionMarketPrice,
       expansionSchedule,
       ...expansionVtCap,
+      minVotingDurationMs,
       // Protocol fees
       // Per-asset rate: total fee = assetCount × protocolFeePerAssetLovelace
       protocolFeePerAssetLovelace: this.systemSettingsService.protocolFeePerAsset,
