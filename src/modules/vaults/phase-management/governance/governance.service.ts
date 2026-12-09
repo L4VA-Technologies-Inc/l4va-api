@@ -701,9 +701,13 @@ export class GovernanceService {
     }
 
     // During expansion or acquire expansion, only Distribution proposals are allowed
-    // All other proposal types involve extracting assets from vault which conflicts with expansion
+    // All other proposal types involve extracting assets from vault which conflicts with expansion.
+    // Exception: Cancel Expansion, which only ends a running (plain) expansion early.
     if (vault.vault_status === VaultStatus.expansion || vault.vault_status === VaultStatus.acquire_expansion) {
-      if (createProposalReq.type !== ProposalType.DISTRIBUTION) {
+      const allowedDuringExpansion =
+        createProposalReq.type === ProposalType.DISTRIBUTION ||
+        (createProposalReq.type === ProposalType.CANCEL_EXPANSION && vault.vault_status === VaultStatus.expansion);
+      if (!allowedDuringExpansion) {
         throw new BadRequestException(
           'During vault expansion, only Distribution proposals are allowed. ' +
             'Proposals that extract assets (Marketplace Actions, Burning, Termination, or new Expansions) must wait until the current expansion completes.'
@@ -808,6 +812,23 @@ export class GovernanceService {
         throw new BadRequestException(
           `Only one expansion proposal can be active at a time. ` +
             `Please wait for the current expansion proposal "${activeExpansionProposal.title}" to complete before creating a new one.`
+        );
+      }
+    }
+
+    // Only one cancel-expansion vote at a time
+    if (createProposalReq.type === ProposalType.CANCEL_EXPANSION) {
+      const activeCancelProposal = await this.proposalRepository.findOne({
+        where: {
+          vaultId,
+          proposalType: ProposalType.CANCEL_EXPANSION,
+          status: In([ProposalStatus.ACTIVE, ProposalStatus.UPCOMING]),
+        },
+      });
+
+      if (activeCancelProposal) {
+        throw new BadRequestException(
+          `A cancel expansion proposal ("${activeCancelProposal.title}") is already open for this vault.`
         );
       }
     }
@@ -2458,6 +2479,25 @@ export class GovernanceService {
           throw new BadRequestException('This vault has no recurring expansion to stop.');
         }
         proposal.metadata.stopRecurringExpansion = { scheduleId: series.id };
+        break;
+      }
+
+      case ProposalType.CANCEL_EXPANSION: {
+        if (vault.chain_type === ChainType.robinhood) {
+          throw new BadRequestException('Cancel Expansion proposals are only available on Cardano vaults');
+        }
+        if (vault.vault_status !== VaultStatus.expansion) {
+          throw new BadRequestException('This vault has no running expansion to cancel.');
+        }
+        const runningExpansion = await this.proposalRepository.findOne({
+          where: { vaultId, proposalType: ProposalType.EXPANSION, status: ProposalStatus.EXECUTED },
+          order: { executionDate: 'DESC' },
+          select: ['id'],
+        });
+        if (!runningExpansion) {
+          throw new BadRequestException('Could not find the executed expansion proposal for this vault.');
+        }
+        proposal.metadata.cancelExpansion = { expansionProposalId: runningExpansion.id };
         break;
       }
 

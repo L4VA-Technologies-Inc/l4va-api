@@ -1018,6 +1018,9 @@ export class GovernanceExecutionService {
         case ProposalType.ACQUIRE_EXPANSION:
           return await this.executeAcquireExpansionProposal(proposal);
 
+        case ProposalType.CANCEL_EXPANSION:
+          return await this.executeCancelExpansionProposal(proposal);
+
         default:
           this.logger.warn(`Unknown proposal type: ${proposal.proposalType}`);
           return false;
@@ -2651,6 +2654,68 @@ export class GovernanceExecutionService {
   async executeExpansionProposal(proposal: Proposal): Promise<boolean> {
     try {
       return await this.expansionService.executeExpansion(proposal);
+    } catch (error) {
+      await this.storeExecutionError(proposal, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Execute CANCEL_EXPANSION proposal actions (Cardano).
+   * Shortens the running expansion so its window ends now. The lifecycle cron
+   * (handleExpansionToLocked) then closes it the normal way on its next tick:
+   * expansion claims, datum -> SUCCESSFUL, vault -> locked, distribution.
+   * If the targeted expansion already ended while the vote ran, there is nothing to do.
+   */
+  async executeCancelExpansionProposal(proposal: Proposal): Promise<boolean> {
+    try {
+      const vault: Pick<Vault, 'id' | 'vault_status' | 'expansion_phase_start' | 'expansion_duration'> =
+        await this.vaultRepository.findOne({
+          where: { id: proposal.vaultId },
+          select: ['id', 'vault_status', 'expansion_phase_start', 'expansion_duration'],
+        });
+
+      if (!vault) {
+        throw new Error(`Vault ${proposal.vaultId} not found`);
+      }
+
+      if (vault.vault_status !== VaultStatus.expansion || !vault.expansion_phase_start) {
+        this.logger.log(
+          `Cancel expansion proposal ${proposal.id}: vault ${vault.id} is no longer in expansion ` +
+            `(status ${vault.vault_status}); nothing to cancel`
+        );
+        return true;
+      }
+
+      const targetExpansionId = proposal.metadata?.cancelExpansion?.expansionProposalId;
+      const runningExpansion = await this.proposalRepository.findOne({
+        where: { vaultId: vault.id, proposalType: ProposalType.EXPANSION, status: ProposalStatus.EXECUTED },
+        order: { executionDate: 'DESC' },
+        select: ['id'],
+      });
+      if (targetExpansionId && runningExpansion?.id !== targetExpansionId) {
+        this.logger.log(
+          `Cancel expansion proposal ${proposal.id}: the targeted expansion ${targetExpansionId} already ended ` +
+            `(running expansion is ${runningExpansion?.id ?? 'none'}); nothing to cancel`
+        );
+        return true;
+      }
+
+      const start = new Date(vault.expansion_phase_start).getTime();
+      const newDuration = Math.max(1, Date.now() - start);
+      const currentDuration = Number(vault.expansion_duration ?? 0);
+      if (currentDuration > 0 && currentDuration <= newDuration) {
+        this.logger.log(`Cancel expansion proposal ${proposal.id}: expansion of vault ${vault.id} has already ended`);
+        return true;
+      }
+
+      await this.vaultRepository.update({ id: vault.id }, { expansion_duration: newDuration });
+      this.logger.log(
+        `Cancel expansion proposal ${proposal.id}: vault ${vault.id} expansion window now ends ` +
+          `${new Date(start + newDuration).toISOString()} (was ${new Date(start + currentDuration).toISOString()}); ` +
+          `lifecycle will close it on its next run`
+      );
+      return true;
     } catch (error) {
       await this.storeExecutionError(proposal, error);
       throw error;
