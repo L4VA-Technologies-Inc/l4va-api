@@ -674,6 +674,8 @@ export class SystemSettingsService implements OnModuleInit {
         return this.governanceFeeProposalMarketplaceAction;
       case 'stop_recurring_expansion':
         return this.governanceFeeProposalExpansion;
+      case 'cancel_expansion':
+        return this.governanceFeeProposalExpansion;
       default:
         this.logger.warn(`Unknown proposal type: "${proposalType}" - returning 0`);
         return 0;

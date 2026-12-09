@@ -141,7 +141,7 @@ export class Proposal {
     // Expansion / acquire expansion: how the window closed (set by ExpansionService on close).
     expansionClose?: {
       closedAt: string; // ISO date string
-      reason: 'duration_expired' | 'asset_max_reached' | 'max_ada_reached';
+      reason: 'duration_expired' | 'asset_max_reached' | 'max_ada_reached' | 'cancelled_by_proposal';
       txHash?: string;
     };
 
@@ -188,6 +188,9 @@ export class Proposal {
 
     /** STOP_RECURRING_EXPANSION: the series this proposal ends. */
     stopRecurringExpansion?: { scheduleId: string };
+
+    /** CANCEL_EXPANSION (Cardano): the executed EXPANSION proposal whose window this proposal closes. */
+    cancelExpansion?: { expansionProposalId: string };
 
     // Asset whitelist update data
     assetsWhitelist?: Array<{

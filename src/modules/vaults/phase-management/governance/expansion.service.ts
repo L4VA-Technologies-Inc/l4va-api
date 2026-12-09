@@ -119,7 +119,7 @@ export class ExpansionService {
   async closeExpansion(
     vaultId: string,
     proposalId: string,
-    reason: 'duration_expired' | 'asset_max_reached',
+    reason: 'duration_expired' | 'asset_max_reached' | 'cancelled_by_proposal',
     expansionMultipliers: [string, string | null, number][]
   ): Promise<void> {
     this.logger.log(`Closing expansion for vault ${vaultId}, reason: ${reason}`);
@@ -185,7 +185,7 @@ export class ExpansionService {
    */
   private async recordExpansionClose(
     proposalId: string,
-    reason: 'duration_expired' | 'asset_max_reached' | 'max_ada_reached',
+    reason: 'duration_expired' | 'asset_max_reached' | 'max_ada_reached' | 'cancelled_by_proposal',
     txHash: string
   ): Promise<void> {
     const expansionClose = { closedAt: new Date().toISOString(), reason, txHash };
@@ -224,13 +224,31 @@ export class ExpansionService {
 
     // Determine the reason for closing expansion
     const expansionConfig = expansionProposal.metadata?.expansion;
-    let closeReason: 'duration_expired' | 'asset_max_reached' = 'duration_expired';
+    let closeReason: 'duration_expired' | 'asset_max_reached' | 'cancelled_by_proposal' = 'duration_expired';
 
     if (expansionConfig && !expansionConfig.noMax && expansionConfig.assetMax) {
       const currentAssetCount = expansionConfig.currentAssetCount || 0;
       if (currentAssetCount >= expansionConfig.assetMax) {
         closeReason = 'asset_max_reached';
         this.logger.log(`Expansion closing due to asset max reached: ${currentAssetCount}/${expansionConfig.assetMax}`);
+      }
+    }
+
+    // A passed Cancel Expansion proposal shortened this window: record that as the reason.
+    if (closeReason === 'duration_expired') {
+      const cancelProposal = await this.proposalRepository
+        .createQueryBuilder('proposal')
+        .select(['proposal.id'])
+        .where('proposal.vault_id = :vaultId', { vaultId: vault.id })
+        .andWhere('proposal.proposal_type = :type', { type: ProposalType.CANCEL_EXPANSION })
+        .andWhere('proposal.status = :status', { status: ProposalStatus.EXECUTED })
+        .andWhere(`proposal.metadata -> 'cancelExpansion' ->> 'expansionProposalId' = :expansionId`, {
+          expansionId: expansionProposal.id,
+        })
+        .getOne();
+      if (cancelProposal) {
+        closeReason = 'cancelled_by_proposal';
+        this.logger.log(`Expansion closing because cancel proposal ${cancelProposal.id} passed`);
       }
     }
 
