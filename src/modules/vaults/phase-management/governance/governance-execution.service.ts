@@ -2688,10 +2688,10 @@ export class GovernanceExecutionService {
       }
 
       const targetExpansionId = proposal.metadata?.cancelExpansion?.expansionProposalId;
-      const runningExpansion = await this.proposalRepository.findOne({
+      const runningExpansion: Pick<Proposal, 'id' | 'executionDate'> | null = await this.proposalRepository.findOne({
         where: { vaultId: vault.id, proposalType: ProposalType.EXPANSION, status: ProposalStatus.EXECUTED },
         order: { executionDate: 'DESC' },
-        select: ['id'],
+        select: ['id', 'executionDate'],
       });
       if (targetExpansionId && runningExpansion?.id !== targetExpansionId) {
         this.logger.log(
