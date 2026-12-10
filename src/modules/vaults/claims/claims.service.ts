@@ -11,6 +11,7 @@ import { In, Repository } from 'typeorm';
 import { ClaimResponseDto, ClaimResponseItemsDto } from './dto/claim-response.dto';
 import { GetClaimsDto } from './dto/get-claims.dto';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { Asset } from '@/database/asset.entity';
 import { Claim } from '@/database/claim.entity';
 import { Transaction } from '@/database/transaction.entity';
@@ -61,9 +62,7 @@ export class ClaimsService {
     this.adminHash = this.configService.get<string>('ADMIN_KEY_HASH');
     this.isMainnet = this.configService.get<string>('CARDANO_NETWORK') === 'mainnet';
 
-    this.blockfrost = new BlockFrostAPI({
-      projectId: this.configService.get<string>('BLOCKFROST_API_KEY'),
-    });
+    this.blockfrost = createBlockfrostApi(this.configService);
   }
 
   /**
@@ -357,6 +356,7 @@ export class ClaimsService {
         }
 
         const claim = this.claimRepository.create({
+          user: { id: tx.user.id },
           vault: { id: vault.id },
           type: ClaimType.CANCELLATION,
           lovelace_amount: String(tx.amount), // ADA amount to return

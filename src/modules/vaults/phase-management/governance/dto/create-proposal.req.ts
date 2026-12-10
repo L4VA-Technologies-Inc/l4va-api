@@ -13,6 +13,9 @@ import {
   Matches,
   ArrayMinSize,
   ValidateIf,
+  IsInt,
+  Min,
+  Max,
 } from 'class-validator';
 
 import { AssetWhitelistDto } from '@/modules/vaults/dto/assetWhitelist.dto';
@@ -432,6 +435,23 @@ export class ExpansionEvmAssetDto {
   label?: string;
 }
 
+export class AcquireExpansionRecurringReq {
+  @ApiProperty({ description: 'Hours between round starts (24–720)', example: 24 })
+  @IsInt()
+  @Min(24)
+  @Max(720)
+  @Expose()
+  intervalHours: number;
+
+  @ApiProperty({ description: 'Rounds in the series, the first included; null = until stopped', required: false })
+  @IsOptional()
+  @IsInt()
+  @Min(2)
+  @Max(365)
+  @Expose()
+  maxRounds?: number | null;
+}
+
 export class CreateProposalReq {
   @ApiProperty({
     description: 'Title of the proposal',
@@ -685,15 +705,16 @@ export class CreateProposalReq {
   acquireExpansionNoMax?: boolean;
 
   @ApiProperty({
-    description: 'Pricing method for acquire expansion: "limit" or "market"',
+    description:
+      'Pricing method for acquire expansion: "limit", "market", or "nav" (Robinhood index vaults: VT at pre-money NAV per VT)',
     required: false,
-    enum: ['limit', 'market'],
+    enum: ['limit', 'market', 'nav'],
     example: 'market',
   })
   @IsOptional()
   @IsString()
   @Expose()
-  acquireExpansionPriceType?: 'limit' | 'market';
+  acquireExpansionPriceType?: 'limit' | 'market' | 'nav';
 
   @ApiProperty({
     description: 'Limit price (VT per 1 ADA, up to 6 decimals) when using limit pricing',
@@ -717,6 +738,18 @@ export class CreateProposalReq {
   @Type(() => AssetWhitelistProposalDto)
   @Expose()
   assetsWhitelist?: AssetWhitelistProposalDto[];
+
+  @ApiProperty({
+    description:
+      'Robinhood index vaults, NAV pricing: repeat the acquire expansion every intervalHours (maxRounds rounds, null = until stopped)',
+    type: AcquireExpansionRecurringReq,
+    required: false,
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AcquireExpansionRecurringReq)
+  @Expose()
+  acquireExpansionRecurring?: AcquireExpansionRecurringReq;
 
   @ApiProperty({
     description: 'New target basket for index re-weight proposals (index-weighted Robinhood vaults only)',

@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, MoreThanOrEqual, Repository } from 'typeorm';
+import { Repository } from 'typeorm';
 import { formatEther } from 'viem';
 
 import { TransactionsService } from '../../processing-tx/offchain-tx/transactions.service';
@@ -14,6 +14,7 @@ import { Transaction } from '@/database/transaction.entity';
 import { User } from '@/database/user.entity';
 import { Vault } from '@/database/vault.entity';
 import { SystemSettingsService } from '@/modules/globals/system-settings';
+import { sumExpansionAcquireWei } from '@/modules/vaults/processing-tx/onchain/evm-acquire-signatures';
 import { ProposalStatus, ProposalType } from '@/types/proposal.types';
 import { TransactionStatus, TransactionType } from '@/types/transaction.types';
 import { VaultStatus } from '@/types/vault.types';
@@ -242,26 +243,10 @@ export class AcquireService {
   /** ETH sent into the current acquire expansion: in-flight and confirmed acquires since it opened. */
   private async ethRaisedInExpansion(vault: Vault): Promise<bigint> {
     if (!vault.expansion_phase_start) return 0n;
-    const txs = await this.transactionRepository.find({
-      where: {
-        vault_id: vault.id,
-        type: TransactionType.acquire,
-        is_expansion: true,
-        status: In([TransactionStatus.pending, TransactionStatus.submitted, TransactionStatus.confirmed]),
-        created_at: MoreThanOrEqual(vault.expansion_phase_start),
-      },
-      select: ['id', 'metadata'],
-    });
-    let total = 0n;
-    for (const tx of txs) {
-      const assets: any[] = Array.isArray(tx.metadata?.assets) ? tx.metadata.assets : [];
-      for (const a of assets) {
-        const isEth =
-          String(a?.type || '').toLowerCase() === 'eth' ||
-          String(a?.policyId || '').toLowerCase() === '0x0000000000000000000000000000000000000000';
-        if (isEth) total += this.weiOf(a.quantity);
-      }
-    }
-    return total;
+    return sumExpansionAcquireWei(this.transactionRepository, vault.id, vault.expansion_phase_start, [
+      TransactionStatus.pending,
+      TransactionStatus.submitted,
+      TransactionStatus.confirmed,
+    ]);
   }
 }

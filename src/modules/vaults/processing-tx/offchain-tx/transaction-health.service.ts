@@ -3,7 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Brackets, Repository } from 'typeorm';
 import { createPublicClient, PublicClient } from 'viem';
 
 import { BlockchainWebhookService } from '../onchain/blockchain-webhook.service';
@@ -12,6 +12,7 @@ import { EvmVaultEventReconciler, VaultLogInput } from '../onchain/evm-vault-eve
 
 import { TransactionsService } from './transactions.service';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { buildEvmTransport } from '@/common/evm/evm-transport';
 import { Transaction } from '@/database/transaction.entity';
 import { EvmReconciliationStatus, TransactionStatus, TransactionType } from '@/types/transaction.types';
@@ -22,8 +23,16 @@ export class TransactionHealthService {
   private readonly blockfrost: BlockFrostAPI;
   private readonly evmClient?: PublicClient;
   private readonly STUCK_TRANSACTION_TIMEOUT_MINUTES = 1;
+  /**
+   * A Cardano tx missing from the API (404) is failed only after this long. Without the webhook a
+   * premature `failed` is never corrected, and a fresh tx can be 404 for a while (mempool, indexer lag).
+   */
+  private readonly CARDANO_NOT_FOUND_FAIL_MINUTES = 30;
   private readonly MAX_RECONCILIATION_ATTEMPTS = 12;
   private readonly RECONCILIATION_BATCH_SIZE = 50;
+  private readonly CARDANO_POLL_BATCH_SIZE = 100;
+  private cardanoPollRunning = false;
+  private lastSeenCardanoBlock: string | null = null;
 
   constructor(
     @InjectRepository(Transaction)
@@ -34,9 +43,7 @@ export class TransactionHealthService {
     private readonly vaultEventReconciler: EvmVaultEventReconciler,
     private readonly evmContributionBackfillService: EvmContributionBackfillService
   ) {
-    this.blockfrost = new BlockFrostAPI({
-      projectId: this.configService.get<string>('BLOCKFROST_API_KEY'),
-    });
+    this.blockfrost = createBlockfrostApi(this.configService);
 
     // Initialize EVM client
     const evmRpcUrl = this.configService.get<string>('EVM_RPC_URL');
@@ -44,6 +51,70 @@ export class TransactionHealthService {
       this.evmClient = createPublicClient({
         transport: buildEvmTransport(this.configService, evmRpcUrl),
       }) as PublicClient;
+    }
+  }
+
+  /**
+   * Cardano confirmation poller — replaces the Blockfrost tx webhook (Demeter has no webhooks).
+   *
+   * Every 20 s (≈ one Cardano block): no API call when nothing is
+   * `submitted`; otherwise one `blocks/latest` call, and only on a new block each submitted tx is
+   * looked up via `txs(hash)` and applied through the shared webhook logic. A tx not in a block yet
+   * (404 / no height) stays `submitted`; the 10-minute stuck sweep still owns the failure timeout.
+   */
+  @Cron('*/20 * * * * *')
+  async pollSubmittedCardanoTransactions(): Promise<void> {
+    if (this.cardanoPollRunning) return;
+    this.cardanoPollRunning = true;
+    try {
+      const pending = await this.transactionRepository
+        .createQueryBuilder('transaction')
+        // Backend-submitted txs (e.g. batch cancellations) are saved as `pending` with a hash and
+        // used to be settled by the webhook. Only recent ones: old `pending` rows with a hash are
+        // abandoned builds and would cost a lookup on every block.
+        .where(
+          new Brackets(qb =>
+            qb
+              .where('transaction.status = :submitted', { submitted: TransactionStatus.submitted })
+              .orWhere("(transaction.status = :pending AND transaction.created_at > now() - interval '2 days')", {
+                pending: TransactionStatus.pending,
+              })
+          )
+        )
+        .andWhere('transaction.tx_hash IS NOT NULL')
+        .andWhere('transaction.chain_id IS NULL')
+        .andWhere("transaction.tx_hash NOT LIKE '0x%'")
+        // Newest first: a 404 does not touch updated_at, so ascending order would let old rows that
+        // never land take the whole batch and starve fresh ones. Old `submitted` rows are failed by
+        // the stuck sweep; `pending` ones age out after 2 days.
+        .orderBy('transaction.updated_at', 'DESC')
+        .limit(this.CARDANO_POLL_BATCH_SIZE)
+        .getMany();
+      if (pending.length === 0) return;
+
+      const latest = await this.blockfrost.blocksLatest();
+      if (latest.hash === this.lastSeenCardanoBlock) return;
+
+      let applied = 0;
+      for (const tx of pending) {
+        try {
+          const onchain = await this.blockfrost.txs(tx.tx_hash);
+          if (await this.blockchainWebhookService.applyCardanoTransaction(onchain)) applied++;
+        } catch (error) {
+          if ((error as { status_code?: number })?.status_code !== 404) {
+            this.logger.warn(
+              `Cardano poll: lookup of ${tx.tx_hash} failed: ${error instanceof Error ? error.message : error}`
+            );
+          }
+        }
+      }
+      // Advance only after a full pass, so a failed lookup is retried on the same block.
+      this.lastSeenCardanoBlock = latest.hash;
+      if (applied > 0) this.logger.log(`Cardano poll: ${applied}/${pending.length} submitted tx(s) settled`);
+    } catch (error) {
+      this.logger.warn(`Cardano poll failed: ${error instanceof Error ? error.message : error}`);
+    } finally {
+      this.cardanoPollRunning = false;
     }
   }
 
@@ -247,20 +318,8 @@ export class TransactionHealthService {
           `Cardano transaction ${transaction.tx_hash} is confirmed on-chain (block: ${blockchainTx.block_height}), updating status`
         );
 
-        await this.transactionsService.updateTransactionStatusByHash(
-          transaction.tx_hash,
-          blockchainTx.index,
-          TransactionStatus.confirmed
-        );
-
-        if (!transaction) {
-          return null;
-        }
-
-        if (transaction.type === TransactionType.contribute || transaction.type === TransactionType.acquire) {
-          const lockedCount = await this.transactionsService.lockAssetsForTransaction(transaction.id);
-          this.logger.log(`Locked ${lockedCount} assets for transaction ${transaction.tx_hash}`);
-        }
+        // Same post-confirmation logic as the (retired) Blockfrost webhook.
+        await this.blockchainWebhookService.applyCardanoTransaction(blockchainTx);
       } else {
         // Transaction exists but not yet in a block
         this.logger.warn(
@@ -273,8 +332,15 @@ export class TransactionHealthService {
       const errorMessage = error instanceof Error ? error.message : String(error);
 
       if (statusCode === 404) {
+        const ageMinutes = (Date.now() - new Date(transaction.updated_at).getTime()) / 60_000;
+        if (ageMinutes < this.CARDANO_NOT_FOUND_FAIL_MINUTES) {
+          this.logger.warn(
+            `Cardano transaction ${transaction.tx_hash} not found yet (${Math.round(ageMinutes)} min), keeping it for the poller`
+          );
+          return;
+        }
         this.logger.error(
-          `Cardano transaction ${transaction.tx_hash} not found on-chain after ${this.STUCK_TRANSACTION_TIMEOUT_MINUTES} minutes, marking as failed`
+          `Cardano transaction ${transaction.tx_hash} not found on-chain after ${this.CARDANO_NOT_FOUND_FAIL_MINUTES} minutes, marking as failed`
         );
 
         // Mark as failed if not found after timeout period

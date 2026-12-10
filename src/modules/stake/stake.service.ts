@@ -24,6 +24,7 @@ import { toHumanAmountNumber } from './stake-amounts';
 import { buildStakingApyByTokenType, calculateStakeReward, type StakeApy } from './stake-apy';
 import { encodeStakeDatum, tryDecodeStakeDatum } from './stake-datum';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { createLucidBlockfrostProvider, lucidNetworkFromCardanoEnv } from '@/common/cardano/blockfrost-lucid';
 import { formatCip674MetadataMessage } from '@/common/cardano/cip674-metadata';
 import { normalizeLucidCardanoError } from '@/common/cardano/lucid-error-normalizer';
@@ -116,7 +117,7 @@ export class StakeService {
     this.network = lucidNetworkFromCardanoEnv(this.isMainnet);
     this.blockfrostProjectId = this.configService.getOrThrow<string>('BLOCKFROST_API_KEY');
     this.contractAddress = this.configService.getOrThrow<string>('CONTRACT_ADDRESS');
-    this.blockfrost = new BlockFrostAPI({ projectId: this.blockfrostProjectId });
+    this.blockfrost = createBlockfrostApi(this.configService, this.blockfrostProjectId);
     this.referenceScriptTxHash = this.configService.getOrThrow<string>('REFERENCE_SCRIPT_TX_HASH');
     this.referenceScriptIndex = parseInt(this.configService.get<string>('REFERENCE_SCRIPT_INDEX') ?? '0', 10);
     this.adminAddress = this.configService.getOrThrow<string>('L4VA_TREASURY_ADDRESS');

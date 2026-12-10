@@ -16,6 +16,7 @@ import {
   TokenSwap,
 } from './dto/token-detail.dto';
 
+import { createMainnetBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { Market } from '@/database/market.entity';
 import { MarketService } from '@/modules/market/market.service';
 import { PriceService } from '@/modules/price/price.service';
@@ -48,6 +49,8 @@ export class TokensService {
   private mainnetBlockfrost: BlockFrostAPI | null = null;
   /** Vault address → its ERC-20 vault token. Immutable on-chain, so cached forever. */
   private readonly vaultTokenByVault = new Map<string, string>();
+  /** Vault id → 24h %Δ from the chart series, cached briefly so the list doesn't refetch candles. */
+  private readonly vaultChange24h = new Map<string, { value: number | null; at: number }>();
 
   constructor(
     private readonly configService: ConfigService,
@@ -59,14 +62,11 @@ export class TokensService {
 
   private getMainnetBlockfrost(): BlockFrostAPI {
     if (!this.mainnetBlockfrost) {
-      const isMainnet = this.configService.get<string>('CARDANO_NETWORK') === 'mainnet';
-      const projectId =
-        this.configService.get<string>('BLOCKFROST_API_KEY_MAINNET') ||
-        (isMainnet ? this.configService.get<string>('BLOCKFROST_API_KEY') : undefined);
-      if (!projectId) {
+      const client = createMainnetBlockfrostApi(this.configService);
+      if (!client) {
         throw new Error('BLOCKFROST_API_KEY_MAINNET is not configured');
       }
-      this.mainnetBlockfrost = new BlockFrostAPI({ projectId });
+      this.mainnetBlockfrost = client;
     }
     return this.mainnetBlockfrost;
   }
@@ -538,9 +538,44 @@ export class TokensService {
     const seed = await this.marketService.listRobinhoodTokens(MarketTokenKind.memecoin);
     const [enriched, vaultTokens] = await Promise.all([
       this.enrichRobinhoodTokens(seed.filter(t => !!t.contract_address).map(t => this.marketToTokenSeed(t))),
-      this.marketService.listVaultLpTokens(ChainType.robinhood),
+      this.marketService.listVaultLpTokens(ChainType.robinhood).then(rows => this.withChartChange24h(rows)),
     ]);
     return [...vaultTokens, ...enriched];
+  }
+
+  /**
+   * The stored / DexScreener h24 change is 0 for pools without swaps, while the USD price still
+   * drifts with ETH. Use the same 1d series the token page charts so the table matches it.
+   */
+  private async withChartChange24h<T extends { vault_id?: string | null; change_24h?: number | string | null }>(
+    rows: T[]
+  ): Promise<T[]> {
+    const TTL_MS = 5 * 60_000;
+    return this.mapWithConcurrency(rows, 4, async row => {
+      const id = row.vault_id;
+      if (!id) return row;
+      let cached = this.vaultChange24h.get(id);
+      if (!cached || Date.now() - cached.at > TTL_MS) {
+        let value: number | null = null;
+        try {
+          const { ohlcv } = await this.getVaultOhlc(id, '1d', INTERVAL_TO_DAYS['1d']);
+          const pts = (ohlcv || [])
+            .map(p => ({ time: Number(p.time), open: Number(p.open), close: Number(p.close) }))
+            .filter(p => Number.isFinite(p.time) && Number.isFinite(p.close))
+            .sort((a, b) => a.time - b.time);
+          if (pts.length >= 2) {
+            const first = pts[0].open || pts[0].close;
+            const last = pts[pts.length - 1].close;
+            if (first > 0) value = ((last - first) / first) * 100;
+          }
+        } catch (error) {
+          this.logger.warn(`24h change unavailable for vault ${id}: ${(error as Error).message}`);
+        }
+        cached = { value, at: Date.now() };
+        this.vaultChange24h.set(id, cached);
+      }
+      return cached.value != null ? { ...row, change_24h: cached.value } : row;
+    });
   }
 
   async getRobinhoodRwas() {

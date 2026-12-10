@@ -1,8 +1,11 @@
+import { BlockFrostAPI } from '@blockfrost/blockfrost-js';
 import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, MoreThanOrEqual, Repository } from 'typeorm';
+import { In, IsNull, MoreThan, MoreThanOrEqual, Not, Repository } from 'typeorm';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { Asset } from '@/database/asset.entity';
 import { Claim } from '@/database/claim.entity';
 import { Proposal } from '@/database/proposal.entity';
@@ -18,9 +21,21 @@ import { ProposalStatus, ProposalType } from '@/types/proposal.types';
 import { TransactionStatus, TransactionType } from '@/types/transaction.types';
 import { SmartContractVaultStatus, VaultStatus } from '@/types/vault.types';
 
+/** "receipt" in hex: the token the contribute validator mints with every contribution / acquire. */
+const RECEIPT_TAG_HEX = '72656365697074';
+
+/**
+ * A submitted contribution not seen on chain after this long can never land: its validity
+ * interval (2 h, see H-3 in executeExpansion) has passed. Newer ones still hold the close.
+ */
+const IN_FLIGHT_CONTRIBUTION_WINDOW_MS = 3 * 60 * 60 * 1000;
+
 @Injectable()
 export class ExpansionService {
   private readonly logger = new Logger(ExpansionService.name);
+  private readonly blockfrost: BlockFrostAPI;
+  /** Vaults whose blocked close was already reported to Slack (cleared once the close goes ahead). */
+  private readonly closeBlockAlerted = new Set<string>();
 
   constructor(
     @InjectRepository(Proposal)
@@ -36,8 +51,11 @@ export class ExpansionService {
     private readonly distributionCalculationService: DistributionCalculationService,
     private readonly alertsService: AlertsService,
     private readonly transactionsService: TransactionsService,
-    private readonly dexHunterPricingService: DexHunterPricingService
-  ) {}
+    private readonly dexHunterPricingService: DexHunterPricingService,
+    private readonly configService: ConfigService
+  ) {
+    this.blockfrost = createBlockfrostApi(this.configService);
+  }
 
   /**
    * Execute expansion proposal
@@ -119,7 +137,7 @@ export class ExpansionService {
   async closeExpansion(
     vaultId: string,
     proposalId: string,
-    reason: 'duration_expired' | 'asset_max_reached',
+    reason: 'duration_expired' | 'asset_max_reached' | 'cancelled_by_proposal',
     expansionMultipliers: [string, string | null, number][]
   ): Promise<void> {
     this.logger.log(`Closing expansion for vault ${vaultId}, reason: ${reason}`);
@@ -185,7 +203,7 @@ export class ExpansionService {
    */
   private async recordExpansionClose(
     proposalId: string,
-    reason: 'duration_expired' | 'asset_max_reached' | 'max_ada_reached',
+    reason: 'duration_expired' | 'asset_max_reached' | 'max_ada_reached' | 'cancelled_by_proposal',
     txHash: string
   ): Promise<void> {
     const expansionClose = { closedAt: new Date().toISOString(), reason, txHash };
@@ -196,6 +214,89 @@ export class ExpansionService {
       .where('id = :id', { id: proposalId })
       .setParameters({ close: JSON.stringify(expansionClose) })
       .execute();
+  }
+
+  /**
+   * Why an expansion must not close yet, or null when it may.
+   * 1. Settles DB rows whose tx is already on chain (syncVaultTransactions).
+   * 2. Waits for contributions sent but not settled yet, unless they are too old to ever land.
+   * 3. Reads the receipt UTxOs at the vault's contract: each must be a confirmed contribution or
+   *    acquire of this vault in the DB. An unknown one blocks the close and alerts once.
+   */
+  private async findExpansionCloseBlocker(vaultId: string, expansionStart: Date): Promise<string | null> {
+    const vault: Pick<Vault, 'id' | 'contract_address' | 'script_hash'> | null = await this.vaultRepository.findOne({
+      where: { id: vaultId },
+      select: ['id', 'contract_address', 'script_hash'],
+    });
+    if (!vault?.contract_address || !vault.script_hash) {
+      return 'vault has no contract address or script hash to check the chain against';
+    }
+
+    try {
+      await this.transactionsService.syncVaultTransactions(vaultId);
+    } catch (error) {
+      return `could not sync vault transactions with the chain: ${error?.message ?? error}`;
+    }
+
+    const inFlight = await this.transactionsRepository.count({
+      where: {
+        vault_id: vaultId,
+        type: TransactionType.contribute,
+        status: In([TransactionStatus.submitted, TransactionStatus.pending]),
+        tx_hash: Not(IsNull()),
+        created_at: MoreThanOrEqual(expansionStart),
+        updated_at: MoreThan(new Date(Date.now() - IN_FLIGHT_CONTRIBUTION_WINDOW_MS)),
+      },
+    });
+    if (inFlight > 0) {
+      return `${inFlight} contribution(s) submitted but not confirmed yet`;
+    }
+
+    let receiptTxHashes: string[];
+    try {
+      const utxos = await this.blockfrost.addressesUtxosAssetAll(
+        vault.contract_address,
+        vault.script_hash + RECEIPT_TAG_HEX
+      );
+      receiptTxHashes = [...new Set(utxos.map(u => u.tx_hash))];
+    } catch (error) {
+      if (error?.status_code === 404) {
+        receiptTxHashes = [];
+      } else {
+        return `could not read receipt UTxOs at ${vault.contract_address}: ${error?.message ?? error}`;
+      }
+    }
+
+    if (receiptTxHashes.length > 0) {
+      const known = await this.transactionsRepository.find({
+        where: {
+          vault_id: vaultId,
+          tx_hash: In(receiptTxHashes),
+          type: In([TransactionType.contribute, TransactionType.acquire]),
+          status: TransactionStatus.confirmed,
+        },
+        select: ['tx_hash'],
+      });
+      const knownHashes = new Set(known.map(t => t.tx_hash));
+      const unknown = receiptTxHashes.filter(h => !knownHashes.has(h));
+      if (unknown.length > 0) {
+        if (!this.closeBlockAlerted.has(vaultId)) {
+          this.closeBlockAlerted.add(vaultId);
+          await this.alertsService.sendAlert('expansion_close_blocked_unknown_contribution', {
+            vaultId,
+            contractAddress: vault.contract_address,
+            unknownTxHashes: unknown.join(', '),
+            details:
+              'Receipt UTxOs at the vault contract have no confirmed contribution in the DB. ' +
+              'The expansion stays open until they are reconciled.',
+          });
+        }
+        return `${unknown.length} on-chain contribution(s) not confirmed in the DB: ${unknown.join(', ')}`;
+      }
+    }
+
+    this.closeBlockAlerted.delete(vaultId);
+    return null;
   }
 
   /**
@@ -222,15 +323,42 @@ export class ExpansionService {
       return;
     }
 
+    // Close only once every contribution that reached the contract is confirmed in the DB:
+    // claims are created from confirmed rows only, so anything missed would sit in the vault
+    // with no VT for its contributor. The lifecycle cron retries every minute.
+    const closeBlocker = await this.findExpansionCloseBlocker(vault.id, vault.expansion_phase_start);
+    if (closeBlocker) {
+      this.logger.warn(`Expansion close for vault ${vault.id} postponed: ${closeBlocker}`);
+      return;
+    }
+
     // Determine the reason for closing expansion
     const expansionConfig = expansionProposal.metadata?.expansion;
-    let closeReason: 'duration_expired' | 'asset_max_reached' = 'duration_expired';
+    let closeReason: 'duration_expired' | 'asset_max_reached' | 'cancelled_by_proposal' = 'duration_expired';
 
     if (expansionConfig && !expansionConfig.noMax && expansionConfig.assetMax) {
       const currentAssetCount = expansionConfig.currentAssetCount || 0;
       if (currentAssetCount >= expansionConfig.assetMax) {
         closeReason = 'asset_max_reached';
         this.logger.log(`Expansion closing due to asset max reached: ${currentAssetCount}/${expansionConfig.assetMax}`);
+      }
+    }
+
+    // A passed Cancel Expansion proposal shortened this window: record that as the reason.
+    if (closeReason === 'duration_expired') {
+      const cancelProposal = await this.proposalRepository
+        .createQueryBuilder('proposal')
+        .select(['proposal.id'])
+        .where('proposal.vault_id = :vaultId', { vaultId: vault.id })
+        .andWhere('proposal.proposal_type = :type', { type: ProposalType.CANCEL_EXPANSION })
+        .andWhere('proposal.status = :status', { status: ProposalStatus.EXECUTED })
+        .andWhere(`proposal.metadata -> 'cancelExpansion' ->> 'expansionProposalId' = :expansionId`, {
+          expansionId: expansionProposal.id,
+        })
+        .getOne();
+      if (cancelProposal) {
+        closeReason = 'cancelled_by_proposal';
+        this.logger.log(`Expansion closing because cancel proposal ${cancelProposal.id} passed`);
       }
     }
 

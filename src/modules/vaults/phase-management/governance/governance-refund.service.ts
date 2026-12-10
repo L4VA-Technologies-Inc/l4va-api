@@ -8,6 +8,7 @@ import { Repository } from 'typeorm';
 import { TransactionsService } from '../../processing-tx/offchain-tx/transactions.service';
 import { EvmAdminSigner } from '../../processing-tx/onchain/evm-admin-signer.service';
 
+import { cardanoApiBaseUrl } from '@/common/cardano/blockfrost-api';
 import { formatCip674MetadataMessage } from '@/common/cardano/cip674-metadata';
 import { Proposal } from '@/database/proposal.entity';
 import { Transaction } from '@/database/transaction.entity';
@@ -259,7 +260,7 @@ export class GovernanceRefundService {
     const network = this.isMainnet ? 'Mainnet' : 'Preprod';
     const lucid = await Lucid(
       new Blockfrost(
-        `https://cardano-${network.toLowerCase()}.blockfrost.io/api/v0`,
+        cardanoApiBaseUrl(network, this.configService.get<string>('CARDANO_API_URL')),
         this.configService.get<string>('BLOCKFROST_API_KEY')
       ),
       network

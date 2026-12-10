@@ -3,6 +3,7 @@ import axios from 'axios';
 
 import { checkEnv, EnvIssue, EnvMap } from './env-check.rules';
 
+import { cardanoApiBaseUrl } from '@/common/cardano/blockfrost-api';
 import { AlertsService } from '@/modules/alerts/alerts.service';
 
 const PROBE_RATE_LIMIT_ATTEMPTS = 4;
@@ -75,12 +76,14 @@ export class EnvCheckService implements OnApplicationBootstrap {
 
     const bfKey = env.BLOCKFROST_API_KEY?.trim();
     const net = env.CARDANO_NETWORK?.trim();
-    if (bfKey && net && ['mainnet', 'preprod', 'preview'].includes(net)) {
+    if ((bfKey || env.CARDANO_API_URL?.trim()) && net && ['mainnet', 'preprod', 'preview'].includes(net)) {
       try {
-        await axios.get(`https://cardano-${net}.blockfrost.io/api/v0/`, {
-          headers: { project_id: bfKey },
-          timeout: PROBE_TIMEOUT_MS,
-        });
+        await this.retryOnRateLimit(() =>
+          axios.get(`${cardanoApiBaseUrl(net, env.CARDANO_API_URL)}/`, {
+            headers: bfKey ? { project_id: bfKey } : {},
+            timeout: PROBE_TIMEOUT_MS,
+          })
+        );
       } catch (e) {
         const status = axios.isAxiosError(e) ? e.response?.status : undefined;
         issues.push({
@@ -88,8 +91,8 @@ export class EnvCheckService implements OnApplicationBootstrap {
           key: 'BLOCKFROST_API_KEY',
           message:
             status === 400 || status === 403
-              ? `rejected by Blockfrost ${net} (HTTP ${status}) — wrong network or revoked key`
-              : `Blockfrost probe failed: ${this.httpError(e)}`,
+              ? `rejected by Cardano API (${net}) (HTTP ${status}) — wrong network or revoked key`
+              : `Cardano API probe failed: ${this.httpError(e)}`,
         });
       }
     }
@@ -122,20 +125,23 @@ export class EnvCheckService implements OnApplicationBootstrap {
     });
   }
 
-  /**
-   * eth_chainId on `url`. A 429 means the node is busy, not misconfigured (at startup the API's own
-   * jobs hit it at once), so it is retried a few times, a few seconds apart, before it counts.
-   */
+  /** eth_chainId on `url`. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private async probeChainId(url: string): Promise<any> {
+    const { data } = await this.retryOnRateLimit(() =>
+      axios.post(url, { jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }, { timeout: PROBE_TIMEOUT_MS })
+    );
+    return data;
+  }
+
+  /**
+   * A 429 means the provider is busy, not misconfigured (at startup the API's own jobs hit the RPC
+   * and Cardano API at once), so it is retried a few times, a few seconds apart, before it counts.
+   */
+  private async retryOnRateLimit<T>(request: () => Promise<T>): Promise<T> {
     for (let attempt = 1; ; attempt++) {
       try {
-        const { data } = await axios.post(
-          url,
-          { jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] },
-          { timeout: PROBE_TIMEOUT_MS }
-        );
-        return data;
+        return await request();
       } catch (e) {
         if (axios.isAxiosError(e) && e.response?.status === 429 && attempt < PROBE_RATE_LIMIT_ATTEMPTS) {
           await new Promise(resolve => setTimeout(resolve, PROBE_RATE_LIMIT_DELAY_MS * attempt));

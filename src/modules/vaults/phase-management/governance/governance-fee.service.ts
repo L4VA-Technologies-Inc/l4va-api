@@ -8,6 +8,7 @@ import { ConfigService } from '@nestjs/config';
 import { BlockchainService } from '../../processing-tx/onchain/blockchain.service';
 import { getUtxosExtract } from '../../processing-tx/onchain/utils/lib';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { SystemSettingsService } from '@/modules/globals/system-settings/system-settings.service';
 
 export interface BuildGovernanceFeeTransactionParams {
@@ -42,9 +43,7 @@ export class GovernanceFeeService {
   ) {
     this.adminAddress = this.configService.get<string>('ADMIN_ADDRESS');
     this.isMainnet = this.configService.get<string>('CARDANO_NETWORK') === 'mainnet';
-    this.blockfrost = new BlockFrostAPI({
-      projectId: this.configService.get<string>('BLOCKFROST_API_KEY'),
-    });
+    this.blockfrost = createBlockfrostApi(this.configService);
   }
 
   /**
