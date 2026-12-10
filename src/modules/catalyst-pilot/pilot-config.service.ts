@@ -79,6 +79,16 @@ export class PilotConfigService {
     return this.config.get<string>('CATALYST_VAULT_FEE_ADDRESS') ?? '';
   }
 
+  /** Blockfrost (second relay for submits), if a key is configured. */
+  get blockfrost(): { url: string; key: string } | undefined {
+    const mainnet = this.network === 'mainnet';
+    const key = mainnet
+      ? this.config.get<string>('BLOCKFROST_API_KEY_MAINNET') || this.config.get<string>('BLOCKFROST_API_KEY')
+      : this.config.get<string>('BLOCKFROST_API_KEY');
+    if (!key) return undefined;
+    return { url: `https://cardano-${mainnet ? 'mainnet' : 'preprod'}.blockfrost.io/api/v0`, key };
+  }
+
   /** Metadata label + project name for the Catalyst message tag (spec pending). */
   get messageTag(): { label: number; value: string } {
     return {

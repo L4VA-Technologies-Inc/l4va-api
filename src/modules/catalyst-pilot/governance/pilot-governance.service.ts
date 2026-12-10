@@ -16,6 +16,9 @@ import { User } from '@/database/user.entity';
 import { AiGovernanceService, MandateInput, RunResult } from '@/modules/ai-governance/ai-governance.service';
 import { MandateLimits, MandateView, ProposeContext } from '@/modules/ai-governance/ai-governance.types';
 
+/** Sends of one passed proposal before giving up (each expired unseen). */
+const MAX_EXECUTION_ATTEMPTS = 3;
+
 /** Outcome of a closed vote (pure, unit tested). */
 export function tally(
   p: Pick<PilotProposal, 'yes_weight' | 'no_weight' | 'supply_at_open'>,
@@ -160,12 +163,16 @@ export class PilotGovernanceService {
     return this.proposals.findOneOrFail({ where: { id: p.id } });
   }
 
-  /** Closes ended votes and executes passed proposals (re-checking trades first). */
+  /**
+   * Every 5 minutes: confirms sent txs (resending ones that expired unseen), then
+   * closes ended votes and sends passed proposals (re-checking trades first).
+   */
   @Cron('0 */5 * * * *', { name: 'catalyst-pilot-governance' })
   async finalize(): Promise<void> {
     if (!this.cfg.vaultScriptHash || this.finalizing) return;
     this.finalizing = true;
     try {
+      await this.confirmSubmitted();
       const mandate = await this.getMandate();
       const due = await this.proposals.find({
         where: {
@@ -181,22 +188,60 @@ export class PilotGovernanceService {
           await this.proposals.update(p.id, { status: 'rejected' });
           continue;
         }
-        const stale = await this.staleReason(p.action);
-        if (stale) {
-          await this.proposals.update(p.id, { status: 'expired', error: stale.slice(0, 2000) });
-          continue;
-        }
-        try {
-          const tx = await this.adminTx.execute(p.action);
-          await this.proposals.update(p.id, { status: 'executed', execution_tx: tx, executed_at: new Date() });
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          this.logger.error(`Pilot proposal ${p.id} execution failed: ${message}`);
-          await this.proposals.update(p.id, { status: 'failed', error: message.slice(0, 2000) });
-        }
+        await this.send(p);
       }
     } finally {
       this.finalizing = false;
+    }
+  }
+
+  /** submitted -> executed once on chain; expired unseen -> resend (if still valid) or failed. */
+  private async confirmSubmitted(): Promise<void> {
+    const sent = await this.proposals.find({
+      where: { status: 'submitted', vault_script_hash: this.cfg.vaultScriptHash },
+    });
+    for (const p of sent) {
+      if (!p.execution_tx) continue;
+      const validTo = p.execution_valid_to?.getTime() ?? 0;
+      const { status } = await this.vault
+        .txStatus(p.execution_tx, validTo)
+        .catch(() => ({ status: 'pending' as const }));
+      if (status === 'confirmed') {
+        await this.proposals.update(p.id, { status: 'executed', executed_at: new Date() });
+      } else if (status === 'expired') {
+        if (p.execution_attempts >= MAX_EXECUTION_ATTEMPTS) {
+          await this.proposals.update(p.id, {
+            status: 'failed',
+            error: `transaction expired unconfirmed ${p.execution_attempts} times`,
+          });
+        } else {
+          this.logger.warn(`Pilot proposal ${p.id}: tx ${p.execution_tx} expired unseen, resending`);
+          await this.send(p);
+        }
+      }
+    }
+  }
+
+  /** Re-checks a passed proposal and sends its tx (status submitted). */
+  private async send(p: PilotProposal): Promise<void> {
+    const stale = await this.staleReason(p.action);
+    if (stale) {
+      await this.proposals.update(p.id, { status: 'expired', error: stale.slice(0, 2000) });
+      return;
+    }
+    try {
+      const sent = await this.adminTx.execute(p.action);
+      await this.proposals.update(p.id, {
+        status: 'submitted',
+        execution_tx: sent.txHash,
+        execution_valid_to: new Date(sent.validToMs),
+        execution_attempts: p.execution_attempts + 1,
+        error: null,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.error(`Pilot proposal ${p.id} execution failed: ${message}`);
+      await this.proposals.update(p.id, { status: 'failed', error: message.slice(0, 2000) });
     }
   }
 

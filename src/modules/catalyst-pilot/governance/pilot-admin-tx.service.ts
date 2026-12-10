@@ -16,6 +16,11 @@ import { PilotVaultService } from '../vault/pilot-vault.service';
 
 import { PilotAction } from './pilot-governance.entities';
 
+export interface SentTx {
+  txHash: string;
+  validToMs: number;
+}
+
 /** Contract fee bounds (liquid_vault.ak min_fee_bps / max_fee_bps). */
 export const MAX_FEE_BPS = 500;
 export const MIN_FEE_BPS = 10;
@@ -76,7 +81,8 @@ export class PilotAdminTxService {
     private readonly vault: PilotVaultService
   ) {}
 
-  async execute(action: PilotAction): Promise<string> {
+  /** Sends the tx; it is only final once seen on chain before `validToMs`. */
+  async execute(action: PilotAction): Promise<SentTx> {
     if (action.type === 'rebalance') return this.executeRebalance(action);
     // Dedicated key only: no fallback to the platform admin key.
     const sKey = this.config.get<string>('CATALYST_ADMIN_S_KEY');
@@ -113,14 +119,14 @@ export class PilotAdminTxService {
       .complete();
     const submitted = await (await tx.sign.withPrivateKey(sKey).complete()).submit();
     this.logger.log(`Pilot admin action ${action.type} submitted ${submitted}`);
-    return submitted;
+    return { txHash: submitted, validToMs: Number(to) };
   }
 
   /**
    * v4 Rebalance: built at the current Pyth mid price, signed by the vault admin
    * and the counterparty (who delivers / takes the silver and pays the fee).
    */
-  private async executeRebalance(action: Extract<PilotAction, { type: 'rebalance' }>): Promise<string> {
+  private async executeRebalance(action: Extract<PilotAction, { type: 'rebalance' }>): Promise<SentTx> {
     const adminKey = this.config.get<string>('CATALYST_ADMIN_S_KEY');
     const admin = this.config.get<string>('CATALYST_ADMIN_ADDRESS');
     const cpKey = this.config.get<string>('CATALYST_COUNTERPARTY_S_KEY');
@@ -142,7 +148,7 @@ export class PilotAdminTxService {
     this.logger.log(
       `Pilot rebalance ${action.side} ${action.units} units for ${built.quote.usdcx} USDCx units submitted ${hash}`
     );
-    return hash;
+    return { txHash: hash, validToMs: built.validToMs };
   }
 
   private async lucid(): Promise<LucidEvolution> {

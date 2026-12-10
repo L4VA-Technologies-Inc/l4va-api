@@ -15,8 +15,11 @@ export type PilotActionType = PilotAction['type'];
 
 export const PILOT_ACTIONS: PilotActionType[] = ['pause', 'unpause', 'set_fee', 'rebalance'];
 
-/** expired = passed, but the trigger no longer held (or the trade broke a limit) at execution. */
-export type PilotProposalStatus = 'active' | 'passed' | 'rejected' | 'executed' | 'failed' | 'expired';
+/**
+ * submitted = passed and sent, waiting to be seen on chain; executed = on chain;
+ * expired = passed, but the trigger no longer held (or the trade broke a limit) when due.
+ */
+export type PilotProposalStatus = 'active' | 'passed' | 'rejected' | 'submitted' | 'executed' | 'failed' | 'expired';
 
 @Entity('catalyst_pilot_proposal')
 export class PilotProposal {
@@ -78,6 +81,13 @@ export class PilotProposal {
 
   @Column({ type: 'timestamptz', nullable: true })
   executed_at: Date | null;
+
+  /** Upper validity bound of the sent tx: unseen after it = dropped, safe to resend. */
+  @Column({ type: 'timestamptz', nullable: true })
+  execution_valid_to: Date | null;
+
+  @Column({ type: 'int', default: 0 })
+  execution_attempts: number;
 
   @Column({ type: 'text', nullable: true })
   error: string | null;

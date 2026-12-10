@@ -5,7 +5,8 @@
  *   npx ts-node -r tsconfig-paths/register src/scripts/catalyst-pilot/e2e-buy-redeem.ts
  *
  * Env: ADMIN_S_KEY, ADMIN_ADDRESS, PYTH_PRO_ACCESS_TOKEN, BLOCKFROST_API_KEY.
- * Optional: BUY_UNITS (USDCx base units, default 10 USDCx), MANIFEST.
+ * Optional: BUY_UNITS (USDCx base units, default 10 USDCx), MANIFEST, BUY_ONLY=1,
+ * USER_ADDRESS + USER_S_KEY (trade from another wallet than the admin).
  */
 import 'dotenv/config';
 import * as fs from 'fs';
@@ -42,8 +43,8 @@ const config = {
 const cfg = new PilotConfigService(config);
 const vault = new PilotVaultService(cfg, new PythPriceService(cfg));
 
-const user = process.env.ADMIN_ADDRESS!;
-const skey = parseKey(process.env.ADMIN_S_KEY!);
+const user = process.env.USER_ADDRESS ?? process.env.ADMIN_ADDRESS!;
+const skey = parseKey(process.env.USER_S_KEY ?? process.env.ADMIN_S_KEY!);
 const bf = process.env.BLOCKFROST_API_KEY!;
 
 function parseKey(k: string): PrivateKey {
@@ -112,6 +113,8 @@ async function main(): Promise<void> {
   const vtGot = BigInt(v1.state.vtSupply) - BigInt(v0.state.vtSupply);
   const usdcxIn = BigInt(v1.usdcxHeld) - BigInt(v0.usdcxHeld);
   console.log(`check buy: minted ${vtGot} (quote ${buy.quote.vtOut}), treasury +${usdcxIn} (deposit ${buyUnits})`);
+
+  if (process.env.BUY_ONLY) return;
 
   const vtIn = vtGot / 2n;
   const red = await vault.buildRedeem(user, vtIn);

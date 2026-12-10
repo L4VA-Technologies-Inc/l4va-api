@@ -14,7 +14,8 @@
  * INITIAL_VT (SILVER_UNITS x 1e6), FEE_BPS (100), VT_NAME ("TSLVRL"), MANIFEST_NAME
  * (default pilot-vault-<network>; use a new name for a new contract version, e.g. pilot-vault-preprod-v4),
  * OZ_NUM / OZ_DEN (ounces per silver unit, 1/1), FEE_ADDRESS (default ADMIN_ADDRESS),
- * INITIAL_VT_TO (who receives the initial VT, default ADMIN_ADDRESS).
+ * INITIAL_VT_TO (who receives the initial VT, default ADMIN_ADDRESS), MAX_PRICE_AGE_MS (55000; contract cap
+ * 60000: a longer window lets a tx wait for a block instead of expiring in the mempool).
  * v4 rebalance limits: RB_MAX_TRADE_BPS (2500), RB_MAX_SLIPPAGE_BPS (100), RB_MIN_GAP_HOURS (24),
  * RB_MIN_RESERVE_BPS (1000). They can only be tightened after Init.
  * Preprod only: COUNTERPARTY_ADDRESS (+ COUNTERPARTY_SILVER, 10; COUNTERPARTY_USDCX, 10000) funds the
@@ -118,8 +119,11 @@ async function main(): Promise<void> {
   const keyHash = getAddressDetails(await lucid.wallet().address()).paymentCredential!.hash;
   if (keyHash !== adminKeyHash) throw new Error('ADMIN_S_KEY does not match ADMIN_ADDRESS');
   // Spend from the (base) admin address, sign with the key.
-  const useAdmin = async (exclude?: string): Promise<void> => {
-    const utxos = (await lucid.utxosAt(admin)).filter(u => `${u.txHash}#${u.outputIndex}` !== exclude);
+  const useAdmin = async (exclude?: string, adaOnly = false): Promise<void> => {
+    const utxos = (await lucid.utxosAt(admin)).filter(
+      u =>
+        `${u.txHash}#${u.outputIndex}` !== exclude && (!adaOnly || (Object.keys(u.assets).length === 1 && !u.scriptRef))
+    );
     lucid.selectWallet.fromAddress(admin, utxos);
   };
   const sign = async (tx: {
@@ -181,7 +185,8 @@ async function main(): Promise<void> {
 
   // 3. Reference script (not spending the seed)
   if (!m.refScript) {
-    await useAdmin(`${m.seed.txHash}#${m.seed.outputIndex}`);
+    // ADA-only inputs: the reference script alone is close to the 16 KB tx limit.
+    await useAdmin(`${m.seed.txHash}#${m.seed.outputIndex}`, true);
     const tx = await lucid.newTx().pay.ToAddressWithData(admin, undefined, {}, validator).complete();
     const hash = await sign(tx);
     m.refScript = `${hash}#0`;
@@ -232,7 +237,12 @@ async function main(): Promise<void> {
       usdcxPolicy: m.usdcxPolicy!,
       usdcxName: m.usdcxName!,
       xagFeed: 345n,
-      rules: { pythId: assets.pythStatePolicy, maxAgeMs: 45_000n, maxValidityMs: 300_000n, rejectClosedMarket: true },
+      rules: {
+        pythId: assets.pythStatePolicy,
+        maxAgeMs: BigInt(process.env.MAX_PRICE_AGE_MS ?? '55000'),
+        maxValidityMs: 300_000n,
+        rejectClosedMarket: true,
+      },
       feeBps,
       feeAddress: {
         payment: { type: 'key', hash: feeAddr.paymentCredential!.hash },

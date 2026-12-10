@@ -39,7 +39,8 @@ type UTxO = InstanceType<Evolution['UTxO']['UTxO']>;
 const STATE_NAME_HEX = Buffer.from('state').toString('hex');
 const PYTH_STATE_NAME_HEX = Buffer.from('Pyth State').toString('hex');
 /** Keep the tx window inside the validator caps with some slack. */
-const VALIDITY_BACK_MS = 30_000n;
+/** Lower bound well behind "now": the chain tip can lag wall time by tens of seconds between blocks. */
+const VALIDITY_BACK_MS = 120_000n;
 const VALIDITY_FORWARD_MS = 60_000n;
 const SAFETY_MS = 5_000n;
 /** Indexer lag allowance before an unseen tx past its validity window is called expired. */
@@ -190,16 +191,11 @@ export class PilotVaultService {
     if (!vkeys || vkeys.len() === 0) throw new BadRequestException('Missing wallet signature');
     for (let i = 0; i < vkeys.len(); i++) tx.add_vkey_witness(vkeys.get(i));
 
-    const headers: Record<string, string> = { 'Content-Type': 'application/cbor' };
-    if (this.cfg.koiosToken) headers.Authorization = `Bearer ${this.cfg.koiosToken}`;
-    const res = await fetch(`${this.cfg.koiosUrl}/submittx`, {
-      method: 'POST',
-      headers,
-      body: Buffer.from(tx.to_hex(), 'hex'),
-    });
-    const text = await res.text();
-    if (!res.ok) {
-      this.logger.warn(`Pilot tx submit failed: ${res.status} ${text}`);
+    try {
+      await this.broadcast(tx.to_hex());
+    } catch (err) {
+      const text = err instanceof Error ? err.message : String(err);
+      this.logger.warn(`Pilot tx submit failed: ${text}`);
       throw new BadRequestException(`Submit failed: ${text.slice(0, 300)}`);
     }
     const txHash = tx.transaction_hash().to_hex();
@@ -399,18 +395,40 @@ export class PilotVaultService {
     });
   }
 
-  /** Submits a fully signed tx (any pilot tx) through Koios. */
+  /** Submits a fully signed tx (any pilot tx). */
   async submitSigned(txCbor: string): Promise<string> {
-    const headers: Record<string, string> = { 'Content-Type': 'application/cbor' };
-    if (this.cfg.koiosToken) headers.Authorization = `Bearer ${this.cfg.koiosToken}`;
-    const res = await fetch(`${this.cfg.koiosUrl}/submittx`, {
-      method: 'POST',
-      headers,
-      body: Buffer.from(txCbor, 'hex'),
-    });
-    const text = await res.text();
-    if (!res.ok) throw new Error(`Submit failed: ${res.status} ${text.slice(0, 300)}`);
+    await this.broadcast(txCbor);
     return FixedTransaction.from_hex(txCbor).transaction_hash().to_hex();
+  }
+
+  /**
+   * Sends the tx through Koios and Blockfrost: two relays spread it further, so it
+   * is less likely to miss its short validity window. Succeeds if either accepts it.
+   */
+  private async broadcast(txHex: string): Promise<void> {
+    const body = Buffer.from(txHex, 'hex');
+    const koiosHeaders: Record<string, string> = { 'Content-Type': 'application/cbor' };
+    if (this.cfg.koiosToken) koiosHeaders.Authorization = `Bearer ${this.cfg.koiosToken}`;
+    const sends: Promise<string>[] = [
+      fetch(`${this.cfg.koiosUrl}/submittx`, { method: 'POST', headers: koiosHeaders, body }).then(async r =>
+        r.ok ? 'koios' : Promise.reject(new Error(`koios ${r.status} ${(await r.text()).slice(0, 300)}`))
+      ),
+    ];
+    const bf = this.cfg.blockfrost;
+    if (bf) {
+      sends.push(
+        fetch(`${bf.url}/tx/submit`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/cbor', project_id: bf.key },
+          body,
+        }).then(async r =>
+          r.ok ? 'blockfrost' : Promise.reject(new Error(`blockfrost ${r.status} ${(await r.text()).slice(0, 300)}`))
+        )
+      );
+    }
+    const results = await Promise.allSettled(sends);
+    if (results.some(r => r.status === 'fulfilled')) return;
+    throw new Error(results.map(r => (r as PromiseRejectedResult).reason?.message).join('; '));
   }
 
   /** Treasury datum only (no price): for governance, which must work at weekends too. */
