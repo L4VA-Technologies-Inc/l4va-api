@@ -113,7 +113,7 @@ export class PriceService {
    * ETH/USD with independent sources and no thundering herd:
    *  - fresh cache (15 min) → one shared in-flight request for concurrent callers (cold start used to
    *    hand every parallel caller the hard-coded fallback while the first call was still in flight);
-   *  - sources in order: CoinGecko → Coinbase spot → Kraken ticker (no keys needed for the last two);
+   *  - sources in order: Coinbase spot → Kraken ticker (no keys, generous limits) → CoinGecko;
    *  - all failing: last known good price (7 days), and only then the static fallback, logged as ERROR.
    */
   async getEthPrice(): Promise<number> {
@@ -130,17 +130,6 @@ export class PriceService {
   private async fetchEthPrice(): Promise<number> {
     const sources: Array<{ name: string; fetch: () => Promise<number> }> = [
       {
-        name: 'CoinGecko',
-        fetch: async () => {
-          const { data } = await axios.get(`${this.coinGeckoApiUrl}/v3/simple/price`, {
-            params: { ids: 'ethereum', vs_currencies: 'usd' },
-            headers: this.coinGeckoApiKey ? { 'x-cg-demo-api-key': this.coinGeckoApiKey } : {},
-            timeout: 5000,
-          });
-          return Number(data?.ethereum?.usd);
-        },
-      },
-      {
         name: 'Coinbase',
         fetch: async () => {
           const { data } = await axios.get('https://api.coinbase.com/v2/prices/ETH-USD/spot', { timeout: 5000 });
@@ -156,6 +145,18 @@ export class PriceService {
           });
           const ticker = data?.result ? (Object.values(data.result)[0] as any) : null;
           return Number(ticker?.c?.[0]);
+        },
+      },
+      // Last: its demo quota is shared with markets/OHLC calls, so don't spend it on the spot price.
+      {
+        name: 'CoinGecko',
+        fetch: async () => {
+          const { data } = await axios.get(`${this.coinGeckoApiUrl}/v3/simple/price`, {
+            params: { ids: 'ethereum', vs_currencies: 'usd' },
+            headers: this.coinGeckoApiKey ? { 'x-cg-demo-api-key': this.coinGeckoApiKey } : {},
+            timeout: 5000,
+          });
+          return Number(data?.ethereum?.usd);
         },
       },
     ];
@@ -701,8 +702,12 @@ export class PriceService {
             // Stop hitting a rate-limited source for a while: retrying immediately only extends the ban.
             const retryAfter = Number((error as any)?.response?.headers?.['retry-after']);
             const ms = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter, 300) * 1000 : 60_000;
-            this.geckoCooldownUntil.set(source.name, Date.now() + ms);
-            this.logger.warn(`${source.name} rate-limited (429) — skipping it for ${Math.round(ms / 1000)}s`);
+            // Concurrent requests already in flight all get 429 together: only the first one starts
+            // the cooldown and logs, the rest just fall through to the next source quietly.
+            if ((this.geckoCooldownUntil.get(source.name) ?? 0) <= Date.now()) {
+              this.geckoCooldownUntil.set(source.name, Date.now() + ms);
+              this.logger.warn(`${source.name} rate-limited (429) — skipping it for ${Math.round(ms / 1000)}s`);
+            }
           } else {
             this.logger.warn(
               `${source.name} ${path} failed (${status ?? (error as Error).message}), trying next source`
