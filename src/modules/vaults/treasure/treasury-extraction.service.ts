@@ -9,6 +9,7 @@ import { TransactionsService } from '../processing-tx/offchain-tx/transactions.s
 import { BlockchainService } from '../processing-tx/onchain/blockchain.service';
 import { getUtxosExtract } from '../processing-tx/onchain/utils/lib';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { Asset } from '@/database/asset.entity';
 import { Transaction } from '@/database/transaction.entity';
 import { Vault } from '@/database/vault.entity';
@@ -90,9 +91,7 @@ export class TreasuryExtractionService {
     this.adminHash = this.configService.get<string>('ADMIN_KEY_HASH');
     this.isMainnet = this.configService.get<string>('CARDANO_NETWORK') === 'mainnet';
 
-    this.blockfrost = new BlockFrostAPI({
-      projectId: this.configService.get<string>('BLOCKFROST_API_KEY'),
-    });
+    this.blockfrost = createBlockfrostApi(this.configService);
   }
 
   async extractAssetsFromVault(config: TreasuryExtractionConfig): Promise<ExtractionResult> {

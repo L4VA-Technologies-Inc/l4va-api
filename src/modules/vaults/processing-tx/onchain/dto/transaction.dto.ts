@@ -1,6 +1,16 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Expose, Type } from 'class-transformer';
-import { IsString, IsArray, IsNumber, IsOptional, ValidateNested, IsUUID, IsNotEmpty } from 'class-validator';
+import {
+  IsString,
+  IsArray,
+  IsNumber,
+  IsOptional,
+  ValidateNested,
+  IsUUID,
+  IsNotEmpty,
+  ValidateBy,
+  ValidationArguments,
+} from 'class-validator';
 
 export class NftAsset {
   @ApiProperty({
@@ -21,12 +31,20 @@ export class NftAsset {
 
   @ApiProperty({
     description:
-      'Quantity of the asset (decimal-adjusted for FTs, always 1 for NFTs). For FTs: 3.5 means 3.5 tokens. Backend will convert to raw blockchain quantity using decimals.',
-    example: 1,
+      'Raw on-chain quantity (base units; always 1 for NFTs). Accepts a number or an integer string — clients send FT amounts as strings to stay bigint-safe.',
+    example: '12000000',
+    oneOf: [{ type: 'number' }, { type: 'string' }],
   })
-  @IsNumber()
+  @ValidateBy({
+    name: 'isQuantity',
+    validator: {
+      validate: (value: unknown): boolean =>
+        (typeof value === 'number' && Number.isFinite(value)) || (typeof value === 'string' && /^\d+$/.test(value)),
+      defaultMessage: (args: ValidationArguments): string => `${args.property} must be a number or an integer string`,
+    },
+  })
   @Expose()
-  readonly quantity: number;
+  readonly quantity: number | string;
 }
 
 export class TransactionOutput {

@@ -63,6 +63,7 @@ export enum VaultTagFilter {
   PROTOCOL = 'Protocol',
   LP_TOKEN = 'LP Token',
   WRAPPED = 'Wrapped',
+  AI = 'AI',
 }
 
 export enum TVLCurrency {

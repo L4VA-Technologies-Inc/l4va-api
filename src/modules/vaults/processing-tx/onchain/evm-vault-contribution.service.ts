@@ -13,7 +13,13 @@ import { EvmContributionCapsService } from './evm-contribution-caps.service';
 import { deriveContributionNonce } from './evm-contribution-nonce';
 import { EvmKmsSigners } from './evm-kms-signers.service';
 import { readVaultFrozen } from './evm-pause.service';
-import { acquireExpansionVtForWei, isV13Version, toV13CycleView, VAULT_V13_ABI } from './evm-v13';
+import {
+  acquireExpansionCapacity,
+  acquireExpansionVtForWei,
+  isV13Version,
+  toV13CycleView,
+  VAULT_V13_ABI,
+} from './evm-v13';
 import { EvmVaultEventReconciler } from './evm-vault-event-reconciler.service';
 import { EvmCycleStatus, VAULT_ABI } from './vault.abi';
 
@@ -445,15 +451,19 @@ export class EvmVaultContributionService {
         const room = view.vtCap > view.fixedVtTotal ? view.vtCap - view.fixedVtTotal : 0n;
         const projectedVt = acquireExpansionVtForWei(nativeCollected + reservedWei + nativeWei, vtPerEth, vtDecimals);
         if (projectedVt > room) {
-          const usedVt = acquireExpansionVtForWei(nativeCollected + reservedWei, vtPerEth, vtDecimals);
-          // ETH that still fits: invert the price, rounded down.
-          const leftVt = room > usedVt ? room - usedVt : 0n;
-          const leftWei =
-            (leftVt * 10n ** 18n * 1_000_000n) / (BigInt(Math.round(vtPerEth * 1_000_000)) * 10n ** BigInt(vtDecimals));
+          const { leftWei } = acquireExpansionCapacity({
+            vtCap: view.vtCap,
+            fixedVtTotal: view.fixedVtTotal,
+            usedWei: nativeCollected + reservedWei,
+            vtPerEth,
+            vtDecimals,
+          });
           throw new BadRequestException(
             leftWei === 0n
               ? 'This acquire expansion has reached the most vault tokens it can mint. No more ETH can be accepted.'
-              : `This acquire expansion can mint vault tokens for only ${formatEther(leftWei)} more ETH.`
+              : `This acquire expansion is close to its vault token cap (one expansion can mint only a set ` +
+                `share of the supply). At its fixed price it can take only ${formatEther(leftWei)} more ETH. ` +
+                `Lower your amount to that or less.`
           );
         }
       }

@@ -5,6 +5,7 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { User } from '@/database/user.entity';
 import { Vault } from '@/database/vault.entity';
 import { ChainType } from '@/types/vault.types';
@@ -37,7 +38,7 @@ export class CardanoSwapVerifier {
     @InjectRepository(User) private readonly userRepository: Repository<User>
   ) {
     const projectId = configService.get<string>('BLOCKFROST_API_KEY');
-    this.blockfrost = projectId ? new BlockFrostAPI({ projectId }) : null;
+    this.blockfrost = projectId ? createBlockfrostApi(configService, projectId) : null;
   }
 
   async verify(txHash: string, userId: string): Promise<VerifiedCardanoSwap> {

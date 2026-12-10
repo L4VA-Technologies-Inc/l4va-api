@@ -445,6 +445,59 @@ async function cachedRead<T>(key: string, read: () => Promise<T>): Promise<T> {
   return value;
 }
 
+/**
+ * How much of a V13 expansion cycle's VT cap a fixed-price acquire expansion has used, and what
+ * is left in VT and in ETH. The contribution check and the vault page both use this, so the form
+ * shows exactly the limit the API enforces. `usedWei` = ETH already in the cycle on-chain plus
+ * ETH reserved by still-valid contribution signatures.
+ */
+export function acquireExpansionCapacity(p: {
+  vtCap: bigint;
+  fixedVtTotal: bigint;
+  usedWei: bigint;
+  vtPerEth: number;
+  vtDecimals: number;
+}): { roomVt: bigint; usedVt: bigint; leftVt: bigint; leftWei: bigint } {
+  const roomVt = p.vtCap > p.fixedVtTotal ? p.vtCap - p.fixedVtTotal : 0n;
+  const usedVt = acquireExpansionVtForWei(p.usedWei, p.vtPerEth, p.vtDecimals);
+  const leftVt = roomVt > usedVt ? roomVt - usedVt : 0n;
+  const priceScaled = BigInt(Math.round(p.vtPerEth * 1_000_000));
+  // ETH that still fits: invert the price, rounded down.
+  const leftWei =
+    priceScaled > 0n ? (leftVt * 10n ** 18n * 1_000_000n) / (priceScaled * 10n ** BigInt(p.vtDecimals)) : 0n;
+  return { roomVt, usedVt, leftVt, leftWei };
+}
+
+/**
+ * The VT cap a NEW expansion opened now would get: `maxExpansionBps` of (supply + owed VT).
+ * The contract also subtracts roots still in their cancel window, so the real cap can be lower;
+ * contribution signatures check the exact per-cycle cap.
+ */
+export async function readV13ExpansionVtCapNow(
+  client: V13ReadClient,
+  vaultAddress: string
+): Promise<{ capVt: bigint; maxExpansionBps: number }> {
+  return cachedRead(`expcap:${vaultAddress.toLowerCase()}`, async () => {
+    const read = (functionName: string) =>
+      client.readContract({ address: vaultAddress, abi: VAULT_V13_ABI, functionName, args: [] });
+    const [economics, vaultToken, outstanding] = await Promise.all([
+      read('economics') as Promise<{ maxExpansionBps: number }>,
+      read('vaultToken') as Promise<string>,
+      read('totalOutstandingClaimVt') as Promise<bigint>,
+    ]);
+    const supply = (await client.readContract({
+      address: vaultToken,
+      abi: [
+        { type: 'function', name: 'totalSupply', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+      ],
+      functionName: 'totalSupply',
+      args: [],
+    })) as bigint;
+    const maxExpansionBps = Number(economics.maxExpansionBps);
+    return { capVt: ((supply + outstanding) * BigInt(maxExpansionBps)) / 10_000n, maxExpansionBps };
+  });
+}
+
 /** Where a closed V13 cycle's allocation root stands, for the vault page. */
 export interface V13RootStatus {
   cycleId: string;

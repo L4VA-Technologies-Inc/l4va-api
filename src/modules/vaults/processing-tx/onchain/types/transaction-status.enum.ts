@@ -66,7 +66,7 @@ export interface UploadBlueprintPayload {
 export interface NftAsset {
   policyId: string;
   assetName: string;
-  quantity: number;
+  quantity: number | string;
 }
 
 export interface BuildTransactionOutput {

@@ -275,8 +275,10 @@ export function validateVaultDraftForLaunch(
   const validContributors = countValidWalletRows(view.contributorWhitelist, spec);
   const validAcquirers = countValidWalletRows(view.acquirerWhitelist, spec);
 
+  // Index vaults are acquire-only: nobody contributes, so a private one needs acquirers only.
+  const hasContributors = spec.archetype !== VaultArchetype.index_weighted;
   if (view.privacy === 'private') {
-    if (view.valueMethod === 'lbe' && validContributors < 1) {
+    if (view.valueMethod === 'lbe' && hasContributors && validContributors < 1) {
       missingFields.push('contributorWhitelist');
       addBlocker({
         field: 'contributorWhitelist',
@@ -325,13 +327,6 @@ export function validateVaultDraftForLaunch(
     pushError(errors, blockers, blockedFields, {
       field: 'valueMethod',
       message: 'Fixed valuation is only available for private vaults.',
-      action: null,
-    });
-  }
-  if (isEvmChain(spec) && hasValue(view.privacy) && view.privacy !== 'public') {
-    pushError(errors, blockers, blockedFields, {
-      field: 'privacy',
-      message: 'Robinhood Chain vaults are always public.',
       action: null,
     });
   }

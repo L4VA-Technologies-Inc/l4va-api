@@ -141,7 +141,7 @@ export class Proposal {
     // Expansion / acquire expansion: how the window closed (set by ExpansionService on close).
     expansionClose?: {
       closedAt: string; // ISO date string
-      reason: 'duration_expired' | 'asset_max_reached' | 'max_ada_reached';
+      reason: 'duration_expired' | 'asset_max_reached' | 'max_ada_reached' | 'cancelled_by_proposal';
       txHash?: string;
     };
 
@@ -171,14 +171,26 @@ export class Proposal {
       /** No max ADA limit */
       noMax?: boolean;
       /** Pricing mode */
-      priceType: 'limit' | 'market';
+      /** `nav`: Robinhood index vaults only — VT at pre-money NAV per VT, sized at close. */
+      priceType: 'limit' | 'market' | 'nav';
       /** For limit: VT per 1 ADA */
       limitPrice?: number;
       /** Track progress during expansion */
       currentAdaRaised?: number;
       /** For market: VT/ADA price at proposal creation (for display) */
       marketPriceSnapshot?: number;
+      /**
+       * Robinhood index vaults: repeat this round every `intervalHours` (NAV pricing only).
+       * Every round uses this metadata; the series lives in `vault_expansion_schedules`.
+       */
+      recurring?: { intervalHours: number; maxRounds: number | null };
     };
+
+    /** STOP_RECURRING_EXPANSION: the series this proposal ends. */
+    stopRecurringExpansion?: { scheduleId: string };
+
+    /** CANCEL_EXPANSION (Cardano): the executed EXPANSION proposal whose window this proposal closes. */
+    cancelExpansion?: { expansionProposalId: string };
 
     // Asset whitelist update data
     assetsWhitelist?: Array<{

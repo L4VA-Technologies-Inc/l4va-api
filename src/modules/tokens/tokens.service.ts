@@ -16,6 +16,7 @@ import {
   TokenSwap,
 } from './dto/token-detail.dto';
 
+import { createMainnetBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { Market } from '@/database/market.entity';
 import { MarketService } from '@/modules/market/market.service';
 import { PriceService } from '@/modules/price/price.service';
@@ -48,6 +49,8 @@ export class TokensService {
   private mainnetBlockfrost: BlockFrostAPI | null = null;
   /** Vault address → its ERC-20 vault token. Immutable on-chain, so cached forever. */
   private readonly vaultTokenByVault = new Map<string, string>();
+  /** Vault id → 24h %Δ from the chart series, cached briefly so the list doesn't refetch candles. */
+  private readonly vaultChange24h = new Map<string, { value: number | null; at: number }>();
 
   constructor(
     private readonly configService: ConfigService,
@@ -59,14 +62,11 @@ export class TokensService {
 
   private getMainnetBlockfrost(): BlockFrostAPI {
     if (!this.mainnetBlockfrost) {
-      const isMainnet = this.configService.get<string>('CARDANO_NETWORK') === 'mainnet';
-      const projectId =
-        this.configService.get<string>('BLOCKFROST_API_KEY_MAINNET') ||
-        (isMainnet ? this.configService.get<string>('BLOCKFROST_API_KEY') : undefined);
-      if (!projectId) {
+      const client = createMainnetBlockfrostApi(this.configService);
+      if (!client) {
         throw new Error('BLOCKFROST_API_KEY_MAINNET is not configured');
       }
-      this.mainnetBlockfrost = new BlockFrostAPI({ projectId });
+      this.mainnetBlockfrost = client;
     }
     return this.mainnetBlockfrost;
   }
@@ -538,9 +538,44 @@ export class TokensService {
     const seed = await this.marketService.listRobinhoodTokens(MarketTokenKind.memecoin);
     const [enriched, vaultTokens] = await Promise.all([
       this.enrichRobinhoodTokens(seed.filter(t => !!t.contract_address).map(t => this.marketToTokenSeed(t))),
-      this.marketService.listVaultLpTokens(ChainType.robinhood),
+      this.marketService.listVaultLpTokens(ChainType.robinhood).then(rows => this.withChartChange24h(rows)),
     ]);
     return [...vaultTokens, ...enriched];
+  }
+
+  /**
+   * The stored / DexScreener h24 change is 0 for pools without swaps, while the USD price still
+   * drifts with ETH. Use the same 1d series the token page charts so the table matches it.
+   */
+  private async withChartChange24h<T extends { vault_id?: string | null; change_24h?: number | string | null }>(
+    rows: T[]
+  ): Promise<T[]> {
+    const TTL_MS = 5 * 60_000;
+    return this.mapWithConcurrency(rows, 4, async row => {
+      const id = row.vault_id;
+      if (!id) return row;
+      let cached = this.vaultChange24h.get(id);
+      if (!cached || Date.now() - cached.at > TTL_MS) {
+        let value: number | null = null;
+        try {
+          const { ohlcv } = await this.getVaultOhlc(id, '1d', INTERVAL_TO_DAYS['1d']);
+          const pts = (ohlcv || [])
+            .map(p => ({ time: Number(p.time), open: Number(p.open), close: Number(p.close) }))
+            .filter(p => Number.isFinite(p.time) && Number.isFinite(p.close))
+            .sort((a, b) => a.time - b.time);
+          if (pts.length >= 2) {
+            const first = pts[0].open || pts[0].close;
+            const last = pts[pts.length - 1].close;
+            if (first > 0) value = ((last - first) / first) * 100;
+          }
+        } catch (error) {
+          this.logger.warn(`24h change unavailable for vault ${id}: ${(error as Error).message}`);
+        }
+        cached = { value, at: Date.now() };
+        this.vaultChange24h.set(id, cached);
+      }
+      return cached.value != null ? { ...row, change_24h: cached.value } : row;
+    });
   }
 
   async getRobinhoodRwas() {
@@ -579,38 +614,8 @@ export class TokensService {
       return { id: address.toLowerCase(), days, ohlcv: [] };
     }
 
-    // Map UI "days" window → GeckoTerminal timeframe/aggregate/limit
-    let timeframe: 'minute' | 'hour' | 'day' = 'hour';
-    let aggregate = 1;
-    let limit = 168;
-    if (days <= 1) {
-      timeframe = 'hour';
-      aggregate = 1;
-      limit = 24;
-    } else if (days <= 7) {
-      timeframe = 'hour';
-      aggregate = 1;
-      limit = 168;
-    } else if (days <= 30) {
-      timeframe = 'day';
-      aggregate = 1;
-      limit = 30;
-    } else if (days <= 90) {
-      timeframe = 'day';
-      aggregate = 1;
-      limit = 90;
-    } else {
-      timeframe = 'day';
-      aggregate = 1;
-      limit = 365;
-    }
-
     try {
-      const ohlcv = await this.priceService.getGeckoTerminalOhlc(pairAddress, {
-        timeframe,
-        aggregate,
-        limit,
-      });
+      const ohlcv = await this.priceService.getPoolUsdPriceSeries(pairAddress, address, days);
       return { id: address.toLowerCase(), days, ohlcv, pair_address: pairAddress };
     } catch (error) {
       this.logger.error(`GeckoTerminal OHLC failed for ${address}: ${error.message}`);
@@ -740,6 +745,8 @@ export class TokensService {
     if (evmToken) {
       const result = await this.getEvmVaultTokenOhlc(evmToken, days);
       if (result.ohlcv.length) return { id, interval, ohlcv: result.ohlcv };
+      const ethPegged = await this.getEvmVaultEthPeggedOhlc(id, days);
+      if (ethPegged.length) return { id, interval, ohlcv: ethPegged };
     }
     return this.getVaultTokenOhlcUsd(id, interval);
   }
@@ -1025,13 +1032,37 @@ export class TokensService {
     return pair ?? (await this.priceService.findGeckoTerminalTopPool(tokenAddress));
   }
 
+  /**
+   * Chart for a VT whose pool GeckoTerminal doesn't index (Robinhood testnet): the pool price in ETH
+   * only moves on swaps, so hold the current price in ETH and follow ETH/USD over the window, the way
+   * Uniswap charts a thin pool between trades. Ends exactly at the current USD price.
+   */
+  private async getEvmVaultEthPeggedOhlc(id: string, days: number): Promise<TokenOhlcvPoint[]> {
+    try {
+      const [row, eth] = await Promise.all([this.loadVaultTokenRow(id), this.priceService.getEthUsdSeries(days)]);
+      const priceUsd = Number(row.price_usd);
+      if (!(priceUsd > 0) || eth.length < 2) return [];
+      const ethNow = eth[eth.length - 1].close;
+      if (!(ethNow > 0)) return [];
+      const priceEth = priceUsd / ethNow;
+      return eth.map(c => ({
+        time: c.time,
+        open: c.open * priceEth,
+        high: c.high * priceEth,
+        low: c.low * priceEth,
+        close: c.close * priceEth,
+      }));
+    } catch (error) {
+      this.logger.warn(`ETH-pegged chart failed for vault token ${id}: ${(error as Error).message}`);
+      return [];
+    }
+  }
+
   private async getEvmVaultTokenOhlc(tokenAddress: string, days: number) {
     const pairAddress = await this.findEvmPairAddress(tokenAddress);
     if (!pairAddress) return { ohlcv: [] as TokenOhlcvPoint[] };
-    const timeframe: 'hour' | 'day' = days <= 7 ? 'hour' : 'day';
-    const limit = days <= 1 ? 24 : days <= 7 ? 168 : days;
     try {
-      const ohlcv = await this.priceService.getGeckoTerminalOhlc(pairAddress, { timeframe, aggregate: 1, limit });
+      const ohlcv = await this.priceService.getPoolUsdPriceSeries(pairAddress, tokenAddress, days);
       return { ohlcv: ohlcv as TokenOhlcvPoint[] };
     } catch (error) {
       this.logger.error(`GeckoTerminal OHLC failed for vault token ${tokenAddress}: ${error.message}`);
@@ -1090,6 +1121,7 @@ export class TokensService {
       fdv: row.fdv ?? null,
       fdv_eth: row.fdv_eth ?? null,
       fdv_ada: row.fdv_ada ?? null,
+      fdv_tvl: row.fdv_tvl ?? null,
       volume_24h: row.volume_24h ?? null,
       volume_24h_eth: row.volume_24h_eth ?? null,
       volume_24h_ada: row.volume_24h_ada ?? null,
@@ -1116,7 +1148,9 @@ export class TokensService {
           Boolean(row.has_active_lp) &&
           this.configService.get<string>('CARDANO_NETWORK') === 'mainnet'),
       chart_kind: isEvmToken ? 'usd' : 'nav',
-      overview_fields: isEvmToken ? ['fdv', 'liquidity', 'mcap', 'holders'] : ['fdv', 'liquidity', 'mcap'],
+      overview_fields: isEvmToken
+        ? ['fdv', 'fdv_tvl', 'liquidity', 'mcap', 'holders']
+        : ['fdv', 'fdv_tvl', 'liquidity', 'mcap'],
       swap,
     };
   }

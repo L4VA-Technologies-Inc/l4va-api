@@ -48,6 +48,7 @@ export const VAULT_TAGS = [
   'Protocol',
   'LP Token',
   'Wrapped',
+  'AI',
 ] as const;
 
 /**
@@ -475,10 +476,6 @@ export const VAULT_CREATION_SPEC: VaultCreationSpec = {
       currency: 'ETH',
       assetIdentifier: '0x-prefixed 40-character contract address',
       fields: {
-        privacy: {
-          values: ['public'],
-          description: 'Robinhood Chain vaults are always public.',
-        },
         // Required on Robinhood: an acquire-only vault must name the minimum it raises.
         minAcquireThreshold: {
           unit: 'ETH',
@@ -498,7 +495,6 @@ export const VAULT_CREATION_SPEC: VaultCreationSpec = {
         allowAcquireExpansion: { default: true },
       },
       rules: [
-        'Robinhood Chain vaults are always public — never propose "private" or "semi-private".',
         'minAcquireThreshold is entered in ETH and may be fractional. It is REQUIRED for acquire-only vaults — never set it to 0 or leave it empty; ask the user for an amount.',
       ],
     },
@@ -519,6 +515,19 @@ export const VAULT_CREATION_SPEC: VaultCreationSpec = {
         tokensForAcquires: { default: 100, description: 'Always 100 for an index vault.', aiEditable: false },
         assetsWhitelist: { required: false, notApplicableIf: [{ field: 'isAcquireOnly', equals: true }] },
         indexBasket: { required: true },
+        // Nobody contributes to an index vault, so semi-private (a contributor/acquirer split) means
+        // nothing here and a private one is gated by its acquirer whitelist alone.
+        privacy: {
+          values: ['public', 'private'],
+          description:
+            'Who may acquire. "public" = anyone; "private" = only wallets on the acquirer whitelist, which ' +
+            'the user must supply manually in the form.',
+        },
+        contributorWhitelist: {
+          requiredIf: undefined,
+          requiredWhen: undefined,
+          notApplicableIf: [{ field: 'isAcquireOnly', equals: true }],
+        },
         minAcquireThreshold: { label: 'Reserve amount' },
         type: { values: ['cnt'], default: 'cnt', description: 'Always "cnt": the vault holds fungible tokens.' },
         tags: {
@@ -534,8 +543,11 @@ export const VAULT_CREATION_SPEC: VaultCreationSpec = {
           'Never invent token addresses or weights, and offer the "choose_basket" option only when the ' +
           'basket is still missing and the user has not named any tokens.',
         'Describe the vault in terms of the basket it will buy, not the assets people contribute.',
-        'Never ask for per-token minimum or maximum contribution amounts, asset caps, or a whitelist: ' +
-          'an index vault has none of them. Once the basket is chosen, do not ask for its tokens again.',
+        'Never ask for per-token minimum or maximum contribution amounts, asset caps, an asset whitelist ' +
+          'or a contributor whitelist: an index vault has none of them. Once the basket is chosen, do not ' +
+          'ask for its tokens again.',
+        'An index vault can be public or private (never semi-private). A private index vault lets only ' +
+          'wallets on its acquirer whitelist acquire; the user adds that whitelist in the vault form.',
         'Never offer or mention NFT or real-world-asset (RWA) vaults, or tags for them: only the index ' +
           'acquire flow exists.',
       ],
