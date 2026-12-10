@@ -1,0 +1,41 @@
+import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+
+import { AdoptionReportCron } from './adoption/adoption-report.cron';
+import { AdoptionService } from './adoption/adoption.service';
+import { CatalystPilotController } from './catalyst-pilot.controller';
+import { PilotAdminTxService } from './governance/pilot-admin-tx.service';
+import { PilotAiAdapter } from './governance/pilot-ai.adapter';
+import { PilotGovernanceController } from './governance/pilot-governance.controller';
+import { PilotProposal, PilotVote } from './governance/pilot-governance.entities';
+import { PilotGovernanceService } from './governance/pilot-governance.service';
+import { PilotHoldersService } from './governance/pilot-holders.service';
+import { PilotSnapshotService } from './governance/pilot-snapshot.service';
+import { PilotConfigService } from './pilot-config.service';
+import { PilotPriceSampler } from './pyth/pilot-price.sampler';
+import { PythPriceService } from './pyth/pyth-price.service';
+import { PilotVaultService } from './vault/pilot-vault.service';
+
+import { User } from '@/database/user.entity';
+import { AiGovernanceModule } from '@/modules/ai-governance/ai-governance.module';
+import { AlertsModule } from '@/modules/alerts/alerts.module';
+
+@Module({
+  imports: [TypeOrmModule.forFeature([PilotProposal, PilotVote, User]), AlertsModule, AiGovernanceModule],
+  controllers: [CatalystPilotController, PilotGovernanceController],
+  providers: [
+    PilotConfigService,
+    PythPriceService,
+    PilotPriceSampler,
+    AdoptionService,
+    AdoptionReportCron,
+    PilotVaultService,
+    PilotHoldersService,
+    PilotSnapshotService,
+    PilotAdminTxService,
+    PilotGovernanceService,
+    PilotAiAdapter,
+  ],
+  exports: [PilotConfigService, PythPriceService],
+})
+export class CatalystPilotModule {}

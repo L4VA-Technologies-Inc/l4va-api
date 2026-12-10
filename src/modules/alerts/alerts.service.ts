@@ -8,6 +8,7 @@ export interface SlackAlertData {
 }
 
 export type SlackAlertType =
+  | 'catalyst_pilot_daily'
   | 'proposal_execution_gave_up'
   | 'proposal_waiting_too_long'
   | 'asset_price_fetch_failed'

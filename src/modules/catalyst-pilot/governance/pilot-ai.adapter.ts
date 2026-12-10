@@ -1,0 +1,124 @@
+import { Injectable, OnModuleInit } from '@nestjs/common';
+
+import { PilotVaultService } from '../vault/pilot-vault.service';
+
+import { MAX_FEE_BPS, MAX_PAUSE_MS } from './pilot-admin-tx.service';
+import { PilotAction } from './pilot-governance.entities';
+import { PilotGovernanceService } from './pilot-governance.service';
+import { PILOT_KIND, PilotSnapshotService } from './pilot-snapshot.service';
+
+import { AiGovernanceService } from '@/modules/ai-governance/ai-governance.service';
+import {
+  ActionSpec,
+  AiAction,
+  MandateView,
+  ProposeContext,
+  VaultAdapter,
+  VaultSnapshot,
+} from '@/modules/ai-governance/ai-governance.types';
+
+const MAX_PAUSE_HOURS = Number(MAX_PAUSE_MS / 3_600_000n);
+
+/**
+ * Pure part of validation: turns the AI's generic answer into a pilot action
+ * or throws with a reason holders can read. Contract limits for trades are
+ * checked afterwards against the live treasury (previewRebalance).
+ */
+export function toPilotAction(a: AiAction, mandate: MandateView, s: VaultSnapshot): PilotAction {
+  switch (a.type) {
+    case 'pause': {
+      if (s.paused) throw new Error('already paused');
+      const hours = a.hours ?? 72;
+      if (!Number.isInteger(hours) || hours < 1 || hours > MAX_PAUSE_HOURS)
+        throw new Error(`pause must be 1-${MAX_PAUSE_HOURS} h`);
+      return { type: 'pause', hours };
+    }
+    case 'unpause':
+      if (!s.paused) throw new Error('not paused');
+      return { type: 'unpause' };
+    case 'set_fee': {
+      const fee = Number(a.feeBps);
+      const max = Math.min(mandate.limits.maxFeeBps, MAX_FEE_BPS);
+      if (!Number.isInteger(fee) || fee < mandate.limits.minFeeBps || fee > max) {
+        throw new Error(`fee ${a.feeBps} bps outside the mandate limits`);
+      }
+      if (fee === s.feeBps) throw new Error('fee unchanged');
+      return { type: 'set_fee', feeBps: fee };
+    }
+    case 'rebalance': {
+      if (a.side !== 'buy' && a.side !== 'sell') throw new Error('rebalance needs a side');
+      const usd = Number(a.amountUsd);
+      if (!(usd > 0)) throw new Error('rebalance needs a positive size');
+      if (!(s.lotUsd > 0)) throw new Error('no silver price');
+      // Silver moves in whole units: round down so the size never exceeds what the AI chose.
+      const units = Math.floor(usd / s.lotUsd + 1e-9);
+      if (units < 1)
+        throw new Error(`size ${usd.toFixed(2)} USD is below one silver unit (${s.lotUsd.toFixed(2)} USD)`);
+      return {
+        type: 'rebalance',
+        side: a.side,
+        units: String(units),
+        ruleId: a.ruleId,
+        estimatedUsd: Math.round(units * s.lotUsd * 100) / 100,
+      };
+    }
+    default:
+      throw new Error(`unknown action ${a.type}`);
+  }
+}
+
+/** Catalyst pilot vault in the AI governance core. */
+@Injectable()
+export class PilotAiAdapter implements VaultAdapter<PilotAction>, OnModuleInit {
+  readonly kind = PILOT_KIND;
+
+  constructor(
+    private readonly ai: AiGovernanceService,
+    private readonly snapshots: PilotSnapshotService,
+    private readonly vault: PilotVaultService,
+    private readonly governance: PilotGovernanceService
+  ) {}
+
+  onModuleInit(): void {
+    this.ai.register(this);
+  }
+
+  async snapshot(): Promise<VaultSnapshot> {
+    return (await this.snapshots.snapshot()).snapshot;
+  }
+
+  actionCatalog(): ActionSpec[] {
+    return [
+      {
+        type: 'rebalance',
+        description:
+          'Swap silver and USDCx with the counterparty at the Pyth mid price. side "buy" = the vault buys silver ' +
+          'with USDCx, "sell" = sells silver for USDCx. amount_usd = trade size; it is rounded down to whole silver ' +
+          'units. Only in answer to a trigger, at most its maxTradeUsd.',
+      },
+      {
+        type: 'pause',
+        description: 'Pause buy, redeem and rebalance for `hours` (1-168), e.g. in a disorderly market.',
+      },
+      { type: 'unpause', description: 'End an active pause early.' },
+      { type: 'set_fee', description: 'Change the buy/redeem fee to `fee_bps`, within the mandate fee limits.' },
+    ];
+  }
+
+  async validate(_ref: string, a: AiAction, mandate: MandateView, s: VaultSnapshot): Promise<PilotAction> {
+    const action = toPilotAction(a, mandate, s);
+    if (action.type === 'rebalance') {
+      // Exactly what the contract will check, on the live treasury.
+      await this.vault.previewRebalance(action.side, BigInt(action.units));
+    }
+    return action;
+  }
+
+  async propose(_ref: string, action: PilotAction, rationale: string, ctx: ProposeContext): Promise<string> {
+    return (await this.governance.openAiProposal(action, rationale, ctx)).id;
+  }
+
+  hasOpenProposal(): Promise<boolean> {
+    return this.governance.hasOpen();
+  }
+}

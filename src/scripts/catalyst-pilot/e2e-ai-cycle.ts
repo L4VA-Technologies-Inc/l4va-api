@@ -1,0 +1,222 @@
+/**
+ * Preprod e2e of the AI governance cycle on the pilot vault (v4):
+ *   setup: fund a test holder (tADA + mock USDCx from the admin) and buy VT with it,
+ *          so outside holders own enough supply for the AI to run;
+ *   cycle: save a mandate -> AI run -> holder votes -> vote closes -> passed trade
+ *          executes on chain (Rebalance signed by admin + counterparty).
+ *
+ * Runs the same services as the API on a minimal Nest context (no global
+ * scheduler: no other cron job of the app starts).
+ *
+ *   STEP=setup|cycle|settle|all npx ts-node -r tsconfig-paths/register src/scripts/catalyst-pilot/e2e-ai-cycle.ts
+ *
+ * Env (e.g. from .env.catalyst): DB_*, CATALYST_*, PYTH_PRO_ACCESS_TOKEN, OPENAI_API_KEY,
+ * BLOCKFROST_API_KEY, ADMIN_ADDRESS, ADMIN_S_KEY, CATALYST_TEST_HOLDER_ADDRESS / _S_KEY.
+ * Optional: HOLDER_BUY_USDCX (500), MANDATE_JSON (overrides the test mandate).
+ * The vote is closed early by moving voting_ends_at: TEST SHORTCUT, local DB only.
+ */
+import {
+  Address,
+  BaseAddress,
+  FixedTransaction,
+  PrivateKey,
+  RewardAddress,
+  TransactionWitnessSet,
+  Vkeywitnesses,
+  make_vkey_witness,
+} from '@emurgo/cardano-serialization-lib-nodejs';
+import { Blockfrost, Lucid } from '@lucid-evolution/lucid';
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { NestFactory } from '@nestjs/core';
+import { JwtModule } from '@nestjs/jwt';
+import { TypeOrmModule, getRepositoryToken } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { SnakeNamingStrategy } from 'typeorm-naming-strategies';
+
+import { User } from '../../database/user.entity';
+import { CatalystPilotModule } from '../../modules/catalyst-pilot/catalyst-pilot.module';
+import { PilotProposal } from '../../modules/catalyst-pilot/governance/pilot-governance.entities';
+import { PilotGovernanceService } from '../../modules/catalyst-pilot/governance/pilot-governance.service';
+import { PilotVaultService } from '../../modules/catalyst-pilot/vault/pilot-vault.service';
+
+const env = (k: string): string => {
+  const v = process.env[k];
+  if (!v) throw new Error(`${k} is required`);
+  return v;
+};
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }),
+    // Controllers in the module use guards that need JwtService (global in the app).
+    JwtModule.register({ global: true, secret: process.env.JWT_SECRET ?? 'e2e-unused' }),
+    TypeOrmModule.forRoot({
+      type: 'postgres',
+      host: env('DB_HOST'),
+      port: Number(env('DB_PORT')),
+      username: env('DB_USERNAME'),
+      password: process.env.DB_PASSWORD,
+      database: env('DB_NAME'),
+      synchronize: false,
+      autoLoadEntities: true,
+      entities: [__dirname + '/../../database/**/*.entity{.ts,.js}'],
+      namingStrategy: new SnakeNamingStrategy(),
+    }),
+    CatalystPilotModule,
+  ],
+})
+class CycleModule {}
+
+const TEST_MANDATE = {
+  objectives: 'Hold silver priced by Pyth; keep 40-60% of NAV in USDCx so redeems stay liquid.',
+  rules: [{ id: 'usdcx-band', type: 'band', minStablePct: 40, maxStablePct: 60, targetStablePct: 50 }],
+  permittedActions: ['rebalance', 'pause', 'unpause', 'set_fee'],
+  votingHours: 1,
+  quorumPct: 10,
+  aiEnabled: false,
+};
+
+const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms));
+
+async function waitTx(hash: string): Promise<void> {
+  const bf = env('BLOCKFROST_API_KEY');
+  for (let i = 0; i < 60; i++) {
+    const r = await fetch(`https://cardano-preprod.blockfrost.io/api/v0/txs/${hash}`, { headers: { project_id: bf } });
+    if (r.ok) return sleep(10_000); // indexers lag a few seconds
+    await sleep(5_000);
+  }
+  throw new Error(`tx ${hash} not confirmed in 5 min`);
+}
+
+function witness(txCbor: string, key: PrivateKey): string {
+  const tx = FixedTransaction.from_hex(txCbor);
+  const vks = Vkeywitnesses.new();
+  vks.add(make_vkey_witness(tx.transaction_hash(), key));
+  const ws = TransactionWitnessSet.new();
+  ws.set_vkeys(vks);
+  return ws.to_hex();
+}
+
+const stakeOf = (addr: string): string =>
+  RewardAddress.new(0, BaseAddress.from_address(Address.from_bech32(addr))!.stake_cred())
+    .to_address()
+    .to_bech32('stake_test');
+
+async function setup(vault: PilotVaultService): Promise<void> {
+  const holder = env('CATALYST_TEST_HOLDER_ADDRESS');
+  const usdcxUnit = env('CATALYST_USDCX_POLICY') + env('CATALYST_USDCX_NAME');
+  const buy = BigInt(process.env.HOLDER_BUY_USDCX ?? '500') * 1_000_000n;
+
+  const lucid = await Lucid(
+    new Blockfrost('https://cardano-preprod.blockfrost.io/api/v0', env('BLOCKFROST_API_KEY')),
+    'Preprod'
+  );
+  const have = (await lucid.utxosAt(holder)).reduce((a, u) => a + (u.assets[usdcxUnit] ?? 0n), 0n);
+  if (have < buy + buy / 50n) {
+    lucid.selectWallet.fromAddress(env('ADMIN_ADDRESS'), await lucid.utxosAt(env('ADMIN_ADDRESS')));
+    const tx = await lucid
+      .newTx()
+      .pay.ToAddress(holder, { lovelace: 30_000_000n, [usdcxUnit]: buy * 2n })
+      .complete();
+    const hash = await (await tx.sign.withPrivateKey(env('ADMIN_S_KEY')).complete()).submit();
+    console.log(`funded holder ${hash}`);
+    await waitTx(hash);
+  }
+
+  const built = await vault.buildBuy(holder, buy);
+  const key = PrivateKey.from_bech32(env('CATALYST_TEST_HOLDER_S_KEY'));
+  const { txHash } = await vault.submit(built.txCbor, witness(built.txCbor, key));
+  console.log(`holder buy ${txHash}: ${built.quote.vtOut} VT for ${buy} USDCx units`);
+  await waitTx(txHash);
+}
+
+async function cycle(
+  gov: PilotGovernanceService,
+  users: Repository<User>,
+  proposals: Repository<PilotProposal>
+): Promise<void> {
+  const mandate = await gov.saveMandate(
+    process.env.MANDATE_JSON ? JSON.parse(process.env.MANDATE_JSON) : (TEST_MANDATE as never),
+    'e2e'
+  );
+  console.log(`mandate v${mandate.version}: ${mandate.rules.map(r => r.id).join(', ')}`);
+
+  const run = await gov.aiPropose();
+  console.log(`AI: ${run.outcome} - ${run.reason}`);
+  if (run.outcome !== 'proposed' || !run.proposalId) return;
+  let p = await proposals.findOneByOrFail({ id: run.proposalId });
+  console.log(
+    `proposal ${p.id}: ${JSON.stringify(p.action)}; outside supply ${p.supply_at_open}, own ${p.own_vt_at_open}`
+  );
+
+  const holder = env('CATALYST_TEST_HOLDER_ADDRESS');
+  const stake = stakeOf(holder);
+  let user = await users.findOne({ where: { stake_address: stake } });
+  user ??= await users.save(users.create({ address: holder, stake_address: stake, name: 'catalyst-e2e-holder' }));
+  p = await gov.vote(user.id, p.id, true);
+  console.log(`holder voted yes: yes=${p.yes_weight} of ${p.supply_at_open}`);
+
+  // TEST SHORTCUT: close the vote now instead of waiting voting_hours.
+  await proposals.update(p.id, { voting_ends_at: new Date(Date.now() - 1000) });
+  await settle(gov, proposals, p.id);
+}
+
+/** Runs the governance cron until the proposal is final (executed / failed / expired / rejected). */
+async function settle(gov: PilotGovernanceService, proposals: Repository<PilotProposal>, id: string): Promise<void> {
+  const deadline = Date.now() + 20 * 60_000;
+  let last = '';
+  while (Date.now() < deadline) {
+    await gov.finalize();
+    const p = await proposals.findOneByOrFail({ id });
+    const line = `${p.status}${p.execution_tx ? ` tx ${p.execution_tx}` : ''} attempts=${p.execution_attempts}${p.error ? ` (${p.error})` : ''}`;
+    if (line !== last) console.log(`proposal ${id}: ${line}`);
+    last = line;
+    if (['executed', 'failed', 'expired', 'rejected'].includes(p.status)) return;
+    await sleep(30_000);
+  }
+  throw new Error('proposal not final after 20 minutes');
+}
+
+async function main(): Promise<void> {
+  const app = await NestFactory.createApplicationContext(CycleModule, { logger: ['error', 'warn', 'log'] });
+  try {
+    const vault = app.get(PilotVaultService);
+    const show = async (label: string): Promise<void> => {
+      const v = await vault.view();
+      const stable = Number(v.usdcxHeld) / 1e6;
+      console.log(
+        `${label}: silver=${v.silverUnits} usdcx=${stable.toFixed(2)} (${((stable / v.navUsd) * 100).toFixed(1)}% of NAV) ` +
+          `nav=$${v.navUsd.toFixed(2)} supply=${v.state.vtSupply} lastRebalance=${v.state.lastRebalanceMs} session=${v.marketSession}`
+      );
+    };
+    const step = process.env.STEP ?? 'all';
+    await show('start');
+    if (step === 'setup' || step === 'all') {
+      await setup(vault);
+      await show('after setup');
+    }
+    if (step === 'settle') {
+      const proposals = app.get<Repository<PilotProposal>>(getRepositoryToken(PilotProposal));
+      const open = await proposals.findOne({ where: { status: 'submitted' }, order: { created_at: 'DESC' } });
+      if (!open) throw new Error('no submitted proposal to settle');
+      await settle(app.get(PilotGovernanceService), proposals, open.id);
+      await show('end');
+    }
+    if (step === 'cycle' || step === 'all') {
+      await cycle(
+        app.get(PilotGovernanceService),
+        app.get(getRepositoryToken(User)),
+        app.get(getRepositoryToken(PilotProposal))
+      );
+      await show('end');
+    }
+  } finally {
+    await app.close();
+  }
+}
+
+main().catch(e => {
+  console.error('E2E FAILED:', e?.response?.message ?? e?.message ?? e);
+  process.exit(1);
+});
