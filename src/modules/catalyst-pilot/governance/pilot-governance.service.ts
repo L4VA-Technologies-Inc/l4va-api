@@ -4,30 +4,17 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { LessThanOrEqual, Repository } from 'typeorm';
 
 import { PilotConfigService } from '../pilot-config.service';
-import { PilotVaultService, VaultView } from '../vault/pilot-vault.service';
+import { VaultState } from '../vault/liquid-vault.codec';
+import { PilotVaultService } from '../vault/pilot-vault.service';
 
 import { MAX_FEE_BPS, MIN_FEE_BPS, PilotAdminTxService } from './pilot-admin-tx.service';
-import { PilotAiService } from './pilot-ai.service';
-import {
-  PilotAction,
-  PilotActionType,
-  PilotProposal,
-  PilotStrategy,
-  PilotVote,
-  StrategyLimits,
-} from './pilot-governance.entities';
+import { PILOT_ACTIONS, PilotAction, PilotProposal, PilotVote } from './pilot-governance.entities';
+import { PilotHoldersService } from './pilot-holders.service';
+import { PILOT_KIND, PilotSnapshotService } from './pilot-snapshot.service';
 
 import { User } from '@/database/user.entity';
-
-export interface StrategyInput {
-  objectives: string;
-  limits: StrategyLimits;
-  permitted_actions: PilotActionType[];
-  voting_hours?: number;
-  quorum_pct?: number;
-}
-
-const ALL_ACTIONS: PilotActionType[] = ['pause', 'unpause', 'set_fee'];
+import { AiGovernanceService, MandateInput, RunResult } from '@/modules/ai-governance/ai-governance.service';
+import { MandateLimits, MandateView, ProposeContext } from '@/modules/ai-governance/ai-governance.types';
 
 /** Outcome of a closed vote (pure, unit tested). */
 export function tally(
@@ -45,9 +32,29 @@ export function tally(
   return { quorumMet, passed: quorumMet && yes > no };
 }
 
+/** Mandate limits must stay inside what the contract datum allows (else proposals fail on chain). */
+export function contractLimitProblem(l: MandateLimits, state: VaultState | null): string | null {
+  if (l.minFeeBps < MIN_FEE_BPS || l.maxFeeBps > MAX_FEE_BPS) {
+    return `fee limits must be within ${MIN_FEE_BPS}-${MAX_FEE_BPS} bps (contract)`;
+  }
+  if (!state) return null;
+  const r = state.rebalance;
+  if (l.maxTradePct * 100 > Number(r.maxTradeBps)) {
+    return `max trade ${l.maxTradePct}% is above the contract cap ${Number(r.maxTradeBps) / 100}%`;
+  }
+  if (l.minStablePct * 100 < Number(r.minReserveBps)) {
+    return `USDCx reserve ${l.minStablePct}% is below the contract floor ${Number(r.minReserveBps) / 100}%`;
+  }
+  if (l.minGapHours * 3_600_000 < Number(r.minGapMs)) {
+    return `gap ${l.minGapHours} h is shorter than the contract's ${Number(r.minGapMs) / 3_600_000} h`;
+  }
+  return null;
+}
+
 /**
- * Pilot governance: mandate (strategy) -> AI or admin proposal -> VT holder vote
- * (off chain, weight = VT held by the voter's stake key) -> on-chain Admin tx.
+ * Pilot governance: mandate (versioned, in ai_mandate) -> AI or admin proposal ->
+ * vote by OUTSIDE VT holders (off chain, weight = VT held by the voter's stake key;
+ * our own stake keys cannot vote and are not in the quorum base) -> on-chain tx.
  */
 @Injectable()
 export class PilotGovernanceService {
@@ -57,69 +64,62 @@ export class PilotGovernanceService {
   constructor(
     private readonly cfg: PilotConfigService,
     private readonly vault: PilotVaultService,
-    private readonly ai: PilotAiService,
+    private readonly snapshots: PilotSnapshotService,
+    private readonly holders: PilotHoldersService,
+    private readonly ai: AiGovernanceService,
     private readonly adminTx: PilotAdminTxService,
-    @InjectRepository(PilotStrategy) private readonly strategies: Repository<PilotStrategy>,
     @InjectRepository(PilotProposal) private readonly proposals: Repository<PilotProposal>,
     @InjectRepository(PilotVote) private readonly votes: Repository<PilotVote>,
     @InjectRepository(User) private readonly users: Repository<User>
   ) {}
 
-  // --- strategy ------------------------------------------------------------
+  // --- mandate -------------------------------------------------------------
 
-  async getStrategy(): Promise<PilotStrategy | null> {
-    return this.strategies.findOne({ where: { vault_script_hash: this.cfg.vaultScriptHash } });
+  getMandate(): Promise<MandateView | null> {
+    return this.ai.mandate(PILOT_KIND, this.cfg.vaultScriptHash);
   }
 
-  async upsertStrategy(input: StrategyInput): Promise<PilotStrategy> {
-    const l = input.limits;
-    if (!input.objectives?.trim()) throw new BadRequestException('objectives required');
-    if (!input.permitted_actions?.length || input.permitted_actions.some(a => !ALL_ACTIONS.includes(a))) {
-      throw new BadRequestException(`permitted_actions must be a subset of ${ALL_ACTIONS.join(', ')}`);
-    }
-    if (!(l && l.minFeeBps >= MIN_FEE_BPS && l.maxFeeBps >= l.minFeeBps && l.maxFeeBps <= MAX_FEE_BPS)) {
-      throw new BadRequestException(`fee limits must satisfy ${MIN_FEE_BPS} <= min <= max <= ${MAX_FEE_BPS}`);
-    }
-    const existing = await this.getStrategy();
-    return this.strategies.save({
-      ...(existing ?? {}),
-      vault_script_hash: this.cfg.vaultScriptHash,
-      objectives: input.objectives.trim(),
-      limits: l,
-      permitted_actions: input.permitted_actions,
-      voting_hours: input.voting_hours ?? existing?.voting_hours ?? 24,
-      quorum_pct: String(input.quorum_pct ?? existing?.quorum_pct ?? 10),
-    });
+  mandateVersions(): ReturnType<AiGovernanceService['versions']> {
+    return this.ai.versions(PILOT_KIND, this.cfg.vaultScriptHash);
+  }
+
+  async saveMandate(input: MandateInput, userId: string | null): Promise<MandateView> {
+    const state = await this.vault.readState().catch(() => null);
+    return this.ai.saveMandate(PILOT_KIND, this.cfg.vaultScriptHash, input, userId, PILOT_ACTIONS, l =>
+      contractLimitProblem(l, state)
+    );
   }
 
   // --- proposals -----------------------------------------------------------
 
-  /** Runs the AI against the mandate; opens a proposal when it suggests an action. */
-  async aiPropose(): Promise<{ proposal: PilotProposal | null; rationale: string }> {
-    const strategy = await this.requireStrategy();
-    const view = await this.vault.view();
-    const last = await this.proposals.findOne({
-      where: { vault_script_hash: this.cfg.vaultScriptHash },
-      order: { created_at: 'DESC' },
-    });
-    const lastXag = Number((last?.inputs as { xagUsd?: number } | undefined)?.xagUsd);
-    const move = lastXag > 0 ? ((view.xagUsd - lastXag) / lastXag) * 100 : null;
-
-    const decision = await this.ai.decide(strategy, view, move);
-    if (!decision.action) return { proposal: null, rationale: decision.rationale };
-    return {
-      proposal: await this.open(decision.action, decision.rationale, 'ai', view, strategy),
-      rationale: decision.rationale,
-    };
+  /** Manual AI run (admin): may propose a pause or fee change even without a trigger. */
+  aiPropose(): Promise<RunResult> {
+    return this.ai.run(PILOT_KIND, this.cfg.vaultScriptHash, 'manual');
   }
 
   async adminPropose(action: PilotAction, rationale: string): Promise<PilotProposal> {
-    const strategy = await this.requireStrategy();
-    if (!strategy.permitted_actions.includes(action.type))
+    const mandate = await this.requireMandate();
+    if (!mandate.permittedActions.includes(action.type)) {
       throw new BadRequestException('action not permitted by the mandate');
+    }
+    if (action.type === 'rebalance') {
+      await this.vault.previewRebalance(action.side, BigInt(action.units)).catch(err => {
+        throw new BadRequestException(err instanceof Error ? err.message : String(err));
+      });
+    }
     // Must work without a price (weekends, Pyth outage): e.g. an emergency pause.
-    const view = await this.vault.view().catch(async () => null);
-    return this.open(action, rationale, 'admin', view ?? (await this.stateOnlyView()), strategy);
+    const inputs = await this.inputs();
+    return this.open(action, rationale, 'admin', inputs, mandate);
+  }
+
+  /** Called by the AI adapter once the core has validated the action. */
+  async openAiProposal(action: PilotAction, rationale: string, ctx: ProposeContext): Promise<PilotProposal> {
+    const mandate = await this.requireMandate();
+    return this.open(action, rationale, 'ai', { ...ctx.snapshot, extra: ctx.snapshot.extra }, mandate, ctx);
+  }
+
+  hasOpen(): Promise<boolean> {
+    return this.proposals.exist({ where: { vault_script_hash: this.cfg.vaultScriptHash, status: 'active' } });
   }
 
   list(): Promise<PilotProposal[]> {
@@ -138,6 +138,9 @@ export class PilotGovernanceService {
     }
     const user = await this.users.findOne({ where: { id: userId } });
     if (!user?.stake_address) throw new ForbiddenException('connect a Cardano wallet to vote');
+    if (this.holders.isOwn(user.stake_address)) {
+      throw new ForbiddenException('team wallets do not vote on the pilot vault');
+    }
     if (await this.votes.exist({ where: { proposal_id: p.id, stake_address: user.stake_address } })) {
       throw new BadRequestException('this wallet already voted');
     }
@@ -157,13 +160,13 @@ export class PilotGovernanceService {
     return this.proposals.findOneOrFail({ where: { id: p.id } });
   }
 
-  /** Closes ended votes and executes passed proposals. */
+  /** Closes ended votes and executes passed proposals (re-checking trades first). */
   @Cron('0 */5 * * * *', { name: 'catalyst-pilot-governance' })
   async finalize(): Promise<void> {
     if (!this.cfg.vaultScriptHash || this.finalizing) return;
     this.finalizing = true;
     try {
-      const strategy = await this.getStrategy();
+      const mandate = await this.getMandate();
       const due = await this.proposals.find({
         where: {
           status: 'active',
@@ -173,14 +176,19 @@ export class PilotGovernanceService {
       });
       for (const due_p of due) {
         const p = await this.recount(due_p);
-        const { passed } = tally(p, Number(strategy?.quorum_pct ?? 10));
+        const { passed } = tally(p, mandate?.quorumPct ?? 10);
         if (!passed) {
           await this.proposals.update(p.id, { status: 'rejected' });
           continue;
         }
+        const stale = await this.staleReason(p.action);
+        if (stale) {
+          await this.proposals.update(p.id, { status: 'expired', error: stale.slice(0, 2000) });
+          continue;
+        }
         try {
           const tx = await this.adminTx.execute(p.action);
-          await this.proposals.update(p.id, { status: 'executed', execution_tx: tx });
+          await this.proposals.update(p.id, { status: 'executed', execution_tx: tx, executed_at: new Date() });
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           this.logger.error(`Pilot proposal ${p.id} execution failed: ${message}`);
@@ -194,48 +202,63 @@ export class PilotGovernanceService {
 
   // -------------------------------------------------------------------------
 
+  /** A passed trade runs only if its rule still fires and the contract limits still hold. */
+  private async staleReason(action: PilotAction): Promise<string | null> {
+    if (action.type !== 'rebalance') return null;
+    try {
+      if (action.ruleId) {
+        const { snapshot } = await this.snapshots.snapshot();
+        const reason = await this.ai.ruleStillHolds(PILOT_KIND, this.cfg.vaultScriptHash, action.ruleId, {
+          ...snapshot,
+          // Ownership changes after the vote do not undo it.
+          outsideVtPct: 100,
+        });
+        if (reason) return `condition no longer holds: ${reason}`;
+      }
+      await this.vault.previewRebalance(action.side, BigInt(action.units));
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  }
+
   private async open(
     action: PilotAction,
     rationale: string,
     source: 'ai' | 'admin',
-    view: VaultView,
-    strategy: PilotStrategy
+    inputs: Record<string, unknown>,
+    mandate: MandateView,
+    ctx?: ProposeContext
   ): Promise<PilotProposal> {
-    if (await this.proposals.exist({ where: { vault_script_hash: this.cfg.vaultScriptHash, status: 'active' } })) {
-      throw new BadRequestException('a proposal is already open');
-    }
+    if (await this.hasOpen()) throw new BadRequestException('a proposal is already open');
+    const state = await this.vault.readState();
+    const own = await this.holders.ownVt(state.vtName);
+    const outside = state.vtSupply - own;
+    if (outside <= 0n) throw new BadRequestException('no VT is held outside our own wallets yet: nobody can vote');
     return this.proposals.save({
       vault_script_hash: this.cfg.vaultScriptHash,
       action,
       rationale,
       source,
-      inputs: {
-        navUsd: view.navUsd,
-        xagUsd: view.xagUsd,
-        usdcxHeld: view.usdcxHeld,
-        feeBps: Number(view.state.feeBps),
-        pausedUntil: view.state.pausedUntil.toString(),
-        marketSession: view.marketSession,
-        priceTimestampMs: view.priceTimestampMs,
-      },
-      supply_at_open: view.state.vtSupply.toString(),
-      voting_ends_at: new Date(Date.now() + strategy.voting_hours * 3_600_000),
+      inputs: jsonSafe(inputs),
+      supply_at_open: outside.toString(),
+      own_vt_at_open: own.toString(),
+      mandate_version: mandate.version,
+      decision_id: ctx?.decisionId ?? null,
+      trigger: ctx?.trigger ? jsonSafe(ctx.trigger) : null,
+      voting_ends_at: new Date(Date.now() + mandate.votingHours * 3_600_000),
       status: 'active',
     });
   }
 
-  private async stateOnlyView(): Promise<VaultView> {
-    const state = await this.vault.readState();
-    return {
-      scriptHash: this.cfg.vaultScriptHash,
-      state,
-      silverUnits: '',
-      usdcxHeld: '',
-      xagUsd: 0,
-      navUsd: 0,
-      vtPriceUsd: 0,
-      priceTimestampMs: 0,
-    };
+  /** What the vault looked like when the proposal opened; works without a price. */
+  private async inputs(): Promise<Record<string, unknown>> {
+    try {
+      return (await this.snapshots.snapshot()).snapshot as unknown as Record<string, unknown>;
+    } catch {
+      const st = await this.vault.readState();
+      return { feeBps: Number(st.feeBps), pausedUntil: st.pausedUntil.toString(), note: 'no price available' };
+    }
   }
 
   /**
@@ -257,26 +280,19 @@ export class PilotGovernanceService {
     return { ...p, yes_weight: yes.toString(), no_weight: no.toString() };
   }
 
-  private async requireStrategy(): Promise<PilotStrategy> {
-    const s = await this.getStrategy();
-    if (!s) throw new BadRequestException('set the vault strategy first');
-    return s;
+  private async requireMandate(): Promise<MandateView> {
+    const m = await this.getMandate();
+    if (!m) throw new BadRequestException('set the vault mandate first');
+    return m;
   }
 
-  /** VT held across all addresses of the stake key (Koios account_assets). */
   private async vtBalance(stakeAddress: string): Promise<bigint> {
     const state = await this.vault.readState();
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (this.cfg.koiosToken) headers.Authorization = `Bearer ${this.cfg.koiosToken}`;
-    const res = await fetch(`${this.cfg.koiosUrl}/account_assets`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ _stake_addresses: [stakeAddress] }),
-    });
-    if (!res.ok) throw new BadRequestException(`balance lookup failed: ${res.status}`);
-    const rows = (await res.json()) as { policy_id: string; asset_name: string; quantity: string }[];
-    return rows
-      .filter(r => r.policy_id === this.cfg.vaultScriptHash && r.asset_name === state.vtName)
-      .reduce((a, r) => a + BigInt(r.quantity), 0n);
+    return this.holders.vtBalance([stakeAddress], state.vtName);
   }
+}
+
+/** bigint -> string for jsonb columns. */
+function jsonSafe<T>(v: T): Record<string, unknown> {
+  return JSON.parse(JSON.stringify(v, (_k, x) => (typeof x === 'bigint' ? x.toString() : x)));
 }

@@ -17,7 +17,19 @@ import {
   fromCborHex,
   toCborHex,
 } from './liquid-vault.codec';
-import { BuyQuote, Frac, RedeemQuote, navUsd, priceBand, pythPrice, quoteBuy, quoteRedeem } from './liquid-vault.math';
+import {
+  BuyQuote,
+  Frac,
+  RebalanceQuote,
+  RebalanceSide,
+  RedeemQuote,
+  navUsd,
+  priceBand,
+  pythPrice,
+  quoteBuy,
+  quoteRebalance,
+  quoteRedeem,
+} from './liquid-vault.math';
 
 // Evolution is ESM-only; the attribute lets this CommonJS file import its types.
 // prettier-ignore
@@ -56,6 +68,25 @@ export interface BuiltTx<Q> {
 }
 
 export type PilotTxStatus = 'confirmed' | 'pending' | 'expired';
+
+export interface RebalanceParams {
+  side: RebalanceSide;
+  /** Whole silver units the vault buys or sells. */
+  units: bigint;
+  /** Wallet that delivers / takes the silver and pays the network fee. */
+  counterpartyAddress: string;
+  /** Vault admin address (required signer). */
+  adminAddress: string;
+  /** Counterparty spread over mid, bps (<= the datum's slippage). */
+  spreadBps: bigint;
+}
+
+export interface BuiltRebalance {
+  txCbor: string;
+  quote: RebalanceQuote;
+  priceTimestampMs: number;
+  validToMs: number;
+}
 
 interface Snapshot {
   ev: Evolution;
@@ -256,6 +287,132 @@ export class PilotVaultService {
     return { txCbor: ev.Transaction.toCBORHex(unsigned), validToMs: Number(to) };
   }
 
+  /**
+   * Unsigned v4 Rebalance tx: treasury swaps `units` silver for USDCx with the
+   * counterparty at the Pyth mid price (+/- spread). The counterparty wallet
+   * funds the fee; the admin and the counterparty both sign afterwards.
+   * Every limit the contract checks is checked here first.
+   */
+  async buildRebalance(p: RebalanceParams): Promise<BuiltRebalance> {
+    const s = await this.tradableSnapshot();
+    const { ev, state } = s;
+    const rules = state.rebalance;
+    const quote = asBadRequest(() =>
+      quoteRebalance({
+        side: p.side,
+        units: p.units,
+        silverUnits: s.silverUnits,
+        usdcxHeld: s.usdcxHeld,
+        ozNum: state.ozNum,
+        ozDen: state.ozDen,
+        mid: s.xag,
+        maxTradeBps: rules.maxTradeBps,
+        maxSlippageBps: rules.maxSlippageBps,
+        minReserveBps: rules.minReserveBps,
+        spreadBps: p.spreadBps,
+      })
+    );
+
+    const now = BigInt(Math.floor(Date.now() / 1000)) * 1000n;
+    const to = min(now + VALIDITY_FORWARD_MS, s.priceTsMs + state.rules.maxAgeMs - SAFETY_MS);
+    // Whole seconds: the datum records `from` and the contract compares it with the slot time exactly.
+    const fromRaw = max(now - VALIDITY_BACK_MS, to - state.rules.maxValidityMs + SAFETY_MS);
+    const from = ((fromRaw + 999n) / 1000n) * 1000n;
+    if (to <= now) throw new ServiceUnavailableException('Pyth price too old to build a tx, retry');
+    if (from < state.lastRebalanceMs + rules.minGapMs) {
+      throw new BadRequestException(
+        `next rebalance allowed after ${new Date(Number(state.lastRebalanceMs + rules.minGapMs)).toISOString()}`
+      );
+    }
+
+    // Silver moves as concrete asset names: from the counterparty's wallet (buy)
+    // or out of the treasury (sell).
+    const client = this.readClient(ev);
+    const source =
+      p.side === 'buy' ? await client.getUtxos(ev.Address.fromBech32(p.counterpartyAddress)) : [s.treasury];
+    const silverDelta = pickSilver(ev, source, state.silverPolicy, p.units);
+    const sign = p.side === 'buy' ? 1n : -1n;
+    const usdcxUnit = state.usdcxPolicy + state.usdcxName;
+    const deltaRecord: Record<string, bigint> = { [usdcxUnit]: p.side === 'buy' ? -quote.usdcx : quote.usdcx };
+    for (const [unit, q] of silverDelta) deltaRecord[unit] = sign * q;
+    const treasuryAssets = ev.Assets.merge(s.treasury.assets, ev.Assets.fromRecord(deltaRecord));
+
+    const data = (pd: PD): ReturnType<Evolution['Data']['fromCBORHex']> => ev.Data.fromCBORHex(toCborHex(pd));
+    const refScript = await this.refScriptUtxo(ev);
+    const next: VaultState = { ...state, lastRebalanceMs: from };
+    const admin = ev.Address.fromBech32(p.adminAddress).paymentCredential;
+    if (admin._tag !== 'KeyHash') throw new Error('admin address must be a key address');
+    const tag = this.cfg.messageTag;
+
+    const built = await client
+      .withAddress(p.counterpartyAddress)
+      .newTx()
+      .collectFrom({ inputs: [s.treasury], redeemer: data(encodeSpendAction('Rebalance')) })
+      .payToAddress({
+        address: s.treasury.address,
+        assets: treasuryAssets as never,
+        datum: new ev.InlineDatum.InlineDatum({ data: data(encodeVaultState(next)) }),
+      })
+      .readFrom({ referenceInputs: [s.pythState, refScript] })
+      .withdraw({
+        stakeCredential: ev.ScriptHash.fromHex(s.pythWithdrawHash),
+        amount: 0n,
+        redeemer: data(encodePythRedeemer([s.signedUpdateHex])),
+      })
+      .addSigner({ keyHash: admin as never })
+      .setValidity({ from: from as never, to: to as never })
+      .attachMetadata({
+        label: BigInt(tag.label) as never,
+        metadata: new Map([['msg', [`${tag.value} rebalance ${p.side}`]]]) as never,
+      })
+      .build();
+    const unsigned = await built.toTransaction();
+    return {
+      txCbor: ev.Transaction.toCBORHex(unsigned),
+      quote,
+      priceTimestampMs: Number(s.priceTsMs),
+      validToMs: Number(to),
+    };
+  }
+
+  /** Checks a rebalance against the contract limits at the current price, without building a tx. */
+  async previewRebalance(side: RebalanceSide, units: bigint, spreadBps = 0n): Promise<RebalanceQuote> {
+    const s = await this.snapshot();
+    const r = s.state.rebalance;
+    if (BigInt(Date.now()) < s.state.lastRebalanceMs + r.minGapMs) {
+      throw new BadRequestException(
+        `next rebalance allowed after ${new Date(Number(s.state.lastRebalanceMs + r.minGapMs)).toISOString()}`
+      );
+    }
+    return quoteRebalance({
+      side,
+      units,
+      silverUnits: s.silverUnits,
+      usdcxHeld: s.usdcxHeld,
+      ozNum: s.state.ozNum,
+      ozDen: s.state.ozDen,
+      mid: s.xag,
+      maxTradeBps: r.maxTradeBps,
+      maxSlippageBps: r.maxSlippageBps,
+      minReserveBps: r.minReserveBps,
+      spreadBps,
+    });
+  }
+
+  /** Submits a fully signed tx (any pilot tx) through Koios. */
+  async submitSigned(txCbor: string): Promise<string> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/cbor' };
+    if (this.cfg.koiosToken) headers.Authorization = `Bearer ${this.cfg.koiosToken}`;
+    const res = await fetch(`${this.cfg.koiosUrl}/submittx`, {
+      method: 'POST',
+      headers,
+      body: Buffer.from(txCbor, 'hex'),
+    });
+    const text = await res.text();
+    if (!res.ok) throw new Error(`Submit failed: ${res.status} ${text.slice(0, 300)}`);
+    return FixedTransaction.from_hex(txCbor).transaction_hash().to_hex();
+  }
+
   /** Treasury datum only (no price): for governance, which must work at weekends too. */
   async readState(): Promise<VaultState> {
     const ev = await this.ev();
@@ -378,4 +535,31 @@ function asBadRequest<T>(fn: () => T): T {
     if (err instanceof BadRequestException || err instanceof ServiceUnavailableException) throw err;
     throw new BadRequestException(err instanceof Error ? err.message : String(err));
   }
+}
+
+/**
+ * Picks `units` silver tokens (any asset names under the policy) from UTxOs.
+ * Returns unit -> quantity. Throws when there is not enough silver.
+ */
+function pickSilver(
+  ev: Evolution,
+  utxos: { assets: UTxO['assets'] }[],
+  policy: string,
+  units: bigint
+): Map<string, bigint> {
+  const picked = new Map<string, bigint>();
+  let left = units;
+  for (const u of utxos) {
+    for (const unit of ev.Assets.getUnits(u.assets)) {
+      if (left === 0n) break;
+      if (!unit.startsWith(policy)) continue;
+      const have = ev.Assets.getByUnit(u.assets, unit);
+      const take = have < left ? have : left;
+      if (take <= 0n) continue;
+      picked.set(unit, (picked.get(unit) ?? 0n) + take);
+      left -= take;
+    }
+  }
+  if (left > 0n) throw new BadRequestException(`not enough silver: ${units - left} of ${units} units available`);
+  return picked;
 }

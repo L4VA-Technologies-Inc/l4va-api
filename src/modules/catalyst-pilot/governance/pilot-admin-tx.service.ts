@@ -1,3 +1,4 @@
+import { FixedTransaction, PrivateKey } from '@emurgo/cardano-serialization-lib-nodejs';
 import { Blockfrost, Lucid, fromText, type LucidEvolution } from '@lucid-evolution/lucid';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -11,6 +12,7 @@ import {
   fromCborHex,
   toCborHex,
 } from '../vault/liquid-vault.codec';
+import { PilotVaultService } from '../vault/pilot-vault.service';
 
 import { PilotAction } from './pilot-governance.entities';
 
@@ -55,6 +57,8 @@ export function applyAction(state: VaultState, action: PilotAction, nowMs: bigin
         throw new Error(`fee out of range: ${action.feeBps}`);
       }
       return { ...state, feeBps: BigInt(action.feeBps) };
+    case 'rebalance':
+      throw new Error('rebalance is not an Admin datum change');
   }
 }
 
@@ -68,10 +72,12 @@ export class PilotAdminTxService {
 
   constructor(
     private readonly cfg: PilotConfigService,
-    private readonly config: ConfigService
+    private readonly config: ConfigService,
+    private readonly vault: PilotVaultService
   ) {}
 
   async execute(action: PilotAction): Promise<string> {
+    if (action.type === 'rebalance') return this.executeRebalance(action);
     // Dedicated key only: no fallback to the platform admin key.
     const sKey = this.config.get<string>('CATALYST_ADMIN_S_KEY');
     const admin = this.config.get<string>('CATALYST_ADMIN_ADDRESS');
@@ -108,6 +114,35 @@ export class PilotAdminTxService {
     const submitted = await (await tx.sign.withPrivateKey(sKey).complete()).submit();
     this.logger.log(`Pilot admin action ${action.type} submitted ${submitted}`);
     return submitted;
+  }
+
+  /**
+   * v4 Rebalance: built at the current Pyth mid price, signed by the vault admin
+   * and the counterparty (who delivers / takes the silver and pays the fee).
+   */
+  private async executeRebalance(action: Extract<PilotAction, { type: 'rebalance' }>): Promise<string> {
+    const adminKey = this.config.get<string>('CATALYST_ADMIN_S_KEY');
+    const admin = this.config.get<string>('CATALYST_ADMIN_ADDRESS');
+    const cpKey = this.config.get<string>('CATALYST_COUNTERPARTY_S_KEY');
+    const cp = this.config.get<string>('CATALYST_COUNTERPARTY_ADDRESS');
+    if (!adminKey || !admin) throw new Error('CATALYST_ADMIN_S_KEY / CATALYST_ADMIN_ADDRESS not configured');
+    if (!cpKey || !cp) throw new Error('CATALYST_COUNTERPARTY_S_KEY / CATALYST_COUNTERPARTY_ADDRESS not configured');
+
+    const built = await this.vault.buildRebalance({
+      side: action.side,
+      units: BigInt(action.units),
+      counterpartyAddress: cp,
+      adminAddress: admin,
+      spreadBps: BigInt(this.config.get<string>('CATALYST_REBALANCE_SPREAD_BPS') ?? '0'),
+    });
+    const tx = FixedTransaction.from_hex(built.txCbor);
+    tx.sign_and_add_vkey_signature(PrivateKey.from_bech32(adminKey));
+    tx.sign_and_add_vkey_signature(PrivateKey.from_bech32(cpKey));
+    const hash = await this.vault.submitSigned(tx.to_hex());
+    this.logger.log(
+      `Pilot rebalance ${action.side} ${action.units} units for ${built.quote.usdcx} USDCx units submitted ${hash}`
+    );
+    return hash;
   }
 
   private async lucid(): Promise<LucidEvolution> {

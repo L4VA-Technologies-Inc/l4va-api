@@ -32,6 +32,14 @@ export interface PriceRules {
   rejectClosedMarket: boolean;
 }
 
+/** Limits of the v4 Rebalance action (liquid_vault.ak RebalanceRules). */
+export interface RebalanceRules {
+  maxTradeBps: bigint;
+  maxSlippageBps: bigint;
+  minGapMs: bigint;
+  minReserveBps: bigint;
+}
+
 export interface VaultState {
   admin: string;
   vtName: string;
@@ -47,9 +55,12 @@ export interface VaultState {
   feeAddress: PlutusAddress;
   /** POSIX ms; trading is paused until then (0 = open). */
   pausedUntil: bigint;
+  rebalance: RebalanceRules;
+  /** Lower validity bound of the last Rebalance tx, POSIX ms (0 = never). */
+  lastRebalanceMs: bigint;
 }
 
-export type SpendAction = 'Buy' | 'Redeem' | 'Admin';
+export type SpendAction = 'Buy' | 'Redeem' | 'Admin' | 'Rebalance';
 export type MintAction = { type: 'Init'; initialVt: bigint } | { type: 'Trade' };
 
 const constr = (i: number, fields: PD[] = []): PD => ({ constructor: i, fields });
@@ -87,11 +98,18 @@ export function encodeVaultState(s: VaultState): PD {
     int(s.feeBps),
     address(s.feeAddress),
     int(s.pausedUntil),
+    constr(0, [
+      int(s.rebalance.maxTradeBps),
+      int(s.rebalance.maxSlippageBps),
+      int(s.rebalance.minGapMs),
+      int(s.rebalance.minReserveBps),
+    ]),
+    int(s.lastRebalanceMs),
   ]);
 }
 
 export function encodeSpendAction(a: SpendAction): PD {
-  return constr({ Buy: 0, Redeem: 1, Admin: 2 }[a]);
+  return constr({ Buy: 0, Redeem: 1, Admin: 2, Rebalance: 3 }[a]);
 }
 
 export function encodeMintAction(a: MintAction): PD {
@@ -162,8 +180,9 @@ function asAddress(pd: PD): PlutusAddress {
 }
 
 export function decodeVaultState(pd: PD): VaultState {
-  const f = asConstr(pd, 13).fields;
+  const f = asConstr(pd, 15).fields;
   const r = asConstr(f[9], 4).fields;
+  const rb = asConstr(f[13], 4).fields;
   return {
     admin: asBytes(f[0]),
     vtName: asBytes(f[1]),
@@ -183,6 +202,13 @@ export function decodeVaultState(pd: PD): VaultState {
     feeBps: asInt(f[10]),
     feeAddress: asAddress(f[11]),
     pausedUntil: asInt(f[12]),
+    rebalance: {
+      maxTradeBps: asInt(rb[0]),
+      maxSlippageBps: asInt(rb[1]),
+      minGapMs: asInt(rb[2]),
+      minReserveBps: asInt(rb[3]),
+    },
+    lastRebalanceMs: asInt(f[14]),
   };
 }
 

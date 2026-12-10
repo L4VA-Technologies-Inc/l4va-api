@@ -1,52 +1,22 @@
-import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
+import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 
-/** Actions the pilot vault admin path can execute on chain (liquid_vault.ak `Admin`). */
-export type PilotAction = { type: 'pause'; hours?: number } | { type: 'unpause' } | { type: 'set_fee'; feeBps: number };
+/**
+ * Actions the pilot vault can execute on chain: `Admin` (pause, fee) or the v4
+ * `Rebalance` (silver <-> USDCx with the counterparty, priced by Pyth).
+ * `units` is a whole number of silver units, as a string (bigint-safe JSON).
+ */
+export type PilotAction =
+  | { type: 'pause'; hours?: number }
+  | { type: 'unpause' }
+  | { type: 'set_fee'; feeBps: number }
+  | { type: 'rebalance'; side: 'buy' | 'sell'; units: string; ruleId?: string; estimatedUsd?: number };
 
 export type PilotActionType = PilotAction['type'];
 
-export interface StrategyLimits {
-  /** Upper bound the AI may propose for the fee (<= 500, the contract cap). */
-  maxFeeBps: number;
-  minFeeBps: number;
-  /** Below this USDCx share of NAV, redeems may run dry: AI should consider raising the fee. */
-  minUsdcxReservePct: number;
-  /** A silver move larger than this (since the last proposal) is a reason to pause. */
-  pauseOnMovePct: number;
-}
+export const PILOT_ACTIONS: PilotActionType[] = ['pause', 'unpause', 'set_fee', 'rebalance'];
 
-/** Vault strategy mandate: what the AI may propose. One row per pilot vault script hash. */
-@Entity('catalyst_pilot_strategy')
-export class PilotStrategy {
-  @PrimaryGeneratedColumn('uuid')
-  id: string;
-
-  @Index({ unique: true })
-  @Column({ type: 'varchar' })
-  vault_script_hash: string;
-
-  @Column({ type: 'text' })
-  objectives: string;
-
-  @Column({ type: 'jsonb' })
-  limits: StrategyLimits;
-
-  @Column({ type: 'jsonb' })
-  permitted_actions: PilotActionType[];
-
-  /** Voting period for AI proposals, hours. */
-  @Column({ type: 'int', default: 24 })
-  voting_hours: number;
-
-  /** Share of VT supply that must vote for a result to count, percent. */
-  @Column({ type: 'numeric', default: 10 })
-  quorum_pct: string;
-
-  @UpdateDateColumn()
-  updated_at: Date;
-}
-
-export type PilotProposalStatus = 'active' | 'passed' | 'rejected' | 'executed' | 'failed';
+/** expired = passed, but the trigger no longer held (or the trade broke a limit) at execution. */
+export type PilotProposalStatus = 'active' | 'passed' | 'rejected' | 'executed' | 'failed' | 'expired';
 
 @Entity('catalyst_pilot_proposal')
 export class PilotProposal {
@@ -77,9 +47,25 @@ export class PilotProposal {
   @Column({ type: 'timestamptz' })
   voting_ends_at: Date;
 
-  /** VT supply when the proposal opened (quorum base), base units. */
+  /** Outside VT supply when the proposal opened (quorum base): supply minus our own wallets. */
   @Column({ type: 'numeric' })
   supply_at_open: string;
+
+  /** VT held by our own stake keys at open (excluded from voting and quorum). */
+  @Column({ type: 'numeric', default: 0 })
+  own_vt_at_open: string;
+
+  /** Mandate version the proposal was made under (ai_mandate.version). */
+  @Column({ type: 'int', nullable: true })
+  mandate_version: number | null;
+
+  /** AI decision that opened it (ai_decision_log.id). */
+  @Column({ type: 'uuid', nullable: true })
+  decision_id: string | null;
+
+  /** Rule that fired, with what was observed. */
+  @Column({ type: 'jsonb', nullable: true })
+  trigger: Record<string, unknown> | null;
 
   @Column({ type: 'numeric', default: 0 })
   yes_weight: string;
@@ -89,6 +75,9 @@ export class PilotProposal {
 
   @Column({ type: 'varchar', nullable: true })
   execution_tx: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  executed_at: Date | null;
 
   @Column({ type: 'text', nullable: true })
   error: string | null;

@@ -1,0 +1,167 @@
+/**
+ * Vault-agnostic AI governance.
+ *
+ * The AI only PROPOSES. Voting and execution stay in the governance system of
+ * the vault (pilot tables for the Catalyst vault; later the regular proposal
+ * flow for L4VA vaults). Each vault type plugs in through a `VaultAdapter`.
+ */
+
+/** buy = the vault acquires its asset (spends stable); sell = the opposite. */
+export type RuleSide = 'buy' | 'sell';
+
+/** Keep the stable share of NAV between min and max; trade back to target. */
+export interface BandRule {
+  id: string;
+  type: 'band';
+  minStablePct: number;
+  maxStablePct: number;
+  targetStablePct: number;
+}
+
+/** Asset price moved by `changePct` (signed) within `windowHours`. */
+export interface MoveRule {
+  id: string;
+  type: 'move';
+  windowHours: number;
+  /** Negative = fires on a drop of at least |changePct|; positive = on a rise. */
+  changePct: number;
+  side: RuleSide;
+  /** Trade size, percent of NAV (capped by limits.maxTradePct). */
+  tradePct: number;
+}
+
+/** Asset price crossed a level. */
+export interface LevelRule {
+  id: string;
+  type: 'level';
+  below?: number;
+  above?: number;
+  side: RuleSide;
+  tradePct: number;
+}
+
+export type MandateRule = BandRule | MoveRule | LevelRule;
+export type MandateRuleType = MandateRule['type'];
+
+export interface MandateLimits {
+  /** Max value of one trade, percent of NAV. */
+  maxTradePct: number;
+  /** Min time between two executed trades, hours. */
+  minGapHours: number;
+  /** After a purchase the stable share of NAV stays at or above this, percent. */
+  minStablePct: number;
+  /** The same rule does not fire again within this many hours. */
+  ruleCooldownHours: number;
+  /** AI runs only once outside holders own at least this share of supply, percent. */
+  minOutsideVtPct: number;
+  minFeeBps: number;
+  maxFeeBps: number;
+}
+
+/** What the vault looks like right now, in USD terms the engine understands. */
+export interface VaultSnapshot {
+  navUsd: number;
+  /** Stable-coin part of NAV (USDCx for the pilot). */
+  stableUsd: number;
+  /** Non-stable asset part of NAV (silver for the pilot). */
+  assetUsd: number;
+  /** Mid price of the asset, USD per unit of price (USD/oz). */
+  assetPrice: number;
+  /** USD value of the smallest tradable lot (one silver NFT). */
+  lotUsd: number;
+  /** Market-data key of the asset price, e.g. "pyth:345". */
+  priceFeed: string;
+  paused: boolean;
+  marketOpen: boolean;
+  /** Share of supply held outside our own wallets, percent; null = unknown. */
+  outsideVtPct: number | null;
+  /** When the last trade executed, POSIX ms; null = never. */
+  lastTradeAtMs: number | null;
+  feeBps?: number;
+  /** Adapter-specific facts shown to the AI and stored with the decision. */
+  extra?: Record<string, unknown>;
+}
+
+export interface MarketView {
+  price: number;
+  /** Percent change of the price over the window, null = not enough history. */
+  changePct(windowHours: number): number | null;
+}
+
+export interface Trigger {
+  ruleId: string;
+  type: MandateRuleType;
+  side: RuleSide;
+  /** Plain-language reason, shown to holders. */
+  reason: string;
+  /** Largest trade the limits allow for this trigger, USD. */
+  maxTradeUsd: number;
+  observed: Record<string, number | null>;
+}
+
+export interface Evaluation {
+  triggers: Trigger[];
+  /** Set when a global guard blocks every rule (paused, market closed, ...). */
+  blocked?: string;
+  /** Rules that matched but could not be sized or are cooling down. */
+  skipped: { ruleId: string; reason: string }[];
+}
+
+/** An action the adapter offers the AI. */
+export interface ActionSpec {
+  type: string;
+  description: string;
+}
+
+/** What the AI answers (before the adapter validates it). */
+export interface AiAction {
+  type: string;
+  side?: RuleSide;
+  amountUsd?: number;
+  feeBps?: number;
+  hours?: number;
+  ruleId?: string;
+}
+
+export interface MandateView {
+  version: number;
+  objectives: string;
+  rules: MandateRule[];
+  limits: MandateLimits;
+  permittedActions: string[];
+  votingHours: number;
+  quorumPct: number;
+  aiEnabled: boolean;
+}
+
+export interface ProposeContext {
+  mandateVersion: number;
+  decisionId: string;
+  trigger?: Trigger;
+  snapshot: VaultSnapshot;
+}
+
+/**
+ * One per vault type. The adapter turns the AI's generic action into the
+ * vault's own proposal; its governance votes and executes it.
+ */
+export interface VaultAdapter<Concrete = unknown> {
+  readonly kind: string;
+  snapshot(ref: string): Promise<VaultSnapshot>;
+  actionCatalog(ref: string, mandate: MandateView): ActionSpec[];
+  /** Concrete, contract-valid action, or throws with a reason holders can read. */
+  validate(ref: string, action: AiAction, mandate: MandateView, snapshot: VaultSnapshot): Promise<Concrete>;
+  /** Opens a proposal in the vault's governance; returns its id. */
+  propose(ref: string, action: Concrete, rationale: string, ctx: ProposeContext): Promise<string>;
+  hasOpenProposal(ref: string): Promise<boolean>;
+}
+
+export const DEFAULT_LIMITS: MandateLimits = {
+  maxTradePct: 25,
+  minGapHours: 24,
+  minStablePct: 10,
+  ruleCooldownHours: 24,
+  minOutsideVtPct: 20,
+  minFeeBps: 10,
+  maxFeeBps: 500,
+};

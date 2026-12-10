@@ -16,6 +16,7 @@ import {
   priceBand,
   pythPrice,
   quoteBuy,
+  quoteRebalance,
   quoteRedeem,
   redeemGross,
   vtForDeposit,
@@ -23,7 +24,7 @@ import {
 
 // Golden vectors produced by vault-contract/pilot/validators/golden.test.ak (cbor.serialise).
 const GOLDEN_STATE =
-  'D8799F581CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4654534C56524C1A01AB3F00581C8D9CD65C4555E4224ED276AF47BE7785AE8056B4436AAC4EF69EF6690101581C1F3AEC8BFE7EA4FE14C5F121E2A92E301AFE414147860D557CAC7E34455553444378190159D8799F581CC935C937D0DEDA8975142C7B77AEEF8F8CD48791E89A8CA7A0EDC1541A0001D4C01A000493E0D87A80FF1864D8799FD8799F581CBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBFFD8799FD8799FD8799F581CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCFFFFFFFF00FF';
+  'D8799F581CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4654534C56524C1A01AB3F00581C8D9CD65C4555E4224ED276AF47BE7785AE8056B4436AAC4EF69EF6690101581C1F3AEC8BFE7EA4FE14C5F121E2A92E301AFE414147860D557CAC7E34455553444378190159D8799F581CC935C937D0DEDA8975142C7B77AEEF8F8CD48791E89A8CA7A0EDC1541A0001D4C01A000493E0D87A80FF1864D8799FD8799F581CBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBFFD8799FD8799FD8799F581CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCFFFFFFFF00D8799F1909C418641A05265C001903E8FF00FF';
 
 const golden: VaultState = {
   admin: 'aa'.repeat(28),
@@ -44,6 +45,8 @@ const golden: VaultState = {
   feeBps: 100n,
   feeAddress: { payment: { type: 'key', hash: 'bb'.repeat(28) }, stake: { type: 'key', hash: 'cc'.repeat(28) } },
   pausedUntil: 0n,
+  rebalance: { maxTradeBps: 2500n, maxSlippageBps: 100n, minGapMs: 86_400_000n, minReserveBps: 1000n },
+  lastRebalanceMs: 0n,
 };
 
 describe('liquid vault codec', () => {
@@ -61,6 +64,7 @@ describe('liquid vault codec', () => {
     same(encodeSpendAction('Buy'), 'D87980');
     same(encodeSpendAction('Redeem'), 'D87A80');
     same(encodeSpendAction('Admin'), 'D87B80');
+    same(encodeSpendAction('Rebalance'), 'D87C80');
     same(encodeMintAction({ type: 'Init', initialVt: 28_000_000n }), 'D8799F1A01AB3F00FF');
     same(encodeMintAction({ type: 'Trade' }), 'D87A80');
   });
@@ -124,5 +128,43 @@ describe('liquid vault math (mirrors Aiken tests)', () => {
 
   it('band: refuses a confidence wider than 2%', () => {
     expect(() => priceBand(3_125_000n, 93_750n, -5)).toThrow();
+  });
+});
+
+describe('rebalance quote (mirrors Aiken rebalance tests)', () => {
+  // 10 units + 400k USDCx at the BTC stand-in price, rules 25% / 1% / reserve 10%.
+  const mid = pythPrice(6_950_870_030_930n, -8);
+  const base = {
+    silverUnits: 10n,
+    usdcxHeld: 400_000_000_000n,
+    ozNum: 1n,
+    ozDen: 1n,
+    mid,
+    maxTradeBps: 2500n,
+    maxSlippageBps: 100n,
+    minReserveBps: 1000n,
+  };
+
+  it('limits match the contract boundaries', () => {
+    expect(quoteRebalance({ ...base, side: 'buy', units: 2n }).limitUsdcx).toBe(140_407_574_624n);
+    expect(quoteRebalance({ ...base, side: 'sell', units: 2n }).limitUsdcx).toBe(137_627_226_613n);
+  });
+
+  it("prices at mid without spread, rounding in the vault's favour", () => {
+    const buy = quoteRebalance({ ...base, side: 'buy', units: 2n });
+    expect(buy.usdcx).toBe(139_017_400_618n);
+    const sell = quoteRebalance({ ...base, side: 'sell', units: 2n });
+    expect(sell.usdcx).toBe(139_017_400_619n);
+  });
+
+  it('rejects what the contract rejects', () => {
+    expect(() => quoteRebalance({ ...base, side: 'sell', units: 4n })).toThrow('per-trade cap');
+    expect(() => quoteRebalance({ ...base, usdcxHeld: 150_000_000_000n, side: 'buy', units: 2n })).toThrow(
+      'redeem reserve'
+    );
+    expect(() => quoteRebalance({ ...base, silverUnits: 2n, usdcxHeld: 10n ** 12n, side: 'sell', units: 2n })).toThrow(
+      'at least 1 silver'
+    );
+    expect(() => quoteRebalance({ ...base, side: 'buy', units: 1n, spreadBps: 101n })).toThrow('spread');
   });
 });

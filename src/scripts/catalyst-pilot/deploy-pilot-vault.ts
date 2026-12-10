@@ -11,7 +11,14 @@
  *   4. Init: mint the state NFT + initial VT, lock the silver in the treasury with the VaultState datum.
  *
  * Optional env: PILOT_BLUEPRINT (default ../vault-contract/pilot/plutus.json), SILVER_UNITS (28),
- * INITIAL_VT (SILVER_UNITS x 1e6), FEE_BPS (100), VT_NAME ("TSLVRL").
+ * INITIAL_VT (SILVER_UNITS x 1e6), FEE_BPS (100), VT_NAME ("TSLVRL"), MANIFEST_NAME
+ * (default pilot-vault-<network>; use a new name for a new contract version, e.g. pilot-vault-preprod-v4),
+ * OZ_NUM / OZ_DEN (ounces per silver unit, 1/1), FEE_ADDRESS (default ADMIN_ADDRESS),
+ * INITIAL_VT_TO (who receives the initial VT, default ADMIN_ADDRESS).
+ * v4 rebalance limits: RB_MAX_TRADE_BPS (2500), RB_MAX_SLIPPAGE_BPS (100), RB_MIN_GAP_HOURS (24),
+ * RB_MIN_RESERVE_BPS (1000). They can only be tightened after Init.
+ * Preprod only: COUNTERPARTY_ADDRESS (+ COUNTERPARTY_SILVER, 10; COUNTERPARTY_USDCX, 10000) funds the
+ * rebalance test counterparty with mock silver, mock USDCx and 20 ADA.
  * ADMIN_S_KEY is prompted without echo when not set.
  */
 import * as fs from 'fs';
@@ -63,11 +70,12 @@ interface Manifest {
   initTx?: string;
   vtName?: string;
   initialVt?: string;
+  counterpartyTx?: string;
   updatedAt?: string;
 }
 
 const manifestFile = (network: CardanoNetwork): string =>
-  path.join(__dirname, 'deployments', `pilot-vault-${network.toLowerCase()}.json`);
+  path.join(__dirname, 'deployments', `${process.env.MANIFEST_NAME ?? `pilot-vault-${network.toLowerCase()}`}.json`);
 
 function save(m: Manifest): void {
   const file = manifestFile(m.network);
@@ -191,15 +199,36 @@ async function main(): Promise<void> {
       { txHash: m.refScript.split('#')[0], outputIndex: Number(m.refScript.split('#')[1]) },
     ]);
     const silverUnit = m.silverPolicy! + (process.env.SILVER_ASSET_NAME ?? fromText('PilotSilver'));
-    const feeAddr = getAddressDetails(admin);
+    const feeAddr = getAddressDetails(process.env.FEE_ADDRESS ?? admin);
+    if (feeAddr.paymentCredential?.type !== 'Key') throw new Error('FEE_ADDRESS must be a key address');
+    const ozNum = BigInt(process.env.OZ_NUM ?? '1');
+    const ozDen = BigInt(process.env.OZ_DEN ?? '1');
+    const rebalance = {
+      maxTradeBps: BigInt(process.env.RB_MAX_TRADE_BPS ?? '2500'),
+      maxSlippageBps: BigInt(process.env.RB_MAX_SLIPPAGE_BPS ?? '100'),
+      minGapMs: BigInt(process.env.RB_MIN_GAP_HOURS ?? '24') * 3_600_000n,
+      minReserveBps: BigInt(process.env.RB_MIN_RESERVE_BPS ?? '1000'),
+    };
+    // Same bounds as liquid_vault.ak valid_rebalance_rules: fail here, not on chain.
+    if (
+      rebalance.maxTradeBps <= 0n ||
+      rebalance.maxTradeBps > 5000n ||
+      rebalance.maxSlippageBps < 0n ||
+      rebalance.maxSlippageBps > 500n ||
+      rebalance.minGapMs < 3_600_000n ||
+      rebalance.minReserveBps < 0n ||
+      rebalance.minReserveBps > 10_000n
+    ) {
+      throw new Error('rebalance limits outside the contract bounds (trade <= 50%, slippage <= 5%, gap >= 1 h)');
+    }
 
     const state: VaultState = {
       admin: adminKeyHash,
       vtName,
       vtSupply: initialVt,
       silverPolicy: m.silverPolicy!,
-      ozNum: 1n,
-      ozDen: 1n,
+      ozNum,
+      ozDen,
       usdcxPolicy: m.usdcxPolicy!,
       usdcxName: m.usdcxName!,
       xagFeed: 345n,
@@ -210,6 +239,8 @@ async function main(): Promise<void> {
         stake: feeAddr.stakeCredential ? { type: 'key', hash: feeAddr.stakeCredential.hash } : undefined,
       },
       pausedUntil: 0n,
+      rebalance,
+      lastRebalanceMs: 0n,
     };
 
     await useAdmin();
@@ -226,7 +257,7 @@ async function main(): Promise<void> {
         { kind: 'inline', value: toCborHex(encodeVaultState(state)) },
         { lovelace: TREASURY_LOVELACE, [m.scriptHash + STATE_NAME]: 1n, [silverUnit]: silverUnits }
       )
-      .pay.ToAddress(admin, { [m.scriptHash + vtName]: initialVt })
+      .pay.ToAddress(process.env.INITIAL_VT_TO ?? admin, { [m.scriptHash + vtName]: initialVt })
       .complete();
     const hash = await sign(tx);
     m.initTx = hash;
@@ -235,7 +266,32 @@ async function main(): Promise<void> {
     await waitFor(lucid, hash);
   }
 
-  const feeAddressBech32 = admin;
+  // 5. Preprod: fund the rebalance counterparty with mock silver + mock USDCx.
+  const counterparty = process.env.COUNTERPARTY_ADDRESS;
+  if (network !== 'Mainnet' && counterparty && !m.counterpartyTx && m.mockPolicy) {
+    const units = BigInt(process.env.COUNTERPARTY_SILVER ?? '10');
+    const usdcx = BigInt(process.env.COUNTERPARTY_USDCX ?? '10000') * 1_000_000n;
+    const silverUnit = m.silverPolicy! + (process.env.SILVER_ASSET_NAME ?? fromText('PilotSilver'));
+    await useAdmin();
+    const tx = await lucid
+      .newTx()
+      .mintAssets({ [silverUnit]: units })
+      .attach.MintingPolicy({ type: 'Native', script: m.mockPolicy.script })
+      .pay.ToAddress(counterparty, {
+        lovelace: 20_000_000n,
+        [silverUnit]: units,
+        [m.usdcxPolicy! + m.usdcxName!]: usdcx,
+      })
+      .addSigner(admin)
+      .complete();
+    const hash = await sign(tx);
+    m.counterpartyTx = hash;
+    save(m);
+    console.log(`5. counterparty funded ${hash}`);
+    await waitFor(lucid, hash);
+  }
+
+  const feeAddressBech32 = process.env.FEE_ADDRESS ?? admin;
   console.log('\nAPI env:');
   console.log(`CATALYST_VAULT_SCRIPT_HASH=${m.scriptHash}`);
   console.log(`CATALYST_VAULT_REF_SCRIPT=${m.refScript}`);

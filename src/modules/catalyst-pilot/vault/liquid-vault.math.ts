@@ -111,3 +111,76 @@ export function quoteRedeem(vt: bigint, nav: Frac, supply: bigint, feeBps: bigin
   const fee = feeOf(gross, feeBps);
   return { gross, fee, net: gross - fee };
 }
+
+// --- v4 Rebalance (mirror of liquid_vault.ak `Rebalance`) ---------------------
+
+export type RebalanceSide = 'buy' | 'sell';
+
+export interface RebalanceInput {
+  side: RebalanceSide;
+  /** Silver units the vault buys or sells (whole units). */
+  units: bigint;
+  silverUnits: bigint;
+  usdcxHeld: bigint;
+  ozNum: bigint;
+  ozDen: bigint;
+  /** Pyth mid price, USD per ounce. */
+  mid: Frac;
+  maxTradeBps: bigint;
+  maxSlippageBps: bigint;
+  minReserveBps: bigint;
+  /** Counterparty spread asked on top of mid, bps (<= maxSlippageBps). */
+  spreadBps?: bigint;
+}
+
+export interface RebalanceQuote {
+  /** USDCx base units leaving (buy) or entering (sell) the treasury. */
+  usdcx: bigint;
+  /** Trade value at mid, USD. */
+  valueUsd: Frac;
+  navBeforeUsd: Frac;
+  /** Limit the contract enforces: max paid (buy) / min received (sell), base units. */
+  limitUsdcx: bigint;
+  silverAfter: bigint;
+  usdcxAfter: bigint;
+}
+
+const bps = (x: Frac, b: bigint): Frac => mul(x, frac(b, 10_000n));
+const ge = (a: Frac, b: Frac): boolean => a.n * b.d >= b.n * a.d;
+
+/**
+ * Prices a rebalance at mid +/- spread and checks every limit the contract checks
+ * (size vs NAV, slippage vs mid, redeem reserve after a purchase, silver left).
+ * Throws with a plain reason when the contract would reject it.
+ */
+export function quoteRebalance(i: RebalanceInput): RebalanceQuote {
+  if (i.units <= 0n) throw new Error('rebalance size must be at least 1 silver unit');
+  const spread = i.spreadBps ?? 0n;
+  if (spread < 0n || spread > i.maxSlippageBps) throw new Error('counterparty spread above the slippage limit');
+  const ozTraded = mul(frac(i.units), frac(i.ozNum, i.ozDen));
+  const valueUsd = mul(ozTraded, i.mid);
+  const navBeforeUsd = navUsd({ ...i, xagUsd: i.mid });
+  if (!ge(bps(navBeforeUsd, i.maxTradeBps), valueUsd)) throw new Error('trade above the per-trade cap of NAV');
+
+  const unitsOf = (usd: Frac): Frac => mul(usd, frac(USDCX_UNIT));
+  if (i.side === 'buy') {
+    // Vault pays: round down (in the vault's favour).
+    const usdcx = floor(unitsOf(bps(valueUsd, 10_000n + spread)));
+    const limitUsdcx = floor(unitsOf(bps(valueUsd, 10_000n + i.maxSlippageBps)));
+    if (usdcx > i.usdcxHeld) throw new Error('not enough USDCx in the vault');
+    const silverAfter = i.silverUnits + i.units;
+    const usdcxAfter = i.usdcxHeld - usdcx;
+    const navAfter = navUsd({ ...i, silverUnits: silverAfter, usdcxHeld: usdcxAfter, xagUsd: i.mid });
+    if (!ge(frac(usdcxAfter, USDCX_UNIT), bps(navAfter, i.minReserveBps))) {
+      throw new Error('purchase would take USDCx below the redeem reserve');
+    }
+    return { usdcx, valueUsd, navBeforeUsd, limitUsdcx, silverAfter, usdcxAfter };
+  }
+  // Vault sells: receive rounded up (in the vault's favour).
+  const ceil = (f: Frac): bigint => -floor(frac(-f.n, f.d));
+  const usdcx = ceil(unitsOf(bps(valueUsd, 10_000n - spread)));
+  const limitUsdcx = ceil(unitsOf(bps(valueUsd, 10_000n - i.maxSlippageBps)));
+  const silverAfter = i.silverUnits - i.units;
+  if (silverAfter < 1n) throw new Error('the vault must keep at least 1 silver unit');
+  return { usdcx, valueUsd, navBeforeUsd, limitUsdcx, silverAfter, usdcxAfter: i.usdcxHeld + usdcx };
+}
