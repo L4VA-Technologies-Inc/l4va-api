@@ -1,8 +1,15 @@
 import { FixedTransaction, TransactionWitnessSet } from '@emurgo/cardano-serialization-lib-nodejs';
-import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 
 import { PilotConfigService } from '../pilot-config.service';
 import { PythPriceService } from '../pyth/pyth-price.service';
+import type { PilotVaultRef } from '../registry/pilot-vault.ref';
 
 import {
   PD,
@@ -50,9 +57,9 @@ const FEE_OUTPUT_LOVELACE = 1_500_000n;
 export interface VaultView {
   scriptHash: string;
   state: VaultState;
-  silverUnits: string;
+  rwaUnits: string;
   usdcxHeld: string;
-  xagUsd: number;
+  priceUsd: number;
   navUsd: number;
   vtPriceUsd: number;
   marketSession?: string;
@@ -72,9 +79,9 @@ export type PilotTxStatus = 'confirmed' | 'pending' | 'expired';
 
 export interface RebalanceParams {
   side: RebalanceSide;
-  /** Whole silver units the vault buys or sells. */
+  /** Whole RWA units the vault buys or sells. */
   units: bigint;
-  /** Wallet that delivers / takes the silver and pays the network fee. */
+  /** Wallet that delivers / takes the RWA and pays the network fee. */
   counterpartyAddress: string;
   /** Vault admin address (required signer). */
   adminAddress: string;
@@ -93,9 +100,9 @@ interface Snapshot {
   ev: Evolution;
   treasury: UTxO;
   state: VaultState;
-  silverUnits: bigint;
+  rwaUnits: bigint;
   usdcxHeld: bigint;
-  xag: Frac;
+  px: Frac;
   /** NAV at mid price (display), at price + conf (buys), at price - conf (redeems). */
   nav: Frac;
   navBuy: Frac;
@@ -122,16 +129,16 @@ export class PilotVaultService {
     private readonly pyth: PythPriceService
   ) {}
 
-  async view(): Promise<VaultView> {
-    const s = await this.snapshot();
+  async view(v: PilotVaultRef): Promise<VaultView> {
+    const s = await this.snapshot(v);
     const supply = Number(s.state.vtSupply);
     const nav = toNumber(s.nav);
     return {
-      scriptHash: this.cfg.vaultScriptHash,
+      scriptHash: v.scriptHash,
       state: s.state,
-      silverUnits: s.silverUnits.toString(),
+      rwaUnits: s.rwaUnits.toString(),
       usdcxHeld: s.usdcxHeld.toString(),
-      xagUsd: toNumber(s.xag),
+      priceUsd: toNumber(s.px),
       navUsd: nav,
       vtPriceUsd: supply > 0 ? nav / supply : 0,
       marketSession: s.marketSession,
@@ -139,15 +146,15 @@ export class PilotVaultService {
     };
   }
 
-  async buildBuy(userAddress: string, depositUnits: bigint): Promise<BuiltTx<BuyQuote>> {
+  async buildBuy(v: PilotVaultRef, userAddress: string, depositUnits: bigint): Promise<BuiltTx<BuyQuote>> {
     if (depositUnits <= 0n) throw new BadRequestException('deposit must be positive');
-    const s = await this.tradableSnapshot();
+    const s = await this.tradableSnapshot(v);
     const quote = asBadRequest(() => quoteBuy(depositUnits, s.navBuy, s.state.vtSupply, s.state.feeBps));
     if (quote.vtOut <= 0n) throw new BadRequestException('deposit too small for 1 VT unit');
 
     const next: VaultState = { ...s.state, vtSupply: s.state.vtSupply + quote.vtOut };
     const treasuryAssets = this.addUsdcx(s.ev, s.treasury.assets, s.state, depositUnits);
-    const { txCbor, validToMs } = await this.build(s, userAddress, {
+    const { txCbor, validToMs } = await this.build(v, s, userAddress, {
       action: 'Buy',
       next,
       treasuryAssets,
@@ -157,14 +164,14 @@ export class PilotVaultService {
     return { txCbor, quote, priceTimestampMs: Number(s.priceTsMs), validToMs };
   }
 
-  async buildRedeem(userAddress: string, vtIn: bigint): Promise<BuiltTx<RedeemQuote>> {
+  async buildRedeem(v: PilotVaultRef, userAddress: string, vtIn: bigint): Promise<BuiltTx<RedeemQuote>> {
     if (vtIn <= 0n) throw new BadRequestException('amount must be positive');
-    const s = await this.tradableSnapshot();
+    const s = await this.tradableSnapshot(v);
     const quote = asBadRequest(() => quoteRedeem(vtIn, s.navRedeem, s.state.vtSupply, s.state.feeBps, s.usdcxHeld));
 
     const next: VaultState = { ...s.state, vtSupply: s.state.vtSupply - vtIn };
     const treasuryAssets = this.addUsdcx(s.ev, s.treasury.assets, s.state, -quote.gross);
-    const { txCbor, validToMs } = await this.build(s, userAddress, {
+    const { txCbor, validToMs } = await this.build(v, s, userAddress, {
       action: 'Redeem',
       next,
       treasuryAssets,
@@ -179,23 +186,27 @@ export class PilotVaultService {
    * without re-serialising the body, then submits it through Koios.
    * Only pilot vault txs are accepted (they must mint or burn our VT).
    */
-  async submit(txCbor: string, witnessHex: string): Promise<{ txHash: string }> {
+  async submit(v: PilotVaultRef, txCbor: string, witnessHex: string): Promise<{ txHash: string }> {
     const tx = asBadRequest(() => FixedTransaction.from_hex(txCbor));
     const mint = tx.body().mint();
     const ours =
       mint?.keys().len() &&
-      [...Array(mint.keys().len()).keys()].some(i => mint.keys().get(i).to_hex() === this.cfg.vaultScriptHash);
-    if (!ours) throw new BadRequestException('Not a pilot vault transaction');
+      [...Array(mint.keys().len()).keys()].some(i => mint.keys().get(i).to_hex() === v.scriptHash);
+    if (!ours) throw new BadRequestException('Not a transaction of this vault');
 
     const vkeys = asBadRequest(() => TransactionWitnessSet.from_hex(witnessHex)).vkeys();
     if (!vkeys || vkeys.len() === 0) throw new BadRequestException('Missing wallet signature');
     for (let i = 0; i < vkeys.len(); i++) tx.add_vkey_witness(vkeys.get(i));
 
+    // M-3: one treasury UTxO, so a trade built before another one landed is dead.
+    // Say so before broadcasting; the client rebuilds and asks for a fresh signature.
+    await this.assertTreasuryCurrent(v, tx);
     try {
       await this.broadcast(tx.to_hex());
     } catch (err) {
       const text = err instanceof Error ? err.message : String(err);
       this.logger.warn(`Pilot tx submit failed: ${text}`);
+      if (isStaleInputError(text)) throw new ConflictException(STALE_VAULT_MESSAGE);
       throw new BadRequestException(`Submit failed: ${text.slice(0, 300)}`);
     }
     const txHash = tx.transaction_hash().to_hex();
@@ -226,14 +237,15 @@ export class PilotVaultService {
   // -------------------------------------------------------------------------
 
   private async build(
+    v: PilotVaultRef,
     s: Snapshot,
     userAddress: string,
     p: { action: 'Buy' | 'Redeem'; next: VaultState; treasuryAssets: unknown; vtDelta: bigint; fee: bigint }
   ): Promise<{ txCbor: string; validToMs: number }> {
     const { ev } = s;
     const data = (pd: PD): ReturnType<Evolution['Data']['fromCBORHex']> => ev.Data.fromCBORHex(toCborHex(pd));
-    const hash = this.cfg.vaultScriptHash;
-    const refScript = await this.refScriptUtxo(ev);
+    const hash = v.scriptHash;
+    const refScript = await this.refScriptUtxo(ev, v);
 
     // Validity: upper bound must stay within max_age of the price and the
     // window within max_validity (checked on chain).
@@ -284,24 +296,24 @@ export class PilotVaultService {
   }
 
   /**
-   * Unsigned v4 Rebalance tx: treasury swaps `units` silver for USDCx with the
+   * Unsigned v4 Rebalance tx: treasury swaps `units` RWA for USDCx with the
    * counterparty at the Pyth mid price (+/- spread). The counterparty wallet
    * funds the fee; the admin and the counterparty both sign afterwards.
    * Every limit the contract checks is checked here first.
    */
-  async buildRebalance(p: RebalanceParams): Promise<BuiltRebalance> {
-    const s = await this.tradableSnapshot();
+  async buildRebalance(v: PilotVaultRef, p: RebalanceParams): Promise<BuiltRebalance> {
+    const s = await this.tradableSnapshot(v);
     const { ev, state } = s;
     const rules = state.rebalance;
     const quote = asBadRequest(() =>
       quoteRebalance({
         side: p.side,
         units: p.units,
-        silverUnits: s.silverUnits,
+        rwaUnits: s.rwaUnits,
         usdcxHeld: s.usdcxHeld,
-        ozNum: state.ozNum,
-        ozDen: state.ozDen,
-        mid: s.xag,
+        unitNum: state.unitNum,
+        unitDen: state.unitDen,
+        mid: s.px,
         maxTradeBps: rules.maxTradeBps,
         maxSlippageBps: rules.maxSlippageBps,
         minReserveBps: rules.minReserveBps,
@@ -321,20 +333,20 @@ export class PilotVaultService {
       );
     }
 
-    // Silver moves as concrete asset names: from the counterparty's wallet (buy)
+    // The RWA moves as concrete asset names: from the counterparty's wallet (buy)
     // or out of the treasury (sell).
     const client = this.readClient(ev);
     const source =
       p.side === 'buy' ? await client.getUtxos(ev.Address.fromBech32(p.counterpartyAddress)) : [s.treasury];
-    const silverDelta = pickSilver(ev, source, state.silverPolicy, p.units);
+    const rwaDelta = pickRwa(ev, source, state.rwaPolicy, state.rwaNames, p.units);
     const sign = p.side === 'buy' ? 1n : -1n;
     const usdcxUnit = state.usdcxPolicy + state.usdcxName;
     const deltaRecord: Record<string, bigint> = { [usdcxUnit]: p.side === 'buy' ? -quote.usdcx : quote.usdcx };
-    for (const [unit, q] of silverDelta) deltaRecord[unit] = sign * q;
+    for (const [unit, q] of rwaDelta) deltaRecord[unit] = sign * q;
     const treasuryAssets = ev.Assets.merge(s.treasury.assets, ev.Assets.fromRecord(deltaRecord));
 
     const data = (pd: PD): ReturnType<Evolution['Data']['fromCBORHex']> => ev.Data.fromCBORHex(toCborHex(pd));
-    const refScript = await this.refScriptUtxo(ev);
+    const refScript = await this.refScriptUtxo(ev, v);
     const next: VaultState = { ...state, lastRebalanceMs: from };
     const admin = ev.Address.fromBech32(p.adminAddress).paymentCredential;
     if (admin._tag !== 'KeyHash') throw new Error('admin address must be a key address');
@@ -372,8 +384,13 @@ export class PilotVaultService {
   }
 
   /** Checks a rebalance against the contract limits at the current price, without building a tx. */
-  async previewRebalance(side: RebalanceSide, units: bigint, spreadBps = 0n): Promise<RebalanceQuote> {
-    const s = await this.snapshot();
+  async previewRebalance(
+    v: PilotVaultRef,
+    side: RebalanceSide,
+    units: bigint,
+    spreadBps = 0n
+  ): Promise<RebalanceQuote> {
+    const s = await this.snapshot(v);
     const r = s.state.rebalance;
     if (BigInt(Date.now()) < s.state.lastRebalanceMs + r.minGapMs) {
       throw new BadRequestException(
@@ -383,11 +400,11 @@ export class PilotVaultService {
     return quoteRebalance({
       side,
       units,
-      silverUnits: s.silverUnits,
+      rwaUnits: s.rwaUnits,
       usdcxHeld: s.usdcxHeld,
-      ozNum: s.state.ozNum,
-      ozDen: s.state.ozDen,
-      mid: s.xag,
+      unitNum: s.state.unitNum,
+      unitDen: s.state.unitDen,
+      mid: s.px,
       maxTradeBps: r.maxTradeBps,
       maxSlippageBps: r.maxSlippageBps,
       minReserveBps: r.minReserveBps,
@@ -431,31 +448,51 @@ export class PilotVaultService {
     throw new Error(results.map(r => (r as PromiseRejectedResult).reason?.message).join('; '));
   }
 
+  /** Throws 409 when the tx spends a treasury UTxO that is no longer the current one. */
+  private async assertTreasuryCurrent(v: PilotVaultRef, tx: FixedTransaction): Promise<void> {
+    let current: { txHash: string; outputIndex: number };
+    try {
+      const ev = await this.ev();
+      const u = await this.readClient(ev).getUtxoByUnit(v.scriptHash + STATE_NAME_HEX);
+      current = { txHash: ev.TransactionHash.toHex(u.transactionId), outputIndex: Number(u.index) };
+    } catch {
+      return; // lookup failed: let the node decide
+    }
+    const inputs = tx.body().inputs();
+    for (let i = 0; i < inputs.len(); i++) {
+      const input = inputs.get(i);
+      if (input.transaction_id().to_hex() === current.txHash && Number(input.index()) === current.outputIndex) return;
+    }
+    throw new ConflictException(STALE_VAULT_MESSAGE);
+  }
+
   /** Treasury datum only (no price): for governance, which must work at weekends too. */
-  async readState(): Promise<VaultState> {
+  async readState(v: Pick<PilotVaultRef, 'scriptHash'>): Promise<VaultState> {
     const ev = await this.ev();
-    const treasury = await this.readClient(ev).getUtxoByUnit(this.cfg.vaultScriptHash + STATE_NAME_HEX);
+    const treasury = await this.readClient(ev).getUtxoByUnit(v.scriptHash + STATE_NAME_HEX);
     return decodeVaultState(this.inlineDatum(ev, treasury));
   }
 
-  /** Snapshot for building a trade: refuses while paused or the silver market is closed. */
-  private async tradableSnapshot(): Promise<Snapshot> {
-    const s = await this.snapshot();
+  /** Snapshot for building a trade: refuses while paused or the asset's market is closed. */
+  private async tradableSnapshot(v: PilotVaultRef): Promise<Snapshot> {
+    const s = await this.snapshot(v);
     if (s.state.pausedUntil > BigInt(Date.now()) - 60_000n) {
       throw new BadRequestException(`The vault is paused until ${new Date(Number(s.state.pausedUntil)).toISOString()}`);
     }
     if (s.bandError) throw new ServiceUnavailableException(s.bandError);
     const session = s.marketSession?.toLowerCase();
     if (s.state.rules.rejectClosedMarket && (!session || session === 'closed')) {
-      throw new ServiceUnavailableException('The silver market is closed; buy and redeem reopen with the market');
+      throw new ServiceUnavailableException(
+        'The market of the vault asset is closed; buy and redeem reopen with the market'
+      );
     }
     return s;
   }
 
-  private async snapshot(): Promise<Snapshot> {
+  private async snapshot(v: PilotVaultRef): Promise<Snapshot> {
     const ev = await this.ev();
     const client = this.readClient(ev);
-    const hash = this.cfg.vaultScriptHash;
+    const hash = v.scriptHash;
 
     const [treasury, pythState] = await Promise.all([
       client.getUtxoByUnit(hash + STATE_NAME_HEX),
@@ -464,21 +501,26 @@ export class PilotVaultService {
     const state = decodeVaultState(this.inlineDatum(ev, treasury));
     const pythWithdrawHash = decodePythWithdrawScript(this.inlineDatum(ev, pythState));
 
-    const latest = await this.pyth.getLatest([Number(state.xagFeed)]);
-    const feed = latest.feeds.find(f => f.priceFeedId === Number(state.xagFeed));
-    if (!feed?.price || feed.exponent === undefined) throw new ServiceUnavailableException('No silver price from Pyth');
+    const latest = await this.pyth.getLatest([Number(state.priceFeed)]);
+    const feed = latest.feeds.find(f => f.priceFeedId === Number(state.priceFeed));
+    if (!feed?.price || feed.exponent === undefined)
+      throw new ServiceUnavailableException('No price from Pyth for the vault feed');
 
     const units = ev.Assets.getUnits(treasury.assets);
-    const silverUnits = units
-      .filter(u => u.startsWith(state.silverPolicy))
-      .reduce((acc, u) => acc + ev.Assets.getByUnit(treasury.assets, u), 0n);
+    // Only the listed names count (the validator ignores other names of the policy).
+    const rwaUnits = state.rwaNames.reduce(
+      (acc, name) =>
+        acc +
+        (units.includes(state.rwaPolicy + name) ? ev.Assets.getByUnit(treasury.assets, state.rwaPolicy + name) : 0n),
+      0n
+    );
     const usdcxHeld = ev.Assets.getByUnit(treasury.assets, state.usdcxPolicy + state.usdcxName);
     const raw = BigInt(feed.price);
     const conf = feed.confidence === undefined ? undefined : BigInt(feed.confidence);
     const navWith = (px: Frac): Frac =>
-      navUsd({ silverUnits, ozNum: state.ozNum, ozDen: state.ozDen, xagUsd: px, usdcxHeld });
-    const xag = pythPrice(raw, feed.exponent);
-    let band = { mid: xag, high: xag, low: xag };
+      navUsd({ rwaUnits, unitNum: state.unitNum, unitDen: state.unitDen, priceUsd: px, usdcxHeld });
+    const px = pythPrice(raw, feed.exponent);
+    let band = { mid: px, high: px, low: px };
     let bandError: string | undefined;
     try {
       if (conf === undefined) throw new Error('Pyth update has no confidence');
@@ -486,15 +528,15 @@ export class PilotVaultService {
     } catch (err) {
       bandError = err instanceof Error ? err.message : String(err);
     }
-    const nav = navWith(xag);
+    const nav = navWith(px);
 
     return {
       ev,
       treasury,
       state,
-      silverUnits,
+      rwaUnits,
       usdcxHeld,
-      xag,
+      px,
       nav,
       navBuy: navWith(band.high),
       navRedeem: navWith(band.low),
@@ -517,8 +559,8 @@ export class PilotVaultService {
     return fromCborHex(ev.Data.toCBORHex(d.data));
   }
 
-  private async refScriptUtxo(ev: Evolution): Promise<UTxO> {
-    const [txHash, index] = this.cfg.vaultRefScript.split('#');
+  private async refScriptUtxo(ev: Evolution, v: PilotVaultRef): Promise<UTxO> {
+    const [txHash, index] = v.refScript.split('#');
     const [utxo] = await this.readClient(ev).getUtxosByOutRef([
       new ev.TransactionInput.TransactionInput({
         transactionId: ev.TransactionHash.fromHex(txHash),
@@ -546,6 +588,14 @@ const max = (a: bigint, b: bigint): bigint => (a > b ? a : b);
 const toNumber = (f: Frac): number => Number(f.n) / Number(f.d);
 
 /** Plain Errors from maths / CBOR parsing are client errors here. */
+export const STALE_VAULT_MESSAGE =
+  'The vault changed after this transaction was built (another trade went first). Nothing was charged; please sign the refreshed transaction.';
+
+/** Node rejections that mean "an input is gone": the treasury was spent by another tx. */
+export function isStaleInputError(text: string): boolean {
+  return /BadInputsUTxO|UnknownInputs|ConflictingInputs|already been spent|All inputs are spent/i.test(text);
+}
+
 function asBadRequest<T>(fn: () => T): T {
   try {
     return fn();
@@ -556,21 +606,24 @@ function asBadRequest<T>(fn: () => T): T {
 }
 
 /**
- * Picks `units` silver tokens (any asset names under the policy) from UTxOs.
- * Returns unit -> quantity. Throws when there is not enough silver.
+ * Picks `units` RWA tokens from UTxOs, only of the vault's listed asset names
+ * (the validator rejects any other name of the policy entering the treasury).
+ * Returns unit -> quantity. Throws when there is not enough.
  */
-function pickSilver(
+function pickRwa(
   ev: Evolution,
   utxos: { assets: UTxO['assets'] }[],
   policy: string,
+  names: string[],
   units: bigint
 ): Map<string, bigint> {
+  const allowed = new Set(names.map(n => policy + n));
   const picked = new Map<string, bigint>();
   let left = units;
   for (const u of utxos) {
     for (const unit of ev.Assets.getUnits(u.assets)) {
       if (left === 0n) break;
-      if (!unit.startsWith(policy)) continue;
+      if (!allowed.has(unit)) continue;
       const have = ev.Assets.getByUnit(u.assets, unit);
       const take = have < left ? have : left;
       if (take <= 0n) continue;
@@ -578,6 +631,7 @@ function pickSilver(
       left -= take;
     }
   }
-  if (left > 0n) throw new BadRequestException(`not enough silver: ${units - left} of ${units} units available`);
+  if (left > 0n)
+    throw new BadRequestException(`not enough of the vault RWA: ${units - left} of ${units} units available`);
   return picked;
 }

@@ -38,6 +38,8 @@ import { User } from '../../database/user.entity';
 import { CatalystPilotModule } from '../../modules/catalyst-pilot/catalyst-pilot.module';
 import { PilotProposal } from '../../modules/catalyst-pilot/governance/pilot-governance.entities';
 import { PilotGovernanceService } from '../../modules/catalyst-pilot/governance/pilot-governance.service';
+import { PilotVaultRegistryService } from '../../modules/catalyst-pilot/registry/pilot-vault-registry.service';
+import type { PilotVaultRef } from '../../modules/catalyst-pilot/registry/pilot-vault.ref';
 import { PilotVaultService } from '../../modules/catalyst-pilot/vault/pilot-vault.service';
 
 const env = (k: string): string => {
@@ -69,7 +71,7 @@ const env = (k: string): string => {
 class CycleModule {}
 
 const TEST_MANDATE = {
-  objectives: 'Hold silver priced by Pyth; keep 40-60% of NAV in USDCx so redeems stay liquid.',
+  objectives: 'Hold the vault RWA priced by Pyth; keep 40-60% of NAV in USDCx so redeems stay liquid.',
   rules: [{ id: 'usdcx-band', type: 'band', minStablePct: 40, maxStablePct: 60, targetStablePct: 50 }],
   permittedActions: ['rebalance', 'pause', 'unpause', 'set_fee'],
   votingHours: 1,
@@ -103,7 +105,7 @@ const stakeOf = (addr: string): string =>
     .to_address()
     .to_bech32('stake_test');
 
-async function setup(vault: PilotVaultService): Promise<void> {
+async function setup(vault: PilotVaultService, ref: PilotVaultRef): Promise<void> {
   const holder = env('CATALYST_TEST_HOLDER_ADDRESS');
   const usdcxUnit = env('CATALYST_USDCX_POLICY') + env('CATALYST_USDCX_NAME');
   const buy = BigInt(process.env.HOLDER_BUY_USDCX ?? '500') * 1_000_000n;
@@ -124,25 +126,27 @@ async function setup(vault: PilotVaultService): Promise<void> {
     await waitTx(hash);
   }
 
-  const built = await vault.buildBuy(holder, buy);
+  const built = await vault.buildBuy(ref, holder, buy);
   const key = PrivateKey.from_bech32(env('CATALYST_TEST_HOLDER_S_KEY'));
-  const { txHash } = await vault.submit(built.txCbor, witness(built.txCbor, key));
+  const { txHash } = await vault.submit(ref, built.txCbor, witness(built.txCbor, key));
   console.log(`holder buy ${txHash}: ${built.quote.vtOut} VT for ${buy} USDCx units`);
   await waitTx(txHash);
 }
 
 async function cycle(
+  ref: PilotVaultRef,
   gov: PilotGovernanceService,
   users: Repository<User>,
   proposals: Repository<PilotProposal>
 ): Promise<void> {
   const mandate = await gov.saveMandate(
+    ref,
     process.env.MANDATE_JSON ? JSON.parse(process.env.MANDATE_JSON) : (TEST_MANDATE as never),
     'e2e'
   );
   console.log(`mandate v${mandate.version}: ${mandate.rules.map(r => r.id).join(', ')}`);
 
-  const run = await gov.aiPropose();
+  const run = await gov.aiPropose(ref);
   console.log(`AI: ${run.outcome} - ${run.reason}`);
   if (run.outcome !== 'proposed' || !run.proposalId) return;
   let p = await proposals.findOneByOrFail({ id: run.proposalId });
@@ -182,18 +186,20 @@ async function main(): Promise<void> {
   const app = await NestFactory.createApplicationContext(CycleModule, { logger: ['error', 'warn', 'log'] });
   try {
     const vault = app.get(PilotVaultService);
+    // The vault must be registered (POST /catalyst-pilot/admin/vaults); VAULT = its slug.
+    const ref = await app.get(PilotVaultRegistryService).get(env('VAULT'));
     const show = async (label: string): Promise<void> => {
-      const v = await vault.view();
+      const v = await vault.view(ref);
       const stable = Number(v.usdcxHeld) / 1e6;
       console.log(
-        `${label}: silver=${v.silverUnits} usdcx=${stable.toFixed(2)} (${((stable / v.navUsd) * 100).toFixed(1)}% of NAV) ` +
+        `${label}: rwa=${v.rwaUnits} usdcx=${stable.toFixed(2)} (${((stable / v.navUsd) * 100).toFixed(1)}% of NAV) ` +
           `nav=$${v.navUsd.toFixed(2)} supply=${v.state.vtSupply} lastRebalance=${v.state.lastRebalanceMs} session=${v.marketSession}`
       );
     };
     const step = process.env.STEP ?? 'all';
     await show('start');
     if (step === 'setup' || step === 'all') {
-      await setup(vault);
+      await setup(vault, ref);
       await show('after setup');
     }
     if (step === 'settle') {
@@ -205,6 +211,7 @@ async function main(): Promise<void> {
     }
     if (step === 'cycle' || step === 'all') {
       await cycle(
+        ref,
         app.get(PilotGovernanceService),
         app.get(getRepositoryToken(User)),
         app.get(getRepositoryToken(PilotProposal))

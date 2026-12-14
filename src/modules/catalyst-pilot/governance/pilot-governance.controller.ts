@@ -2,8 +2,7 @@ import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query, Req, Use
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 
-import { PilotConfigService } from '../pilot-config.service';
-import { PYTH_FEED } from '../pilot.constants';
+import { PilotVaultRegistryService } from '../registry/pilot-vault-registry.service';
 
 import { PilotAction, PilotProposal } from './pilot-governance.entities';
 import { PilotGovernanceService } from './pilot-governance.service';
@@ -28,69 +27,71 @@ class AdminProposalBody {
 const MAX_HISTORY_HOURS = 24 * 90;
 
 @ApiTags('Catalyst Pilot')
-@Controller('catalyst-pilot')
+@Controller('catalyst-pilot/vaults/:vault')
 export class PilotGovernanceController {
   constructor(
     private readonly gov: PilotGovernanceService,
     private readonly ai: AiGovernanceService,
     private readonly market: MarketDataService,
-    private readonly cfg: PilotConfigService
+    private readonly registry: PilotVaultRegistryService
   ) {}
 
   @Get('mandate')
-  @ApiOperation({ summary: 'Pilot vault mandate in force: objectives, rules, limits, permitted actions' })
-  getMandate(): Promise<MandateView | null> {
-    return this.gov.getMandate();
+  @ApiOperation({ summary: 'Vault mandate in force: objectives, rules, limits, permitted actions' })
+  async getMandate(@Param('vault') key: string): Promise<MandateView | null> {
+    return this.gov.getMandate(await this.registry.get(key));
   }
 
   @Get('mandate/versions')
   @ApiOperation({ summary: 'Every version of the mandate, newest first' })
-  versions(): ReturnType<PilotGovernanceService['mandateVersions']> {
-    return this.gov.mandateVersions();
+  async versions(@Param('vault') key: string): Promise<Awaited<ReturnType<PilotGovernanceService['mandateVersions']>>> {
+    return this.gov.mandateVersions(await this.registry.get(key));
   }
 
   @Put('mandate')
   @UseGuards(AdminGuard)
   @ApiOperation({ summary: 'Save a new mandate version (admin)' })
-  setMandate(@Body() body: MandateInput): Promise<MandateView> {
-    return this.gov.saveMandate(body, 'admin');
+  async setMandate(@Param('vault') key: string, @Body() body: MandateInput): Promise<MandateView> {
+    return this.gov.saveMandate(await this.registry.get(key), body, 'admin');
   }
 
   @Get('decisions')
   @ApiOperation({ summary: 'AI decision log: what the AI saw, answered and why' })
-  decisions(@Query('limit') limit?: string): Promise<AiDecisionLog[]> {
-    return this.ai.decisionLog(PILOT_KIND, this.cfg.vaultScriptHash, Number(limit) || 50);
+  async decisions(@Param('vault') key: string, @Query('limit') limit?: string): Promise<AiDecisionLog[]> {
+    const v = await this.registry.get(key);
+    return this.ai.decisionLog(PILOT_KIND, v.scriptHash, Number(limit) || 50);
   }
 
   @Get('prices/history')
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
-  @ApiOperation({ summary: 'Stored XAG/USD samples (5 min) for the chart' })
-  async history(@Query('hours') hours?: string): Promise<PricePoint[]> {
+  @ApiOperation({ summary: "Stored samples (5 min) of the vault asset's Pyth feed, for the chart" })
+  async history(@Param('vault') key: string, @Query('hours') hours?: string): Promise<PricePoint[]> {
+    const v = await this.registry.get(key);
     const h = Math.min(Math.max(Number(hours) || 168, 1), MAX_HISTORY_HOURS);
-    const points = await this.market.history(pythFeedKey(PYTH_FEED.XAG_USD), Date.now() - h * 3_600_000);
+    const points = await this.market.history(pythFeedKey(v.asset.feedId), Date.now() - h * 3_600_000);
     // At most ~500 points: keep every n-th sample.
     const step = Math.max(1, Math.ceil(points.length / 500));
     return points.filter((_, i) => i % step === 0 || i === points.length - 1);
   }
 
   @Get('proposals')
-  @ApiOperation({ summary: 'Pilot vault proposals (AI or admin) with vote totals' })
-  proposals(): Promise<PilotProposal[]> {
-    return this.gov.list();
+  @ApiOperation({ summary: 'Vault proposals (AI or admin) with vote totals' })
+  async proposals(@Param('vault') key: string): Promise<PilotProposal[]> {
+    return this.gov.list(await this.registry.get(key));
   }
 
   @Post('proposals/ai')
   @UseGuards(AdminGuard)
   @ApiOperation({ summary: 'Run the AI against the mandate now; opens a proposal if it suggests an action' })
-  aiPropose(): Promise<RunResult> {
-    return this.gov.aiPropose();
+  async aiPropose(@Param('vault') key: string): Promise<RunResult> {
+    return this.gov.aiPropose(await this.registry.get(key));
   }
 
   @Post('proposals')
   @UseGuards(AdminGuard)
   @ApiOperation({ summary: 'Open a proposal manually (admin)' })
-  adminPropose(@Body() body: AdminProposalBody): Promise<PilotProposal> {
-    return this.gov.adminPropose(body.action, body.rationale);
+  async adminPropose(@Param('vault') key: string, @Body() body: AdminProposalBody): Promise<PilotProposal> {
+    return this.gov.adminPropose(await this.registry.get(key), body.action, body.rationale);
   }
 
   @Post('proposals/:id/vote')
@@ -101,6 +102,7 @@ export class PilotGovernanceController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: VoteBody
   ): Promise<PilotProposal> {
+    // The proposal row knows its vault; the :vault segment is only for URL shape.
     return this.gov.vote(req.user.sub, id, body.support === true);
   }
 }

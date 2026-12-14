@@ -14,6 +14,8 @@ import { PilotSnapshotService } from './governance/pilot-snapshot.service';
 import { PilotConfigService } from './pilot-config.service';
 import { PilotPriceSampler } from './pyth/pilot-price.sampler';
 import { PythPriceService } from './pyth/pyth-price.service';
+import { PilotVaultRegistryService } from './registry/pilot-vault-registry.service';
+import { PilotVault } from './registry/pilot-vault.entity';
 import { PilotVaultService } from './vault/pilot-vault.service';
 
 import { User } from '@/database/user.entity';
@@ -21,7 +23,7 @@ import { AiGovernanceModule } from '@/modules/ai-governance/ai-governance.module
 import { AlertsModule } from '@/modules/alerts/alerts.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([PilotProposal, PilotVote, User]), AlertsModule, AiGovernanceModule],
+  imports: [TypeOrmModule.forFeature([PilotProposal, PilotVote, PilotVault, User]), AlertsModule, AiGovernanceModule],
   controllers: [CatalystPilotController, PilotGovernanceController],
   providers: [
     PilotConfigService,
@@ -30,6 +32,7 @@ import { AlertsModule } from '@/modules/alerts/alerts.module';
     AdoptionService,
     AdoptionReportCron,
     PilotVaultService,
+    PilotVaultRegistryService,
     PilotHoldersService,
     PilotSnapshotService,
     PilotAdminTxService,

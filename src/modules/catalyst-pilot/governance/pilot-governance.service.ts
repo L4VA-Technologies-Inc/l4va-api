@@ -1,9 +1,10 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
-import { LessThanOrEqual, Repository } from 'typeorm';
+import { DataSource, LessThanOrEqual, Repository } from 'typeorm';
 
-import { PilotConfigService } from '../pilot-config.service';
+import { PilotVaultRegistryService } from '../registry/pilot-vault-registry.service';
+import type { PilotVaultRef } from '../registry/pilot-vault.ref';
 import { VaultState } from '../vault/liquid-vault.codec';
 import { PilotVaultService } from '../vault/pilot-vault.service';
 
@@ -15,6 +16,19 @@ import { PILOT_KIND, PilotSnapshotService } from './pilot-snapshot.service';
 import { User } from '@/database/user.entity';
 import { AiGovernanceService, MandateInput, RunResult } from '@/modules/ai-governance/ai-governance.service';
 import { MandateLimits, MandateView, ProposeContext } from '@/modules/ai-governance/ai-governance.types';
+
+/** pg advisory lock id of the finalize job: one API replica at a time. */
+const FINALIZE_LOCK_ID = 0x4c34_5041; // "L4PA"
+
+/** A vote counts at min(balance when cast, balance at close, balance when the proposal opened). */
+export function voteWeight(cast: bigint, now: bigint, snapshot: Record<string, string> | null, stake: string): bigint {
+  let w = cast < now ? cast : now;
+  if (snapshot) {
+    const atOpen = BigInt(snapshot[stake] ?? '0');
+    if (atOpen < w) w = atOpen;
+  }
+  return w;
+}
 
 /** Sends of one passed proposal before giving up (each expired unseen). */
 const MAX_EXECUTION_ATTEMPTS = 3;
@@ -65,7 +79,7 @@ export class PilotGovernanceService {
   private finalizing = false;
 
   constructor(
-    private readonly cfg: PilotConfigService,
+    private readonly registry: PilotVaultRegistryService,
     private readonly vault: PilotVaultService,
     private readonly snapshots: PilotSnapshotService,
     private readonly holders: PilotHoldersService,
@@ -73,22 +87,23 @@ export class PilotGovernanceService {
     private readonly adminTx: PilotAdminTxService,
     @InjectRepository(PilotProposal) private readonly proposals: Repository<PilotProposal>,
     @InjectRepository(PilotVote) private readonly votes: Repository<PilotVote>,
-    @InjectRepository(User) private readonly users: Repository<User>
+    @InjectRepository(User) private readonly users: Repository<User>,
+    private readonly dataSource: DataSource
   ) {}
 
   // --- mandate -------------------------------------------------------------
 
-  getMandate(): Promise<MandateView | null> {
-    return this.ai.mandate(PILOT_KIND, this.cfg.vaultScriptHash);
+  getMandate(v: PilotVaultRef): Promise<MandateView | null> {
+    return this.ai.mandate(PILOT_KIND, v.scriptHash);
   }
 
-  mandateVersions(): ReturnType<AiGovernanceService['versions']> {
-    return this.ai.versions(PILOT_KIND, this.cfg.vaultScriptHash);
+  mandateVersions(v: PilotVaultRef): ReturnType<AiGovernanceService['versions']> {
+    return this.ai.versions(PILOT_KIND, v.scriptHash);
   }
 
-  async saveMandate(input: MandateInput, userId: string | null): Promise<MandateView> {
-    const state = await this.vault.readState().catch(() => null);
-    return this.ai.saveMandate(PILOT_KIND, this.cfg.vaultScriptHash, input, userId, PILOT_ACTIONS, l =>
+  async saveMandate(v: PilotVaultRef, input: MandateInput, userId: string | null): Promise<MandateView> {
+    const state = await this.vault.readState(v).catch(() => null);
+    return this.ai.saveMandate(PILOT_KIND, v.scriptHash, input, userId, PILOT_ACTIONS, l =>
       contractLimitProblem(l, state)
     );
   }
@@ -96,38 +111,43 @@ export class PilotGovernanceService {
   // --- proposals -----------------------------------------------------------
 
   /** Manual AI run (admin): may propose a pause or fee change even without a trigger. */
-  aiPropose(): Promise<RunResult> {
-    return this.ai.run(PILOT_KIND, this.cfg.vaultScriptHash, 'manual');
+  aiPropose(v: PilotVaultRef): Promise<RunResult> {
+    return this.ai.run(PILOT_KIND, v.scriptHash, 'manual');
   }
 
-  async adminPropose(action: PilotAction, rationale: string): Promise<PilotProposal> {
-    const mandate = await this.requireMandate();
+  async adminPropose(v: PilotVaultRef, action: PilotAction, rationale: string): Promise<PilotProposal> {
+    const mandate = await this.requireMandate(v);
     if (!mandate.permittedActions.includes(action.type)) {
       throw new BadRequestException('action not permitted by the mandate');
     }
     if (action.type === 'rebalance') {
-      await this.vault.previewRebalance(action.side, BigInt(action.units)).catch(err => {
+      await this.vault.previewRebalance(v, action.side, BigInt(action.units)).catch(err => {
         throw new BadRequestException(err instanceof Error ? err.message : String(err));
       });
     }
     // Must work without a price (weekends, Pyth outage): e.g. an emergency pause.
-    const inputs = await this.inputs();
-    return this.open(action, rationale, 'admin', inputs, mandate);
+    const inputs = await this.inputs(v);
+    return this.open(v, action, rationale, 'admin', inputs, mandate);
   }
 
   /** Called by the AI adapter once the core has validated the action. */
-  async openAiProposal(action: PilotAction, rationale: string, ctx: ProposeContext): Promise<PilotProposal> {
-    const mandate = await this.requireMandate();
-    return this.open(action, rationale, 'ai', { ...ctx.snapshot, extra: ctx.snapshot.extra }, mandate, ctx);
+  async openAiProposal(
+    v: PilotVaultRef,
+    action: PilotAction,
+    rationale: string,
+    ctx: ProposeContext
+  ): Promise<PilotProposal> {
+    const mandate = await this.requireMandate(v);
+    return this.open(v, action, rationale, 'ai', { ...ctx.snapshot, extra: ctx.snapshot.extra }, mandate, ctx);
   }
 
-  hasOpen(): Promise<boolean> {
-    return this.proposals.exist({ where: { vault_script_hash: this.cfg.vaultScriptHash, status: 'active' } });
+  hasOpen(v: Pick<PilotVaultRef, 'scriptHash'>): Promise<boolean> {
+    return this.proposals.exist({ where: { vault_script_hash: v.scriptHash, status: 'active' } });
   }
 
-  list(): Promise<PilotProposal[]> {
+  list(v: PilotVaultRef): Promise<PilotProposal[]> {
     return this.proposals.find({
-      where: { vault_script_hash: this.cfg.vaultScriptHash },
+      where: { vault_script_hash: v.scriptHash },
       order: { created_at: 'DESC' },
       take: 50,
     });
@@ -136,6 +156,7 @@ export class PilotGovernanceService {
   async vote(userId: string, proposalId: string, support: boolean): Promise<PilotProposal> {
     const p = await this.proposals.findOne({ where: { id: proposalId } });
     if (!p) throw new NotFoundException('proposal not found');
+    const v = await this.registry.byScriptHash(p.vault_script_hash);
     if (p.status !== 'active' || p.voting_ends_at.getTime() <= Date.now()) {
       throw new BadRequestException('voting is closed');
     }
@@ -148,8 +169,15 @@ export class PilotGovernanceService {
       throw new BadRequestException('this wallet already voted');
     }
 
-    const weight = await this.vtBalance(user.stake_address);
-    if (weight <= 0n) throw new ForbiddenException('only vault token holders can vote');
+    const balance = await this.vtBalance(v, user.stake_address);
+    const weight = voteWeight(balance, balance, p.holder_snapshot, user.stake_address);
+    if (weight <= 0n) {
+      throw new ForbiddenException(
+        p.holder_snapshot && balance > 0n
+          ? 'only VT held when the proposal opened can vote on it'
+          : 'only vault token holders can vote'
+      );
+    }
 
     await this.votes.save({
       proposal_id: p.id,
@@ -169,36 +197,52 @@ export class PilotGovernanceService {
    */
   @Cron('0 */5 * * * *', { name: 'catalyst-pilot-governance' })
   async finalize(): Promise<void> {
-    if (!this.cfg.vaultScriptHash || this.finalizing) return;
+    if (this.finalizing) return;
     this.finalizing = true;
+    // Several API replicas run this cron: a session advisory lock makes sure only one
+    // of them confirms / sends at a time (else a passed proposal could be sent twice).
+    const runner = this.dataSource.createQueryRunner();
+    let locked = false;
     try {
-      await this.confirmSubmitted();
-      const mandate = await this.getMandate();
-      const due = await this.proposals.find({
-        where: {
-          status: 'active',
-          voting_ends_at: LessThanOrEqual(new Date()),
-          vault_script_hash: this.cfg.vaultScriptHash,
-        },
-      });
-      for (const due_p of due) {
-        const p = await this.recount(due_p);
-        const { passed } = tally(p, mandate?.quorumPct ?? 10);
-        if (!passed) {
-          await this.proposals.update(p.id, { status: 'rejected' });
-          continue;
+      await runner.connect();
+      const [row] = await runner.query('SELECT pg_try_advisory_lock($1) AS ok', [FINALIZE_LOCK_ID]);
+      locked = row?.ok === true;
+      if (!locked) return;
+      for (const v of await this.registry.live()) {
+        try {
+          await this.finalizeVault(v);
+        } catch (err) {
+          this.logger.error(`Pilot ${v.slug} finalize failed: ${err instanceof Error ? err.message : String(err)}`);
         }
-        await this.send(p);
       }
     } finally {
+      if (locked) await runner.query('SELECT pg_advisory_unlock($1)', [FINALIZE_LOCK_ID]).catch(() => undefined);
+      await runner.release().catch(() => undefined);
       this.finalizing = false;
     }
   }
 
+  private async finalizeVault(v: PilotVaultRef): Promise<void> {
+    await this.confirmSubmitted(v);
+    const mandate = await this.getMandate(v);
+    const due = await this.proposals.find({
+      where: { status: 'active', voting_ends_at: LessThanOrEqual(new Date()), vault_script_hash: v.scriptHash },
+    });
+    for (const due_p of due) {
+      const p = await this.recount(v, due_p);
+      const { passed } = tally(p, mandate?.quorumPct ?? 10);
+      if (!passed) {
+        await this.proposals.update(p.id, { status: 'rejected' });
+        continue;
+      }
+      await this.send(v, p);
+    }
+  }
+
   /** submitted -> executed once on chain; expired unseen -> resend (if still valid) or failed. */
-  private async confirmSubmitted(): Promise<void> {
+  private async confirmSubmitted(v: PilotVaultRef): Promise<void> {
     const sent = await this.proposals.find({
-      where: { status: 'submitted', vault_script_hash: this.cfg.vaultScriptHash },
+      where: { status: 'submitted', vault_script_hash: v.scriptHash },
     });
     for (const p of sent) {
       if (!p.execution_tx) continue;
@@ -216,21 +260,25 @@ export class PilotGovernanceService {
           });
         } else {
           this.logger.warn(`Pilot proposal ${p.id}: tx ${p.execution_tx} expired unseen, resending`);
-          await this.send(p);
+          await this.send(v, p);
         }
       }
     }
   }
 
   /** Re-checks a passed proposal and sends its tx (status submitted). */
-  private async send(p: PilotProposal): Promise<void> {
-    const stale = await this.staleReason(p.action);
+  private async send(v: PilotVaultRef, p: PilotProposal): Promise<void> {
+    if (v.status === 'retired') {
+      await this.proposals.update(p.id, { status: 'expired', error: 'vault retired' });
+      return;
+    }
+    const stale = await this.staleReason(v, p.action, p.mandate_version);
     if (stale) {
       await this.proposals.update(p.id, { status: 'expired', error: stale.slice(0, 2000) });
       return;
     }
     try {
-      const sent = await this.adminTx.execute(p.action);
+      const sent = await this.adminTx.execute(v, p.action);
       await this.proposals.update(p.id, {
         status: 'submitted',
         execution_tx: sent.txHash,
@@ -248,19 +296,30 @@ export class PilotGovernanceService {
   // -------------------------------------------------------------------------
 
   /** A passed trade runs only if its rule still fires and the contract limits still hold. */
-  private async staleReason(action: PilotAction): Promise<string | null> {
+  private async staleReason(
+    v: PilotVaultRef,
+    action: PilotAction,
+    mandateVersion: number | null
+  ): Promise<string | null> {
+    // The mandate is what holders voted under: if it changed since, the vote no longer applies.
+    const mandate = await this.getMandate(v);
+    if (!mandate) return 'the vault mandate was removed';
+    if (mandateVersion !== null && mandate.version !== mandateVersion) {
+      return `mandate changed since the proposal opened (v${mandateVersion} -> v${mandate.version})`;
+    }
+    if (!mandate.permittedActions.includes(action.type)) return 'action no longer permitted by the mandate';
     if (action.type !== 'rebalance') return null;
     try {
       if (action.ruleId) {
-        const { snapshot } = await this.snapshots.snapshot();
-        const reason = await this.ai.ruleStillHolds(PILOT_KIND, this.cfg.vaultScriptHash, action.ruleId, {
+        const { snapshot } = await this.snapshots.snapshot(v);
+        const reason = await this.ai.ruleStillHolds(PILOT_KIND, v.scriptHash, action.ruleId, {
           ...snapshot,
           // Ownership changes after the vote do not undo it.
           outsideVtPct: 100,
         });
         if (reason) return `condition no longer holds: ${reason}`;
       }
-      await this.vault.previewRebalance(action.side, BigInt(action.units));
+      await this.vault.previewRebalance(v, action.side, BigInt(action.units));
       return null;
     } catch (err) {
       return err instanceof Error ? err.message : String(err);
@@ -268,6 +327,7 @@ export class PilotGovernanceService {
   }
 
   private async open(
+    v: PilotVaultRef,
     action: PilotAction,
     rationale: string,
     source: 'ai' | 'admin',
@@ -275,18 +335,21 @@ export class PilotGovernanceService {
     mandate: MandateView,
     ctx?: ProposeContext
   ): Promise<PilotProposal> {
-    if (await this.hasOpen()) throw new BadRequestException('a proposal is already open');
-    const state = await this.vault.readState();
-    const own = await this.holders.ownVt(state.vtName);
+    if (v.status === 'retired') throw new BadRequestException('this vault is retired');
+    if (await this.hasOpen(v)) throw new BadRequestException('a proposal is already open');
+    const state = await this.vault.readState(v);
+    const own = await this.holders.ownVt(v, state.vtName);
     const outside = state.vtSupply - own;
     if (outside <= 0n) throw new BadRequestException('no VT is held outside our own wallets yet: nobody can vote');
+    const holderSnapshot = await this.holders.holderSnapshot(v, state.vtName);
     return this.proposals.save({
-      vault_script_hash: this.cfg.vaultScriptHash,
+      vault_script_hash: v.scriptHash,
       action,
       rationale,
       source,
       inputs: jsonSafe(inputs),
       supply_at_open: outside.toString(),
+      holder_snapshot: holderSnapshot,
       own_vt_at_open: own.toString(),
       mandate_version: mandate.version,
       decision_id: ctx?.decisionId ?? null,
@@ -297,11 +360,11 @@ export class PilotGovernanceService {
   }
 
   /** What the vault looked like when the proposal opened; works without a price. */
-  private async inputs(): Promise<Record<string, unknown>> {
+  private async inputs(v: PilotVaultRef): Promise<Record<string, unknown>> {
     try {
-      return (await this.snapshots.snapshot()).snapshot as unknown as Record<string, unknown>;
+      return (await this.snapshots.snapshot(v)).snapshot as unknown as Record<string, unknown>;
     } catch {
-      const st = await this.vault.readState();
+      const st = await this.vault.readState(v);
       return { feeBps: Number(st.feeBps), pausedUntil: st.pausedUntil.toString(), note: 'no price available' };
     }
   }
@@ -310,30 +373,30 @@ export class PilotGovernanceService {
    * Counts each vote at min(weight when cast, balance now): VT moved to another wallet
    * after voting stops counting for the first wallet (no double voting by transfer).
    */
-  private async recount(p: PilotProposal): Promise<PilotProposal> {
+  private async recount(v: PilotVaultRef, p: PilotProposal): Promise<PilotProposal> {
     const cast = await this.votes.find({ where: { proposal_id: p.id } });
     let yes = 0n;
     let no = 0n;
-    for (const v of cast) {
-      const now = await this.vtBalance(v.stake_address);
-      const w = BigInt(v.weight) < now ? BigInt(v.weight) : now;
-      if (w.toString() !== v.weight) await this.votes.update(v.id, { weight: w.toString() });
-      if (v.support) yes += w;
+    for (const vote of cast) {
+      const now = await this.vtBalance(v, vote.stake_address);
+      const w = voteWeight(BigInt(vote.weight), now, p.holder_snapshot, vote.stake_address);
+      if (w.toString() !== vote.weight) await this.votes.update(vote.id, { weight: w.toString() });
+      if (vote.support) yes += w;
       else no += w;
     }
     await this.proposals.update(p.id, { yes_weight: yes.toString(), no_weight: no.toString() });
     return { ...p, yes_weight: yes.toString(), no_weight: no.toString() };
   }
 
-  private async requireMandate(): Promise<MandateView> {
-    const m = await this.getMandate();
+  private async requireMandate(v: PilotVaultRef): Promise<MandateView> {
+    const m = await this.getMandate(v);
     if (!m) throw new BadRequestException('set the vault mandate first');
     return m;
   }
 
-  private async vtBalance(stakeAddress: string): Promise<bigint> {
-    const state = await this.vault.readState();
-    return this.holders.vtBalance([stakeAddress], state.vtName);
+  private async vtBalance(v: PilotVaultRef, stakeAddress: string): Promise<bigint> {
+    const state = await this.vault.readState(v);
+    return this.holders.vtBalance(v, [stakeAddress], state.vtName);
   }
 }
 

@@ -4,7 +4,7 @@ import { VaultState } from '../vault/liquid-vault.codec';
 
 import { applyAction } from './pilot-admin-tx.service';
 import { toPilotAction } from './pilot-ai.adapter';
-import { contractLimitProblem, tally } from './pilot-governance.service';
+import { contractLimitProblem, tally, voteWeight } from './pilot-governance.service';
 
 import { DEFAULT_LIMITS, MandateView, VaultSnapshot } from '@/modules/ai-governance/ai-governance.types';
 
@@ -55,7 +55,7 @@ describe('pilot governance', () => {
       expect(() => toPilotAction({ type: 'unpause' }, mandate, snap())).toThrow('not paused');
     });
 
-    it('rebalance rounds down to whole silver units', () => {
+    it('rebalance rounds down to whole RWA units', () => {
       expect(toPilotAction({ type: 'rebalance', side: 'buy', amountUsd: 95, ruleId: 'dip' }, mandate, snap())).toEqual({
         type: 'rebalance',
         side: 'buy',
@@ -64,7 +64,7 @@ describe('pilot governance', () => {
         estimatedUsd: 90,
       });
       expect(() => toPilotAction({ type: 'rebalance', side: 'buy', amountUsd: 29 }, mandate, snap())).toThrow(
-        'below one silver unit'
+        'below one vault asset unit'
       );
       expect(() => toPilotAction({ type: 'rebalance', amountUsd: 90 }, mandate, snap())).toThrow('side');
     });
@@ -124,5 +124,22 @@ describe('pilot governance', () => {
       expect(applyAction(state(), { type: 'set_fee', feeBps: 250 }, now, upper)).toEqual(state({ feeBps: 250n }));
       expect(() => applyAction(state(), { type: 'set_fee', feeBps: 501 }, now, upper)).toThrow();
     });
+  });
+});
+
+describe('vote weight (holder snapshot at open)', () => {
+  const snap = { stake_a: '100', stake_b: '0' };
+  it('caps by the balance when the proposal opened', () => {
+    expect(voteWeight(500n, 500n, snap, 'stake_a')).toBe(100n);
+  });
+  it('VT bought after the proposal opened does not vote', () => {
+    expect(voteWeight(500n, 500n, snap, 'stake_c')).toBe(0n);
+    expect(voteWeight(500n, 500n, snap, 'stake_b')).toBe(0n);
+  });
+  it('VT sold after voting stops counting', () => {
+    expect(voteWeight(100n, 40n, snap, 'stake_a')).toBe(40n);
+  });
+  it('legacy proposals without a snapshot keep min(cast, now)', () => {
+    expect(voteWeight(100n, 40n, null, 'x')).toBe(40n);
   });
 });

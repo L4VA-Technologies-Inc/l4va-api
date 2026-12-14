@@ -1,8 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 
-import { PilotConfigService } from '../pilot-config.service';
-
 import { AdoptionService } from './adoption.service';
 
 import { AlertsService } from '@/modules/alerts/alerts.service';
@@ -14,13 +12,12 @@ export class AdoptionReportCron {
 
   constructor(
     private readonly adoption: AdoptionService,
-    private readonly cfg: PilotConfigService,
     private readonly alerts: AlertsService
   ) {}
 
   @Cron('0 0 9 * * *', { name: 'catalyst-pilot-daily-report', timeZone: 'UTC' })
   async run(): Promise<void> {
-    if (process.env.CATALYST_DAILY_REPORT !== 'true' || this.cfg.footprintAddresses.length === 0) return;
+    if (process.env.CATALYST_DAILY_REPORT !== 'true') return;
     try {
       const r = await this.adoption.report();
       const line = (i: typeof r.oracle, target: number): string =>

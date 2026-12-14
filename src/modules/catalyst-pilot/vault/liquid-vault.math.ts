@@ -56,17 +56,17 @@ export function priceBand(raw: bigint, conf: bigint, exponent: number): { mid: F
 }
 
 export interface NavInput {
-  silverUnits: bigint;
-  ozNum: bigint;
-  ozDen: bigint;
-  xagUsd: Frac;
+  rwaUnits: bigint;
+  unitNum: bigint;
+  unitDen: bigint;
+  priceUsd: Frac;
   usdcxHeld: bigint;
 }
 
 /** NAV in USD = units x oz x XAG/USD + USDCx held. */
 export function navUsd(i: NavInput): Frac {
-  const oz = mul(frac(i.silverUnits), frac(i.ozNum, i.ozDen));
-  return add(mul(oz, i.xagUsd), frac(i.usdcxHeld, USDCX_UNIT));
+  const oz = mul(frac(i.rwaUnits), frac(i.unitNum, i.unitDen));
+  return add(mul(oz, i.priceUsd), frac(i.usdcxHeld, USDCX_UNIT));
 }
 
 /** VT minted for a USDCx deposit (base units). */
@@ -120,10 +120,10 @@ export interface RebalanceInput {
   side: RebalanceSide;
   /** Silver units the vault buys or sells (whole units). */
   units: bigint;
-  silverUnits: bigint;
+  rwaUnits: bigint;
   usdcxHeld: bigint;
-  ozNum: bigint;
-  ozDen: bigint;
+  unitNum: bigint;
+  unitDen: bigint;
   /** Pyth mid price, USD per ounce. */
   mid: Frac;
   maxTradeBps: bigint;
@@ -141,7 +141,7 @@ export interface RebalanceQuote {
   navBeforeUsd: Frac;
   /** Limit the contract enforces: max paid (buy) / min received (sell), base units. */
   limitUsdcx: bigint;
-  silverAfter: bigint;
+  rwaAfter: bigint;
   usdcxAfter: bigint;
 }
 
@@ -154,12 +154,12 @@ const ge = (a: Frac, b: Frac): boolean => a.n * b.d >= b.n * a.d;
  * Throws with a plain reason when the contract would reject it.
  */
 export function quoteRebalance(i: RebalanceInput): RebalanceQuote {
-  if (i.units <= 0n) throw new Error('rebalance size must be at least 1 silver unit');
+  if (i.units <= 0n) throw new Error('rebalance size must be at least 1 RWA unit');
   const spread = i.spreadBps ?? 0n;
   if (spread < 0n || spread > i.maxSlippageBps) throw new Error('counterparty spread above the slippage limit');
-  const ozTraded = mul(frac(i.units), frac(i.ozNum, i.ozDen));
+  const ozTraded = mul(frac(i.units), frac(i.unitNum, i.unitDen));
   const valueUsd = mul(ozTraded, i.mid);
-  const navBeforeUsd = navUsd({ ...i, xagUsd: i.mid });
+  const navBeforeUsd = navUsd({ ...i, priceUsd: i.mid });
   if (!ge(bps(navBeforeUsd, i.maxTradeBps), valueUsd)) throw new Error('trade above the per-trade cap of NAV');
 
   const unitsOf = (usd: Frac): Frac => mul(usd, frac(USDCX_UNIT));
@@ -168,19 +168,19 @@ export function quoteRebalance(i: RebalanceInput): RebalanceQuote {
     const usdcx = floor(unitsOf(bps(valueUsd, 10_000n + spread)));
     const limitUsdcx = floor(unitsOf(bps(valueUsd, 10_000n + i.maxSlippageBps)));
     if (usdcx > i.usdcxHeld) throw new Error('not enough USDCx in the vault');
-    const silverAfter = i.silverUnits + i.units;
+    const rwaAfter = i.rwaUnits + i.units;
     const usdcxAfter = i.usdcxHeld - usdcx;
-    const navAfter = navUsd({ ...i, silverUnits: silverAfter, usdcxHeld: usdcxAfter, xagUsd: i.mid });
+    const navAfter = navUsd({ ...i, rwaUnits: rwaAfter, usdcxHeld: usdcxAfter, priceUsd: i.mid });
     if (!ge(frac(usdcxAfter, USDCX_UNIT), bps(navAfter, i.minReserveBps))) {
       throw new Error('purchase would take USDCx below the redeem reserve');
     }
-    return { usdcx, valueUsd, navBeforeUsd, limitUsdcx, silverAfter, usdcxAfter };
+    return { usdcx, valueUsd, navBeforeUsd, limitUsdcx, rwaAfter, usdcxAfter };
   }
   // Vault sells: receive rounded up (in the vault's favour).
   const ceil = (f: Frac): bigint => -floor(frac(-f.n, f.d));
   const usdcx = ceil(unitsOf(bps(valueUsd, 10_000n - spread)));
   const limitUsdcx = ceil(unitsOf(bps(valueUsd, 10_000n - i.maxSlippageBps)));
-  const silverAfter = i.silverUnits - i.units;
-  if (silverAfter < 1n) throw new Error('the vault must keep at least 1 silver unit');
-  return { usdcx, valueUsd, navBeforeUsd, limitUsdcx, silverAfter, usdcxAfter: i.usdcxHeld + usdcx };
+  const rwaAfter = i.rwaUnits - i.units;
+  if (rwaAfter < 1n) throw new Error('the vault must keep at least 1 RWA unit');
+  return { usdcx, valueUsd, navBeforeUsd, limitUsdcx, rwaAfter, usdcxAfter: i.usdcxHeld + usdcx };
 }

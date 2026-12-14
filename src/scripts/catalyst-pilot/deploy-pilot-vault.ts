@@ -10,6 +10,11 @@
  *   3. Publish the validator as a reference script (output to the admin address).
  *   4. Init: mint the state NFT + initial VT, lock the silver in the treasury with the VaultState datum.
  *
+ * Factory: RWA_ASSET picks a registry preset (vault-templates.ts: silver, gold); it sets the Pyth feed,
+ * unit conversion and closed-market rule. RWA_ASSET_NAMES (hex, comma separated, 1..8) are the exact asset
+ * names the vault may hold (preprod default: the mock token; mainnet: required, must be in the registry).
+ * Mainnet is blocked until the asset's due diligence is recorded in the registry.
+ *
  * Optional env: PILOT_BLUEPRINT (default ../vault-contract/pilot/plutus.json), SILVER_UNITS (28),
  * INITIAL_VT (SILVER_UNITS x 1e6), FEE_BPS (100), VT_NAME ("TSLVRL"), MANIFEST_NAME
  * (default pilot-vault-<network>; use a new name for a new contract version, e.g. pilot-vault-preprod-v4),
@@ -50,6 +55,7 @@ import {
   encodeVaultState,
   toCborHex,
 } from '../../modules/catalyst-pilot/vault/liquid-vault.codec';
+import { assertDeployable, rwaAsset } from '../../modules/catalyst-pilot/vault/vault-templates';
 import { blockfrostUrl, parseNetwork, promptSecret, requireEnv, type CardanoNetwork } from '../cardano/l4va-policy';
 
 const VALIDATOR_TITLE = 'liquid_vault.liquid_vault.spend';
@@ -61,7 +67,8 @@ interface Manifest {
   network: CardanoNetwork;
   admin: string;
   mockPolicy?: { policyId: string; script: string };
-  silverPolicy?: string;
+  rwaPolicy?: string;
+  rwaAsset?: string;
   usdcxPolicy?: string;
   usdcxName?: string;
   seed?: { txHash: string; outputIndex: number };
@@ -107,11 +114,24 @@ async function main(): Promise<void> {
   const network = parseNetwork(requireEnv('NETWORK'));
   const admin = requireEnv('ADMIN_ADDRESS');
   const adminSKey = process.env.ADMIN_S_KEY?.trim() || (await promptSecret('ADMIN_S_KEY: '));
-  const silverUnits = BigInt(process.env.SILVER_UNITS ?? '28');
-  const initialVt = BigInt(process.env.INITIAL_VT ?? (silverUnits * 1_000_000n).toString());
+  const rwaUnits = BigInt(process.env.SILVER_UNITS ?? '28');
+  const initialVt = BigInt(process.env.INITIAL_VT ?? (rwaUnits * 1_000_000n).toString());
   const feeBps = BigInt(process.env.FEE_BPS ?? '100');
   const vtName = fromText(process.env.VT_NAME ?? 'TSLVRL');
   const assets = PILOT_NETWORKS[network === 'Mainnet' ? 'mainnet' : 'preprod'];
+  const preset = rwaAsset(process.env.RWA_ASSET ?? 'silver');
+  const mockName = fromText(process.env.MOCK_RWA_NAME ?? 'PilotSilver');
+  const rwaNames = (process.env.RWA_ASSET_NAMES ?? (network === 'Mainnet' ? '' : mockName))
+    .split(',')
+    .map(n => n.trim().toLowerCase())
+    .filter(Boolean);
+  assertDeployable(preset, {
+    network: network === 'Mainnet' ? 'mainnet' : 'preprod',
+    template: 'SINGLE_RWA_V5',
+    feeBps,
+    assetNames: rwaNames,
+  });
+  console.log(`Vault asset ${preset.label}, feed ${preset.feedId}, names ${rwaNames.join(',')}`);
 
   const lucid = await Lucid(new Blockfrost(blockfrostUrl(network), requireEnv('BLOCKFROST_PROJECT_ID')), network);
   const adminKeyHash = getAddressDetails(admin).paymentCredential!.hash;
@@ -137,24 +157,24 @@ async function main(): Promise<void> {
   // 1. Mock silver + mock USDCx (preprod only), under two DIFFERENT admin native
   //    policies: the validator counts every unit of silver_policy as silver.
   if (network !== 'Mainnet' && !m.mockPolicy) {
-    const silverPolicy = scriptFromNative({ type: 'all', scripts: [{ type: 'sig', keyHash: adminKeyHash }] });
+    const rwaPolicy = scriptFromNative({ type: 'all', scripts: [{ type: 'sig', keyHash: adminKeyHash }] });
     const usdcxPolicy = scriptFromNative({ type: 'any', scripts: [{ type: 'sig', keyHash: adminKeyHash }] });
-    const silverId = mintingPolicyToId(silverPolicy);
+    const silverId = mintingPolicyToId(rwaPolicy);
     const usdcxId = mintingPolicyToId(usdcxPolicy);
     if (silverId === usdcxId) throw new Error('mock policies must differ');
     await useAdmin();
     const tx = await lucid
       .newTx()
-      .mintAssets({ [silverId + fromText('PilotSilver')]: silverUnits })
-      .attach.MintingPolicy(silverPolicy)
+      .mintAssets({ [silverId + mockName]: rwaUnits })
+      .attach.MintingPolicy(rwaPolicy)
       .mintAssets({ [usdcxId + fromText('USDCx')]: MOCK_USDCX_SUPPLY })
       .attach.MintingPolicy(usdcxPolicy)
       .addSigner(admin)
       .complete();
     const hash = await sign(tx);
     Object.assign(m, {
-      mockPolicy: { policyId: silverId, script: silverPolicy.script },
-      silverPolicy: silverId,
+      mockPolicy: { policyId: silverId, script: rwaPolicy.script },
+      rwaPolicy: silverId,
       usdcxPolicy: usdcxId,
       usdcxName: fromText('USDCx'),
     });
@@ -163,7 +183,7 @@ async function main(): Promise<void> {
     await waitFor(lucid, hash);
   }
   if (network === 'Mainnet') {
-    m.silverPolicy ??= requireEnv('SILVER_POLICY');
+    m.rwaPolicy ??= preset.mainnet!.policyId;
     m.usdcxPolicy ??= assets.usdcxPolicy;
     m.usdcxName ??= assets.usdcxAssetName;
   }
@@ -179,6 +199,7 @@ async function main(): Promise<void> {
   m.scriptHash = mintingPolicyToId(validator);
   m.scriptAddress = validatorToAddress(network, validator);
   m.vtName = vtName;
+  m.rwaAsset = preset.id;
   m.initialVt = initialVt.toString();
   save(m);
   console.log(`2. script hash ${m.scriptHash}\n   address ${m.scriptAddress}`);
@@ -203,11 +224,11 @@ async function main(): Promise<void> {
     const [ref] = await lucid.utxosByOutRef([
       { txHash: m.refScript.split('#')[0], outputIndex: Number(m.refScript.split('#')[1]) },
     ]);
-    const silverUnit = m.silverPolicy! + (process.env.SILVER_ASSET_NAME ?? fromText('PilotSilver'));
+    const rwaUnit = m.rwaPolicy! + rwaNames[0];
     const feeAddr = getAddressDetails(process.env.FEE_ADDRESS ?? admin);
     if (feeAddr.paymentCredential?.type !== 'Key') throw new Error('FEE_ADDRESS must be a key address');
-    const ozNum = BigInt(process.env.OZ_NUM ?? '1');
-    const ozDen = BigInt(process.env.OZ_DEN ?? '1');
+    const unitNum = BigInt(process.env.OZ_NUM ?? preset.unitNum.toString());
+    const unitDen = BigInt(process.env.OZ_DEN ?? preset.unitDen.toString());
     const rebalance = {
       maxTradeBps: BigInt(process.env.RB_MAX_TRADE_BPS ?? '2500'),
       maxSlippageBps: BigInt(process.env.RB_MAX_SLIPPAGE_BPS ?? '100'),
@@ -231,17 +252,18 @@ async function main(): Promise<void> {
       admin: adminKeyHash,
       vtName,
       vtSupply: initialVt,
-      silverPolicy: m.silverPolicy!,
-      ozNum,
-      ozDen,
+      rwaPolicy: m.rwaPolicy!,
+      rwaNames,
+      unitNum,
+      unitDen,
       usdcxPolicy: m.usdcxPolicy!,
       usdcxName: m.usdcxName!,
-      xagFeed: 345n,
+      priceFeed: BigInt(preset.feedId),
       rules: {
         pythId: assets.pythStatePolicy,
         maxAgeMs: BigInt(process.env.MAX_PRICE_AGE_MS ?? '55000'),
         maxValidityMs: 300_000n,
-        rejectClosedMarket: true,
+        rejectClosedMarket: preset.rejectClosedMarket,
       },
       feeBps,
       feeAddress: {
@@ -265,7 +287,7 @@ async function main(): Promise<void> {
       .pay.ToContract(
         m.scriptAddress,
         { kind: 'inline', value: toCborHex(encodeVaultState(state)) },
-        { lovelace: TREASURY_LOVELACE, [m.scriptHash + STATE_NAME]: 1n, [silverUnit]: silverUnits }
+        { lovelace: TREASURY_LOVELACE, [m.scriptHash + STATE_NAME]: 1n, [rwaUnit]: rwaUnits }
       )
       .pay.ToAddress(process.env.INITIAL_VT_TO ?? admin, { [m.scriptHash + vtName]: initialVt })
       .complete();
@@ -281,7 +303,7 @@ async function main(): Promise<void> {
   if (network !== 'Mainnet' && counterparty && !m.counterpartyTx && m.mockPolicy) {
     const units = BigInt(process.env.COUNTERPARTY_SILVER ?? '10');
     const usdcx = BigInt(process.env.COUNTERPARTY_USDCX ?? '10000') * 1_000_000n;
-    const silverUnit = m.silverPolicy! + (process.env.SILVER_ASSET_NAME ?? fromText('PilotSilver'));
+    const silverUnit = m.rwaPolicy! + rwaNames[0];
     await useAdmin();
     const tx = await lucid
       .newTx()
@@ -301,14 +323,22 @@ async function main(): Promise<void> {
     await waitFor(lucid, hash);
   }
 
-  const feeAddressBech32 = process.env.FEE_ADDRESS ?? admin;
-  console.log('\nAPI env:');
-  console.log(`CATALYST_VAULT_SCRIPT_HASH=${m.scriptHash}`);
-  console.log(`CATALYST_VAULT_REF_SCRIPT=${m.refScript}`);
-  console.log(`CATALYST_VAULT_FEE_ADDRESS=${feeAddressBech32}`);
-  console.log(`CATALYST_FOOTPRINT_SCRIPT_HASHES=${m.scriptHash}`);
-  console.log(`CATALYST_FOOTPRINT_ADDRESSES=${m.scriptAddress}`);
-  if (m.mockPolicy) console.log(`CATALYST_USDCX_POLICY=${m.usdcxPolicy}\nCATALYST_USDCX_NAME=${m.usdcxName}`);
+  // Factory: register the instance (admin API checks the datum against the asset registry).
+  const register = {
+    slug: process.env.VAULT_SLUG ?? `${preset.id}-${m.scriptHash.slice(0, 6)}`,
+    name: process.env.VAULT_NAME ?? `${preset.label} vault`,
+    assetId: preset.id,
+    template: 'SINGLE_RWA_V5',
+    strategy: process.env.VAULT_STRATEGY ?? 'rotation',
+    scriptHash: m.scriptHash,
+    scriptAddress: m.scriptAddress,
+    refScript: m.refScript,
+    manifest: { seed: m.seed, initTx: m.initTx, network, rwaNames, vtName: m.vtName },
+  };
+  console.log('\nRegister: POST /api/v1/catalyst-pilot/admin/vaults');
+  console.log(JSON.stringify(register, null, 2));
+  if (m.mockPolicy)
+    console.log(`\nAPI env (preprod mocks): CATALYST_USDCX_POLICY=${m.usdcxPolicy} CATALYST_USDCX_NAME=${m.usdcxName}`);
   console.log(`Manifest: ${file}`);
 }
 

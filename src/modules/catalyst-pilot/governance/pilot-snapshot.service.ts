@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
-import { PilotConfigService } from '../pilot-config.service';
 import { USDCX_DECIMALS } from '../pilot.constants';
+import type { PilotVaultRef } from '../registry/pilot-vault.ref';
 import { PilotVaultService, VaultView } from '../vault/pilot-vault.service';
 
 import { isPaused } from './pilot-admin-tx.service';
@@ -17,22 +17,17 @@ export const pythFeedKey = (feedId: number | bigint): string => `pyth:${feedId}`
 @Injectable()
 export class PilotSnapshotService {
   constructor(
-    private readonly cfg: PilotConfigService,
     private readonly vault: PilotVaultService,
     private readonly holders: PilotHoldersService
   ) {}
 
-  get ref(): string {
-    return this.cfg.vaultScriptHash;
-  }
-
-  async snapshot(): Promise<{ snapshot: VaultSnapshot; view: VaultView }> {
-    const view = await this.vault.view();
+  async snapshot(v: PilotVaultRef): Promise<{ snapshot: VaultSnapshot; view: VaultView }> {
+    const view = await this.vault.view(v);
     const st = view.state;
     const stableUsd = Number(view.usdcxHeld) / 10 ** USDCX_DECIMALS;
-    const ozPerUnit = Number(st.ozNum) / Number(st.ozDen);
+    const ozPerUnit = Number(st.unitNum) / Number(st.unitDen);
     const supply = st.vtSupply;
-    const own = await this.holders.ownVt(st.vtName).catch(() => null);
+    const own = await this.holders.ownVt(v, st.vtName).catch(() => null);
     const outsideVtPct = own === null || supply <= 0n ? null : (Number(supply - own) / Number(supply)) * 100;
     const r = st.rebalance;
     return {
@@ -41,9 +36,9 @@ export class PilotSnapshotService {
         navUsd: view.navUsd,
         stableUsd,
         assetUsd: view.navUsd - stableUsd,
-        assetPrice: view.xagUsd,
-        lotUsd: ozPerUnit * view.xagUsd,
-        priceFeed: pythFeedKey(st.xagFeed),
+        assetPrice: view.priceUsd,
+        lotUsd: ozPerUnit * view.priceUsd,
+        priceFeed: pythFeedKey(st.priceFeed),
         paused: isPaused(st),
         // Trades only in the regular session (thin markets outside it).
         marketOpen: (view.marketSession ?? '').toLowerCase() === 'regular',
@@ -51,10 +46,13 @@ export class PilotSnapshotService {
         lastTradeAtMs: st.lastRebalanceMs > 0n ? Number(st.lastRebalanceMs) : null,
         feeBps: Number(st.feeBps),
         extra: {
-          asset: 'silver (XAG)',
+          vault: v.name,
+          asset: v.asset.label,
+          feedUnit: v.asset.feedUnit,
+          strategy: v.strategy,
           stable: 'USDCx',
-          silverUnits: Number(view.silverUnits),
-          ouncesPerUnit: ozPerUnit,
+          rwaUnits: Number(view.rwaUnits),
+          feedUnitsPerRwaUnit: ozPerUnit,
           vtSupply: supply.toString(),
           ownVt: own === null ? null : own.toString(),
           contractLimits: {

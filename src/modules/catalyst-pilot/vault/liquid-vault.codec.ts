@@ -44,12 +44,14 @@ export interface VaultState {
   admin: string;
   vtName: string;
   vtSupply: bigint;
-  silverPolicy: string;
-  ozNum: bigint;
-  ozDen: bigint;
+  rwaPolicy: string;
+  /** Exact RWA asset names (hex), sorted ascending, 1..8 (liquid_vault.ak max_rwa_names). */
+  rwaNames: string[];
+  unitNum: bigint;
+  unitDen: bigint;
   usdcxPolicy: string;
   usdcxName: string;
-  xagFeed: bigint;
+  priceFeed: bigint;
   rules: PriceRules;
   feeBps: bigint;
   feeAddress: PlutusAddress;
@@ -83,12 +85,13 @@ export function encodeVaultState(s: VaultState): PD {
     bytes(s.admin),
     bytes(s.vtName),
     int(s.vtSupply),
-    bytes(s.silverPolicy),
-    int(s.ozNum),
-    int(s.ozDen),
+    bytes(s.rwaPolicy),
+    { list: sortedNames(s.rwaNames).map(bytes) },
+    int(s.unitNum),
+    int(s.unitDen),
     bytes(s.usdcxPolicy),
     bytes(s.usdcxName),
-    int(s.xagFeed),
+    int(s.priceFeed),
     constr(0, [
       bytes(s.rules.pythId),
       int(s.rules.maxAgeMs),
@@ -180,36 +183,56 @@ function asAddress(pd: PD): PlutusAddress {
 }
 
 export function decodeVaultState(pd: PD): VaultState {
-  const f = asConstr(pd, 15).fields;
-  const r = asConstr(f[9], 4).fields;
-  const rb = asConstr(f[13], 4).fields;
+  const f = asConstr(pd, 16).fields;
+  const r = asConstr(f[10], 4).fields;
+  const rb = asConstr(f[14], 4).fields;
   return {
     admin: asBytes(f[0]),
     vtName: asBytes(f[1]),
     vtSupply: asInt(f[2]),
-    silverPolicy: asBytes(f[3]),
-    ozNum: asInt(f[4]),
-    ozDen: asInt(f[5]),
-    usdcxPolicy: asBytes(f[6]),
-    usdcxName: asBytes(f[7]),
-    xagFeed: asInt(f[8]),
+    rwaPolicy: asBytes(f[3]),
+    rwaNames: asList(f[4]).map(asBytes),
+    unitNum: asInt(f[5]),
+    unitDen: asInt(f[6]),
+    usdcxPolicy: asBytes(f[7]),
+    usdcxName: asBytes(f[8]),
+    priceFeed: asInt(f[9]),
     rules: {
       pythId: asBytes(r[0]),
       maxAgeMs: asInt(r[1]),
       maxValidityMs: asInt(r[2]),
       rejectClosedMarket: asBool(r[3]),
     },
-    feeBps: asInt(f[10]),
-    feeAddress: asAddress(f[11]),
-    pausedUntil: asInt(f[12]),
+    feeBps: asInt(f[11]),
+    feeAddress: asAddress(f[12]),
+    pausedUntil: asInt(f[13]),
     rebalance: {
       maxTradeBps: asInt(rb[0]),
       maxSlippageBps: asInt(rb[1]),
       minGapMs: asInt(rb[2]),
       minReserveBps: asInt(rb[3]),
     },
-    lastRebalanceMs: asInt(f[14]),
+    lastRebalanceMs: asInt(f[15]),
   };
+}
+
+function asList(pd: PD): PD[] {
+  if (!('list' in pd)) throw new Error('expected list');
+  return pd.list;
+}
+
+/**
+ * The validator requires strictly ascending names (bytewise, as Aiken compares
+ * ByteArrays). Hex of equal-length-per-byte strings sorts the same way.
+ */
+export function sortedNames(names: string[]): string[] {
+  const out = [...new Set(names.map(n => n.toLowerCase()))].sort((a, b) => {
+    const n = Math.min(a.length, b.length);
+    const c = a.slice(0, n) < b.slice(0, n) ? -1 : a.slice(0, n) > b.slice(0, n) ? 1 : 0;
+    return c !== 0 ? c : a.length - b.length;
+  });
+  if (out.length !== names.length) throw new Error('duplicate RWA asset names');
+  return out;
 }
 
 /** Pyth State datum: withdraw_script is the 4th field. */

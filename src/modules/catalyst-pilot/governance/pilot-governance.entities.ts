@@ -58,6 +58,10 @@ export class PilotProposal {
   @Column({ type: 'numeric', default: 0 })
   own_vt_at_open: string;
 
+  /** VT per stake key when the proposal opened; a vote counts at most this (null = legacy). */
+  @Column({ type: 'jsonb', nullable: true })
+  holder_snapshot: Record<string, string> | null;
+
   /** Mandate version the proposal was made under (ai_mandate.version). */
   @Column({ type: 'int', nullable: true })
   mandate_version: number | null;

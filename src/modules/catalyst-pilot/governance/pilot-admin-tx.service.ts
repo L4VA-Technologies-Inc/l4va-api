@@ -4,6 +4,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { PilotConfigService } from '../pilot-config.service';
+import type { PilotVaultRef } from '../registry/pilot-vault.ref';
 import {
   VaultState,
   decodeVaultState,
@@ -23,7 +24,8 @@ export interface SentTx {
 
 /** Contract fee bounds (liquid_vault.ak min_fee_bps / max_fee_bps). */
 export const MAX_FEE_BPS = 500;
-export const MIN_FEE_BPS = 10;
+/** liquid_vault.ak min_fee_bps (0.3% since v5, M-2). */
+export const MIN_FEE_BPS = 30;
 
 /** Contract limits on pauses (liquid_vault.ak). */
 export const MAX_PAUSE_MS = 7n * 86_400_000n;
@@ -82,15 +84,15 @@ export class PilotAdminTxService {
   ) {}
 
   /** Sends the tx; it is only final once seen on chain before `validToMs`. */
-  async execute(action: PilotAction): Promise<SentTx> {
-    if (action.type === 'rebalance') return this.executeRebalance(action);
+  async execute(v: PilotVaultRef, action: PilotAction): Promise<SentTx> {
+    if (action.type === 'rebalance') return this.executeRebalance(v, action);
     // Dedicated key only: no fallback to the platform admin key.
     const sKey = this.config.get<string>('CATALYST_ADMIN_S_KEY');
     const admin = this.config.get<string>('CATALYST_ADMIN_ADDRESS');
     if (!sKey || !admin) throw new Error('CATALYST_ADMIN_S_KEY / CATALYST_ADMIN_ADDRESS not configured');
 
     const lucid = await this.lucid();
-    const hash = this.cfg.vaultScriptHash;
+    const hash = v.scriptHash;
     const treasury = await lucid.utxoByUnit(hash + fromText('state'));
     if (!treasury.datum) throw new Error('Treasury has no inline datum');
     const state = decodeVaultState(fromCborHex(treasury.datum));
@@ -102,7 +104,7 @@ export class PilotAdminTxService {
     const to = nowS + 180_000n;
     const next = applyAction(state, action, from, to);
 
-    const [txHash, index] = this.cfg.vaultRefScript.split('#');
+    const [txHash, index] = v.refScript.split('#');
     const [ref] = await lucid.utxosByOutRef([{ txHash, outputIndex: Number(index) }]);
 
     lucid.selectWallet.fromAddress(admin, await lucid.utxosAt(admin));
@@ -115,18 +117,21 @@ export class PilotAdminTxService {
       .addSigner(admin)
       .validFrom(Number(from))
       .validTo(Number(to))
-      .attachMetadata(tag.label, { msg: [`${tag.value} governance ${action.type}`] })
+      .attachMetadata(tag.label, { msg: [`${tag.value} ${v.slug} governance ${action.type}`] })
       .complete();
     const submitted = await (await tx.sign.withPrivateKey(sKey).complete()).submit();
-    this.logger.log(`Pilot admin action ${action.type} submitted ${submitted}`);
+    this.logger.log(`Pilot ${v.slug} admin action ${action.type} submitted ${submitted}`);
     return { txHash: submitted, validToMs: Number(to) };
   }
 
   /**
    * v4 Rebalance: built at the current Pyth mid price, signed by the vault admin
-   * and the counterparty (who delivers / takes the silver and pays the fee).
+   * and the counterparty (who delivers / takes the RWA and pays the fee).
    */
-  private async executeRebalance(action: Extract<PilotAction, { type: 'rebalance' }>): Promise<SentTx> {
+  private async executeRebalance(
+    v: PilotVaultRef,
+    action: Extract<PilotAction, { type: 'rebalance' }>
+  ): Promise<SentTx> {
     const adminKey = this.config.get<string>('CATALYST_ADMIN_S_KEY');
     const admin = this.config.get<string>('CATALYST_ADMIN_ADDRESS');
     const cpKey = this.config.get<string>('CATALYST_COUNTERPARTY_S_KEY');
@@ -134,7 +139,7 @@ export class PilotAdminTxService {
     if (!adminKey || !admin) throw new Error('CATALYST_ADMIN_S_KEY / CATALYST_ADMIN_ADDRESS not configured');
     if (!cpKey || !cp) throw new Error('CATALYST_COUNTERPARTY_S_KEY / CATALYST_COUNTERPARTY_ADDRESS not configured');
 
-    const built = await this.vault.buildRebalance({
+    const built = await this.vault.buildRebalance(v, {
       side: action.side,
       units: BigInt(action.units),
       counterpartyAddress: cp,
@@ -146,7 +151,7 @@ export class PilotAdminTxService {
     tx.sign_and_add_vkey_signature(PrivateKey.from_bech32(cpKey));
     const hash = await this.vault.submitSigned(tx.to_hex());
     this.logger.log(
-      `Pilot rebalance ${action.side} ${action.units} units for ${built.quote.usdcx} USDCx units submitted ${hash}`
+      `Pilot ${v.slug} rebalance ${action.side} ${action.units} units for ${built.quote.usdcx} USDCx units submitted ${hash}`
     );
     return { txHash: hash, validToMs: built.validToMs };
   }

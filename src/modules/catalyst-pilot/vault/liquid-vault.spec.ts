@@ -24,18 +24,19 @@ import {
 
 // Golden vectors produced by vault-contract/pilot/validators/golden.test.ak (cbor.serialise).
 const GOLDEN_STATE =
-  'D8799F581CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4654534C56524C1A01AB3F00581C8D9CD65C4555E4224ED276AF47BE7785AE8056B4436AAC4EF69EF6690101581C1F3AEC8BFE7EA4FE14C5F121E2A92E301AFE414147860D557CAC7E34455553444378190159D8799F581CC935C937D0DEDA8975142C7B77AEEF8F8CD48791E89A8CA7A0EDC1541A0001D4C01A000493E0D87A80FF1864D8799FD8799F581CBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBFFD8799FD8799FD8799F581CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCFFFFFFFF00D8799F1909C418641A05265C001903E8FF00FF';
+  'D8799F581CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4654534C56524C1A01AB3F00581C8D9CD65C4555E4224ED276AF47BE7785AE8056B4436AAC4EF69EF6699F4B546F746F53696C76657231FF0101581C1F3AEC8BFE7EA4FE14C5F121E2A92E301AFE414147860D557CAC7E34455553444378190159D8799F581CC935C937D0DEDA8975142C7B77AEEF8F8CD48791E89A8CA7A0EDC1541A0001D4C01A000493E0D87A80FF1864D8799FD8799F581CBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBFFD8799FD8799FD8799F581CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCFFFFFFFF00D8799F1909C418641A05265C001903E8FF00FF';
 
 const golden: VaultState = {
   admin: 'aa'.repeat(28),
   vtName: Buffer.from('TSLVRL').toString('hex'),
   vtSupply: 28_000_000n,
-  silverPolicy: '8d9cd65c4555e4224ed276af47be7785ae8056b4436aac4ef69ef669',
-  ozNum: 1n,
-  ozDen: 1n,
+  rwaPolicy: '8d9cd65c4555e4224ed276af47be7785ae8056b4436aac4ef69ef669',
+  rwaNames: ['546f746f53696c76657231'],
+  unitNum: 1n,
+  unitDen: 1n,
   usdcxPolicy: '1f3aec8bfe7ea4fe14c5f121e2a92e301afe414147860d557cac7e34',
   usdcxName: '5553444378',
-  xagFeed: 345n,
+  priceFeed: 345n,
   rules: {
     pythId: 'c935c937d0deda8975142c7b77aeef8f8cd48791e89a8ca7a0edc154',
     maxAgeMs: 120_000n,
@@ -77,7 +78,7 @@ describe('liquid vault math (mirrors Aiken tests)', () => {
   });
 
   it('NAV for 28 oz at 31.25 USD', () => {
-    const nav = navUsd({ silverUnits: 28n, ozNum: 1n, ozDen: 1n, xagUsd: pythPrice(3_125_000n, -5), usdcxHeld: 0n });
+    const nav = navUsd({ rwaUnits: 28n, unitNum: 1n, unitDen: 1n, priceUsd: pythPrice(3_125_000n, -5), usdcxHeld: 0n });
     expect(nav).toEqual(frac(875n));
   });
 
@@ -108,10 +109,10 @@ describe('liquid vault math (mirrors Aiken tests)', () => {
 
   it('matches the Aiken buy test vector (BTC sample price, 2 units, 500 USDCx)', () => {
     const nav = navUsd({
-      silverUnits: 2n,
-      ozNum: 1n,
-      ozDen: 1n,
-      xagUsd: pythPrice(6_950_870_030_930n, -8),
+      rwaUnits: 2n,
+      unitNum: 1n,
+      unitDen: 1n,
+      priceUsd: pythPrice(6_950_870_030_930n, -8),
       usdcxHeld: 500_000_000n,
     });
     const vt = vtForDeposit(100_000_000n, nav, 1_000_000_000n);
@@ -135,10 +136,10 @@ describe('rebalance quote (mirrors Aiken rebalance tests)', () => {
   // 10 units + 400k USDCx at the BTC stand-in price, rules 25% / 1% / reserve 10%.
   const mid = pythPrice(6_950_870_030_930n, -8);
   const base = {
-    silverUnits: 10n,
+    rwaUnits: 10n,
     usdcxHeld: 400_000_000_000n,
-    ozNum: 1n,
-    ozDen: 1n,
+    unitNum: 1n,
+    unitDen: 1n,
     mid,
     maxTradeBps: 2500n,
     maxSlippageBps: 100n,
@@ -162,9 +163,38 @@ describe('rebalance quote (mirrors Aiken rebalance tests)', () => {
     expect(() => quoteRebalance({ ...base, usdcxHeld: 150_000_000_000n, side: 'buy', units: 2n })).toThrow(
       'redeem reserve'
     );
-    expect(() => quoteRebalance({ ...base, silverUnits: 2n, usdcxHeld: 10n ** 12n, side: 'sell', units: 2n })).toThrow(
-      'at least 1 silver'
+    expect(() => quoteRebalance({ ...base, rwaUnits: 2n, usdcxHeld: 10n ** 12n, side: 'sell', units: 2n })).toThrow(
+      'at least 1 RWA'
     );
     expect(() => quoteRebalance({ ...base, side: 'buy', units: 1n, spreadBps: 101n })).toThrow('spread');
+  });
+});
+
+describe('factory registry and stale-treasury detection', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { assertDeployable, rwaAsset } = require('./vault-templates');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { isStaleInputError } = require('./pilot-vault.service');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { sortedNames } = require('./liquid-vault.codec');
+
+  it('gold preset uses the Pyth XAU/USD feed', () => {
+    expect(rwaAsset('gold').feedId).toBe(346);
+  });
+  it('blocks mainnet before due diligence and fees below the 0.3% floor', () => {
+    const gold = rwaAsset('gold');
+    const ok = { network: 'preprod', template: 'SINGLE_RWA_V5', feeBps: 30n, assetNames: ['aa'] };
+    expect(() => assertDeployable(gold, ok)).not.toThrow();
+    expect(() => assertDeployable(gold, { ...ok, network: 'mainnet' })).toThrow('due diligence');
+    expect(() => assertDeployable(gold, { ...ok, feeBps: 29n })).toThrow('fee');
+    expect(() => assertDeployable(gold, { ...ok, assetNames: [] })).toThrow('1..8');
+  });
+  it('sorts names bytewise and rejects duplicates', () => {
+    expect(sortedNames(['62', '61', '6100'])).toEqual(['61', '6100', '62']);
+    expect(() => sortedNames(['61', '61'])).toThrow('duplicate');
+  });
+  it('recognises a spent treasury input', () => {
+    expect(isStaleInputError('koios 400 ... BadInputsUTxO (fromList [...])')).toBe(true);
+    expect(isStaleInputError('ValueNotConservedUTxO')).toBe(false);
   });
 });

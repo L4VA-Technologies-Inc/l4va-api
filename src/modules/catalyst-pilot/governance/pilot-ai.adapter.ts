@@ -1,5 +1,6 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 
+import { PilotVaultRegistryService } from '../registry/pilot-vault-registry.service';
 import { PilotVaultService } from '../vault/pilot-vault.service';
 
 import { MAX_FEE_BPS, MAX_PAUSE_MS } from './pilot-admin-tx.service';
@@ -49,11 +50,11 @@ export function toPilotAction(a: AiAction, mandate: MandateView, s: VaultSnapsho
       if (a.side !== 'buy' && a.side !== 'sell') throw new Error('rebalance needs a side');
       const usd = Number(a.amountUsd);
       if (!(usd > 0)) throw new Error('rebalance needs a positive size');
-      if (!(s.lotUsd > 0)) throw new Error('no silver price');
-      // Silver moves in whole units: round down so the size never exceeds what the AI chose.
+      if (!(s.lotUsd > 0)) throw new Error('no price for the vault asset');
+      // The RWA moves in whole units: round down so the size never exceeds what the AI chose.
       const units = Math.floor(usd / s.lotUsd + 1e-9);
       if (units < 1)
-        throw new Error(`size ${usd.toFixed(2)} USD is below one silver unit (${s.lotUsd.toFixed(2)} USD)`);
+        throw new Error(`size ${usd.toFixed(2)} USD is below one vault asset unit (${s.lotUsd.toFixed(2)} USD)`);
       return {
         type: 'rebalance',
         side: a.side,
@@ -75,6 +76,7 @@ export class PilotAiAdapter implements VaultAdapter<PilotAction>, OnModuleInit {
   constructor(
     private readonly ai: AiGovernanceService,
     private readonly snapshots: PilotSnapshotService,
+    private readonly registry: PilotVaultRegistryService,
     private readonly vault: PilotVaultService,
     private readonly governance: PilotGovernanceService
   ) {}
@@ -83,18 +85,24 @@ export class PilotAiAdapter implements VaultAdapter<PilotAction>, OnModuleInit {
     this.ai.register(this);
   }
 
-  async snapshot(): Promise<VaultSnapshot> {
-    return (await this.snapshots.snapshot()).snapshot;
+  /** Asset label per vault, remembered by snapshot(): the core asks for it before the catalog. */
+  private readonly labels = new Map<string, string>();
+
+  async snapshot(ref: string): Promise<VaultSnapshot> {
+    const v = await this.registry.byScriptHash(ref);
+    this.labels.set(ref, v.asset.label);
+    return (await this.snapshots.snapshot(v)).snapshot;
   }
 
-  actionCatalog(): ActionSpec[] {
+  actionCatalog(ref: string): ActionSpec[] {
+    const a = this.labels.get(ref) ?? 'the vault asset';
     return [
       {
         type: 'rebalance',
         description:
-          'Swap silver and USDCx with the counterparty at the Pyth mid price. side "buy" = the vault buys silver ' +
-          'with USDCx, "sell" = sells silver for USDCx. amount_usd = trade size; it is rounded down to whole silver ' +
-          'units. Only in answer to a trigger, at most its maxTradeUsd.',
+          `Swap ${a} and USDCx with the counterparty at the Pyth mid price. side "buy" = the vault buys ${a} ` +
+          `with USDCx, "sell" = sells ${a} for USDCx. amount_usd = trade size; it is rounded down to whole ` +
+          'token units. Only in answer to a trigger, at most its maxTradeUsd.',
       },
       {
         type: 'pause',
@@ -105,20 +113,21 @@ export class PilotAiAdapter implements VaultAdapter<PilotAction>, OnModuleInit {
     ];
   }
 
-  async validate(_ref: string, a: AiAction, mandate: MandateView, s: VaultSnapshot): Promise<PilotAction> {
+  async validate(ref: string, a: AiAction, mandate: MandateView, s: VaultSnapshot): Promise<PilotAction> {
     const action = toPilotAction(a, mandate, s);
     if (action.type === 'rebalance') {
       // Exactly what the contract will check, on the live treasury.
-      await this.vault.previewRebalance(action.side, BigInt(action.units));
+      await this.vault.previewRebalance(await this.registry.byScriptHash(ref), action.side, BigInt(action.units));
     }
     return action;
   }
 
-  async propose(_ref: string, action: PilotAction, rationale: string, ctx: ProposeContext): Promise<string> {
-    return (await this.governance.openAiProposal(action, rationale, ctx)).id;
+  async propose(ref: string, action: PilotAction, rationale: string, ctx: ProposeContext): Promise<string> {
+    const v = await this.registry.byScriptHash(ref);
+    return (await this.governance.openAiProposal(v, action, rationale, ctx)).id;
   }
 
-  hasOpenProposal(): Promise<boolean> {
-    return this.governance.hasOpen();
+  hasOpenProposal(ref: string): Promise<boolean> {
+    return this.governance.hasOpen({ scriptHash: ref });
   }
 }

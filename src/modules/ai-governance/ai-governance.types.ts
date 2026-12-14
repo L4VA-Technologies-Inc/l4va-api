@@ -162,6 +162,6 @@ export const DEFAULT_LIMITS: MandateLimits = {
   minStablePct: 10,
   ruleCooldownHours: 24,
   minOutsideVtPct: 20,
-  minFeeBps: 10,
+  minFeeBps: 30,
   maxFeeBps: 500,
 };

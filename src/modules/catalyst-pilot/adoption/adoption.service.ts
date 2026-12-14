@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 
 import { PilotConfigService } from '../pilot-config.service';
 import { PILOT_TARGETS } from '../pilot.constants';
+import { PilotVaultRegistryService } from '../registry/pilot-vault-registry.service';
 
 import { IntegrationReport, PilotTx, buildReport, combinedFraction } from './adoption.calc';
 import { Footprint, KoiosTxInfo, toPilotTx } from './koios-mapping';
@@ -26,7 +27,19 @@ const KOIOS_PAGE = 1000;
 export class AdoptionService {
   private readonly logger = new Logger(AdoptionService.name);
 
-  constructor(private readonly cfg: PilotConfigService) {}
+  constructor(
+    private readonly cfg: PilotConfigService,
+    private readonly registry: PilotVaultRegistryService
+  ) {}
+
+  /** Declared footprint: env list (legacy / extra ids) plus every vault the factory ever registered. */
+  async footprint(): Promise<{ scriptHashes: string[]; addresses: string[] }> {
+    const fromRegistry = await this.registry.footprint();
+    return {
+      scriptHashes: [...new Set([...this.cfg.footprintScriptHashes, ...fromRegistry.scriptHashes])],
+      addresses: [...new Set([...this.cfg.footprintAddresses, ...fromRegistry.addresses])],
+    };
+  }
 
   async report(): Promise<AdoptionReport> {
     const txs = await this.loadFootprintTxs();
@@ -71,7 +84,8 @@ export class AdoptionService {
   }
 
   async loadFootprintTxs(): Promise<PilotTx[]> {
-    const addresses = this.cfg.footprintAddresses;
+    const declared = await this.footprint();
+    const addresses = declared.addresses;
     if (addresses.length === 0) return [];
     // Koios (PostgREST) returns at most 1000 rows per call: page through.
     const list: { tx_hash: string }[] = [];
@@ -85,7 +99,7 @@ export class AdoptionService {
     const hashes = [...new Set(list.map(t => t.tx_hash))];
 
     const fp: Footprint = {
-      scriptHashes: new Set(this.cfg.footprintScriptHashes),
+      scriptHashes: new Set(declared.scriptHashes),
       pythStatePolicy: this.cfg.assets.pythStatePolicy,
       usdcxPolicy: this.cfg.assets.usdcxPolicy,
       usdcxAssetName: this.cfg.assets.usdcxAssetName,

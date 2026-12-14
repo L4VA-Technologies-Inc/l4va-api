@@ -23,7 +23,9 @@ import { ConfigService } from '@nestjs/config';
 
 import { PilotConfigService } from '@/modules/catalyst-pilot/pilot-config.service';
 import { PythPriceService } from '@/modules/catalyst-pilot/pyth/pyth-price.service';
+import type { PilotVaultRef } from '@/modules/catalyst-pilot/registry/pilot-vault.ref';
 import { PilotVaultService } from '@/modules/catalyst-pilot/vault/pilot-vault.service';
+import { rwaAsset } from '@/modules/catalyst-pilot/vault/vault-templates';
 
 const manifestPath = process.env.MANIFEST ?? path.resolve(__dirname, 'deployments/pilot-vault-preprod.json');
 const m = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
@@ -42,6 +44,20 @@ const config = {
 
 const cfg = new PilotConfigService(config);
 const vault = new PilotVaultService(cfg, new PythPriceService(cfg));
+// No DB here: the vault comes straight from the deploy manifest.
+const ref: PilotVaultRef = {
+  id: 'manifest',
+  slug: process.env.VAULT_SLUG ?? 'e2e',
+  name: 'e2e',
+  assetId: m.rwaAsset ?? process.env.RWA_ASSET ?? 'silver',
+  asset: rwaAsset(m.rwaAsset ?? process.env.RWA_ASSET ?? 'silver'),
+  template: 'SINGLE_RWA_V5',
+  strategy: 'rotation',
+  scriptHash: m.scriptHash,
+  scriptAddress: m.scriptAddress,
+  refScript: m.refScript,
+  status: 'active',
+};
 
 const user = process.env.USER_ADDRESS ?? process.env.ADMIN_ADDRESS!;
 const skey = parseKey(process.env.USER_S_KEY ?? process.env.ADMIN_S_KEY!);
@@ -79,21 +95,21 @@ async function waitTx(hash: string): Promise<void> {
 
 const show = (label: string, v: Awaited<ReturnType<PilotVaultService['view']>>): void =>
   console.log(
-    `${label}: supply=${v.state.vtSupply} usdcx=${v.usdcxHeld} silver=${v.silverUnits} xag=${v.xagUsd} nav=$${v.navUsd.toFixed(4)} session=${v.marketSession}`
+    `${label}: supply=${v.state.vtSupply} usdcx=${v.usdcxHeld} rwa=${v.rwaUnits} price=${v.priceUsd} nav=$${v.navUsd.toFixed(4)} session=${v.marketSession}`
   );
 
 async function main(): Promise<void> {
-  const v0 = await vault.view();
+  const v0 = await vault.view(ref);
   show('before', v0);
 
   if (process.env.REDEEM_ONLY) {
     const vtIn = BigInt(process.env.REDEEM_ONLY);
-    const red = await vault.buildRedeem(user, vtIn);
+    const red = await vault.buildRedeem(ref, user, vtIn);
     console.log('redeem quote', red.quote, 'priceTs', red.priceTimestampMs, 'now', Date.now());
-    const { txHash } = await vault.submit(red.txCbor, witness(red.txCbor));
+    const { txHash } = await vault.submit(ref, red.txCbor, witness(red.txCbor));
     console.log('redeem tx', txHash);
     await waitTx(txHash);
-    const v = await vault.view();
+    const v = await vault.view(ref);
     show('after redeem', v);
     console.log(
       `check redeem: burned ${BigInt(v0.state.vtSupply) - BigInt(v.state.vtSupply)} (asked ${vtIn}), treasury -${BigInt(v0.usdcxHeld) - BigInt(v.usdcxHeld)} (gross ${red.quote.gross})`
@@ -102,13 +118,13 @@ async function main(): Promise<void> {
   }
 
   const buyUnits = BigInt(process.env.BUY_UNITS ?? '10000000');
-  const buy = await vault.buildBuy(user, buyUnits);
+  const buy = await vault.buildBuy(ref, user, buyUnits);
   console.log('buy quote', buy.quote);
-  const { txHash: buyHash } = await vault.submit(buy.txCbor, witness(buy.txCbor));
+  const { txHash: buyHash } = await vault.submit(ref, buy.txCbor, witness(buy.txCbor));
   console.log('buy tx', buyHash);
   await waitTx(buyHash);
 
-  const v1 = await vault.view();
+  const v1 = await vault.view(ref);
   show('after buy', v1);
   const vtGot = BigInt(v1.state.vtSupply) - BigInt(v0.state.vtSupply);
   const usdcxIn = BigInt(v1.usdcxHeld) - BigInt(v0.usdcxHeld);
@@ -117,13 +133,13 @@ async function main(): Promise<void> {
   if (process.env.BUY_ONLY) return;
 
   const vtIn = vtGot / 2n;
-  const red = await vault.buildRedeem(user, vtIn);
+  const red = await vault.buildRedeem(ref, user, vtIn);
   console.log('redeem quote', red.quote);
-  const { txHash: redHash } = await vault.submit(red.txCbor, witness(red.txCbor));
+  const { txHash: redHash } = await vault.submit(ref, red.txCbor, witness(red.txCbor));
   console.log('redeem tx', redHash);
   await waitTx(redHash);
 
-  const v2 = await vault.view();
+  const v2 = await vault.view(ref);
   show('after redeem', v2);
   const out = BigInt(v1.usdcxHeld) - BigInt(v2.usdcxHeld);
   console.log(

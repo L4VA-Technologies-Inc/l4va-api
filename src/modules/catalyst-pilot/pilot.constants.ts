@@ -33,6 +33,7 @@ export const USDCX_DECIMALS = 6;
 export const PYTH_FEED = {
   ADA_USD: 16,
   XAG_USD: 345,
+  XAU_USD: 346,
 } as const;
 
 export const PYTH_PRO_REST_URL = 'https://pyth-lazer.dourolabs.app/v1';
