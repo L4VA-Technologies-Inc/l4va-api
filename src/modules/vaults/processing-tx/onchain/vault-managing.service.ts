@@ -33,6 +33,7 @@ import {
   convertAddressesToKeyHashes,
 } from './utils/lib';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { AssetsWhitelistEntity } from '@/database/assetsWhitelist.entity';
 import { Vault } from '@/database/vault.entity';
 import { VaultCreationInput } from '@/modules/distribution/distribution.types';
@@ -123,9 +124,7 @@ export class VaultManagingService {
     this.VLRM_HEX_ASSET_NAME = this.configService.get<string>('VLRM_HEX_ASSET_NAME');
     this.VLRM_POLICY_ID = this.configService.get<string>('VLRM_POLICY_ID');
     this.networkId = Number(this.configService.get<string>('NETWORK_ID')) || 0;
-    this.blockfrost = new BlockFrostAPI({
-      projectId: this.configService.get<string>('BLOCKFROST_API_KEY'),
-    });
+    this.blockfrost = createBlockfrostApi(this.configService);
 
     // Validate critical environment variables
     this.validateEnvironmentVariables();

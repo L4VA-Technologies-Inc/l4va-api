@@ -17,6 +17,8 @@ import {
 } from '@lucid-evolution/lucid';
 import { apply_params_to_script } from '@lucid-evolution/uplc';
 
+import { cardanoApiBaseUrl } from '../../common/cardano/blockfrost-api';
+
 export type CardanoNetwork = 'Mainnet' | 'Preprod';
 
 export const TOKEN_NAME = 'L4VA';
@@ -66,9 +68,7 @@ export function parseNetwork(value: string): CardanoNetwork {
 }
 
 export function blockfrostUrl(network: CardanoNetwork): string {
-  return network === 'Mainnet'
-    ? 'https://cardano-mainnet.blockfrost.io/api/v0'
-    : 'https://cardano-preprod.blockfrost.io/api/v0';
+  return cardanoApiBaseUrl(network === 'Mainnet' ? 'mainnet' : 'preprod', process.env.CARDANO_API_URL);
 }
 
 export function assertAddressNetwork(label: string, address: string, network: CardanoNetwork): void {

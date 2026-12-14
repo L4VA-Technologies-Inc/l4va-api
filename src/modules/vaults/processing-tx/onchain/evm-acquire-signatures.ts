@@ -47,6 +47,53 @@ export async function latestOutstandingAcquireDeadline(
   return row?.deadline ? Number(row.deadline) : null;
 }
 
+const NATIVE_ADDRESS = '0x0000000000000000000000000000000000000000';
+
+function toWei(value: unknown): bigint {
+  const raw = String(value ?? '0').trim();
+  if (/^\d+$/.test(raw)) return BigInt(raw);
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? BigInt(Math.floor(n)) : 0n;
+}
+
+/**
+ * ETH (wei) sent by the vault's acquire-expansion transactions created since `since`, for the
+ * given statuses. Before confirmation the ETH is read from `metadata.assets`; confirmation
+ * (TransactionsService.createAssets) replaces the metadata, so a confirmed acquire falls back to
+ * `amount`, which holds the same wei.
+ */
+export async function sumExpansionAcquireWei(
+  repo: Repository<Transaction>,
+  vaultId: string,
+  since: Date,
+  statuses: TransactionStatus[]
+): Promise<bigint> {
+  const rows = await repo
+    .createQueryBuilder('tx')
+    .select('tx.metadata', 'metadata')
+    .addSelect('tx.amount::text', 'amount')
+    .where('tx.vault_id = :vaultId', { vaultId })
+    .andWhere('tx.type = :type', { type: TransactionType.acquire })
+    .andWhere('tx.is_expansion = true')
+    .andWhere('tx.status IN (:...statuses)', { statuses })
+    .andWhere('tx.created_at >= :since', { since })
+    .getRawMany<{ metadata: any; amount: string | null }>();
+  let total = 0n;
+  for (const row of rows) {
+    const assets: any[] | null = Array.isArray(row.metadata?.assets) ? row.metadata.assets : null;
+    if (!assets) {
+      total += toWei(row.amount);
+      continue;
+    }
+    for (const a of assets) {
+      const isEth =
+        String(a?.type || '').toLowerCase() === 'eth' || String(a?.policyId || '').toLowerCase() === NATIVE_ADDRESS;
+      if (isEth) total += toWei(a.quantity);
+    }
+  }
+  return total;
+}
+
 /** Minimum ETH per acquire. Override with EVM_MIN_ACQUIRE_WEI; matches the UI's 0.001 ETH by default. */
 export function evmMinAcquireWei(): bigint {
   const raw = process.env.EVM_MIN_ACQUIRE_WEI?.trim();

@@ -6,6 +6,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { createLucidBlockfrostProvider, lucidNetworkFromCardanoEnv } from '@/common/cardano/blockfrost-lucid';
 import { StakingStatus, TokenStakingPosition } from '@/database/tokenStakingPosition.entity';
 import { Transaction } from '@/database/transaction.entity';
@@ -48,9 +49,7 @@ export class StakeReconciliationService {
     this.network = lucidNetworkFromCardanoEnv(this.isMainnet);
     this.blockfrostProjectId = this.configService.getOrThrow<string>('BLOCKFROST_API_KEY');
     this.contractAddress = this.configService.getOrThrow<string>('CONTRACT_ADDRESS');
-    this.blockfrost = new BlockFrostAPI({
-      projectId: this.blockfrostProjectId,
-    });
+    this.blockfrost = createBlockfrostApi(this.configService, this.blockfrostProjectId);
   }
 
   private async createLucid(): Promise<LucidEvolution> {

@@ -28,6 +28,7 @@ import { BuildTransactionParams, TransactionSubmitResponse } from './types/trans
 import { Redeemer } from './types/type';
 import { getPaymentKeyHashFromAddress, getUtxosExtract } from './utils/lib';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { Asset } from '@/database/asset.entity';
 import { Proposal } from '@/database/proposal.entity';
 import { Transaction } from '@/database/transaction.entity';
@@ -77,9 +78,7 @@ export class VaultContributionService {
     this.adminHash = this.configService.get<string>('ADMIN_KEY_HASH');
     this.adminSKey = this.configService.get<string>('ADMIN_S_KEY');
     this.isMainnet = this.configService.get<string>('CARDANO_NETWORK') === 'mainnet';
-    this.blockfrost = new BlockFrostAPI({
-      projectId: this.configService.get<string>('BLOCKFROST_API_KEY'),
-    });
+    this.blockfrost = createBlockfrostApi(this.configService);
   }
 
   async buildContributionTransaction(
@@ -189,7 +188,7 @@ export class VaultContributionService {
         // For NFT/Token contributions, collect all assets in one call
         const targetAssets = params.outputs[0].assets.map(asset => ({
           token: `${asset.policyId}${asset.assetName}`,
-          amount: asset.quantity,
+          amount: Number(asset.quantity),
         }));
 
         const { filteredUtxos, requiredInputs: tokenUtxos } = await getUtxosExtract(

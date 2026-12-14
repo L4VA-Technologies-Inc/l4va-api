@@ -11,6 +11,7 @@ import { Repository } from 'typeorm';
 import { CreateTreasuryWalletDto } from './dto/create-treasury-wallet.dto';
 import { TreasuryWalletInfoDto } from './dto/treasury-wallet-info.dto';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { Vault } from '@/database/vault.entity';
 import { VaultTreasuryWallet } from '@/database/vaultTreasuryWallet.entity';
 import { SystemSettingsService } from '@/modules/globals/system-settings/system-settings.service';
@@ -39,9 +40,7 @@ export class TreasuryWalletService {
   ) {
     this.isMainnet = this.configService.get<string>('CARDANO_NETWORK') === 'mainnet';
 
-    this.blockfrost = new BlockFrostAPI({
-      projectId: this.configService.get<string>('BLOCKFROST_API_KEY'),
-    });
+    this.blockfrost = createBlockfrostApi(this.configService);
   }
 
   /**

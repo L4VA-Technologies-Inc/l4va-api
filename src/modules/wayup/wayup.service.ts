@@ -22,6 +22,7 @@ import {
   WayUpTransactionInput,
 } from './wayup.types';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { Vault } from '@/database/vault.entity';
 import { TransactionsService } from '@/modules/vaults/processing-tx/offchain-tx/transactions.service';
 import { BlockchainService } from '@/modules/vaults/processing-tx/onchain/blockchain.service';
@@ -43,9 +44,7 @@ export class WayUpService {
     @InjectRepository(Vault)
     private readonly vaultRepository: Repository<Vault>
   ) {
-    this.blockfrost = new BlockFrostAPI({
-      projectId: this.configService.get<string>('BLOCKFROST_API_KEY'),
-    });
+    this.blockfrost = createBlockfrostApi(this.configService);
   }
 
   /**

@@ -5,7 +5,11 @@ import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import * as bodyParser from 'body-parser';
 
 import { AppModule } from './app.module';
+import { installCardanoApiFetchRetry } from './common/cardano/cardano-api-fetch-retry';
+import { RedactingLogger } from './common/services/redacting-logger.service';
 import { loadSecrets } from './load-gcp-secrets';
+
+installCardanoApiFetchRetry();
 
 const LOG_LEVELS: LogLevel[] = ['fatal', 'error', 'warn', 'log', 'debug', 'verbose'];
 
@@ -29,7 +33,7 @@ async function bootstrap(): Promise<void> {
   }
   const app = await NestFactory.create(AppModule, {
     bodyParser: false, // Disable default body parser so we can configure it manually
-    logger: resolveLogLevels(),
+    logger: new RedactingLogger('', { logLevels: resolveLogLevels() }),
   });
 
   // Configure CORS

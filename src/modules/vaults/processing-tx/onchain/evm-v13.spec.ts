@@ -3,6 +3,8 @@ import { toEventSelector, toFunctionSelector, type AbiEvent, type AbiFunction } 
 
 import { computeEvmAllocationRows, computeEvmLpCarveout } from './evm-allocation.formulas';
 import {
+  acquireExpansionCapacity,
+  acquireExpansionVtForWei,
   buildV13Economics,
   computeV13RaisePools,
   EvmLpMode,
@@ -244,5 +246,44 @@ describe('v13RootOpen', () => {
     expect(v13RootOpen({ rootActivatesAt: now + 3600n, rootCancelled: false, rootApproved: false })).toBe(false);
     expect(v13RootOpen({ rootActivatesAt: now + 3600n, rootCancelled: false, rootApproved: true })).toBe(true);
     expect(v13RootOpen({ rootActivatesAt: now - 1n, rootCancelled: true, rootApproved: true })).toBe(false);
+  });
+});
+
+describe('acquireExpansionCapacity', () => {
+  const E18 = 10n ** 18n;
+
+  it('returns the room, VT used and the ETH that still fits at the fixed price', () => {
+    // 1,000,000 VT of room at 1,000 VT/ETH, 400 ETH used -> 600,000 VT / 600 ETH left.
+    const r = acquireExpansionCapacity({
+      vtCap: 1_200_000n * E18,
+      fixedVtTotal: 200_000n * E18,
+      usedWei: 400n * E18,
+      vtPerEth: 1000,
+      vtDecimals: 18,
+    });
+    expect(r.roomVt).toBe(1_000_000n * E18);
+    expect(r.usedVt).toBe(400_000n * E18);
+    expect(r.leftVt).toBe(600_000n * E18);
+    expect(r.leftWei).toBe(600n * E18);
+  });
+
+  it('never lets the ETH left mint more than the VT left (rounded down)', () => {
+    const p = { vtCap: 250_000_123_456n, fixedVtTotal: 0n, usedWei: 0n, vtPerEth: 9634855.072464, vtDecimals: 6 };
+    const r = acquireExpansionCapacity(p);
+    expect(acquireExpansionVtForWei(r.leftWei, p.vtPerEth, p.vtDecimals) <= r.leftVt).toBe(true);
+  });
+
+  it('is zero when the cap is used up or the price is unknown', () => {
+    const full = acquireExpansionCapacity({ vtCap: 10n, fixedVtTotal: 20n, usedWei: E18, vtPerEth: 5, vtDecimals: 0 });
+    expect(full.leftVt).toBe(0n);
+    expect(full.leftWei).toBe(0n);
+    const market = acquireExpansionCapacity({
+      vtCap: 10n * E18,
+      fixedVtTotal: 0n,
+      usedWei: 0n,
+      vtPerEth: 0,
+      vtDecimals: 18,
+    });
+    expect(market.leftWei).toBe(0n);
   });
 });

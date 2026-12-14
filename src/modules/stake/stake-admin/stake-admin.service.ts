@@ -18,6 +18,7 @@ import {
   TopStakerRes,
 } from './dto/stake-analytics.res';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { buildStakeTokenRegistry, type TokenMeta } from '@/common/cardano/token-registry';
 import { StakingStatus, TokenStakingPosition, TokenType } from '@/database/tokenStakingPosition.entity';
 import { Transaction } from '@/database/transaction.entity';
@@ -41,9 +42,10 @@ export class StakeAdminService {
     this.apyByTokenType = buildStakingApyByTokenType(this.configService);
     this.tokenRegistry = buildStakeTokenRegistry(this.configService);
     this.adminAddress = this.configService.getOrThrow<string>('ADMIN_ADDRESS');
-    this.blockfrost = new BlockFrostAPI({
-      projectId: this.configService.getOrThrow<string>('BLOCKFROST_API_KEY'),
-    });
+    this.blockfrost = createBlockfrostApi(
+      this.configService,
+      this.configService.getOrThrow<string>('BLOCKFROST_API_KEY')
+    );
   }
 
   private getDecimalsForUnit(unit: string): number {

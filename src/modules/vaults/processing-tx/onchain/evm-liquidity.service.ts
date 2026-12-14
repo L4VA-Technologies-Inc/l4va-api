@@ -22,7 +22,7 @@ import {
   type EvmLpCarveoutRecord,
 } from './evm-lp.config';
 import { EvmLpMode, v13FromSaleRate, vaultIsV13, VAULT_V13_ABI } from './evm-v13';
-import { aggregateV4Positions } from './evm-v4-pool-view.math';
+import { aggregateV4Positions, uncollectedFees } from './evm-v4-pool-view.math';
 import { EvmV4PositionScanner, type V4Position } from './evm-v4-position-scanner.service';
 import { EvmCycleStatus, EvmVaultOnchainStatus, VAULT_ABI } from './vault.abi';
 
@@ -83,6 +83,30 @@ const V4_STATE_VIEW_ABI = [
     name: 'getLiquidity',
     inputs: [{ name: 'poolId', type: 'bytes32' }],
     outputs: [{ type: 'uint128' }],
+  },
+  {
+    type: 'function',
+    stateMutability: 'view',
+    name: 'getFeeGrowthInside',
+    inputs: [
+      { name: 'poolId', type: 'bytes32' },
+      { name: 'tickLower', type: 'int24' },
+      { name: 'tickUpper', type: 'int24' },
+    ],
+    outputs: [{ type: 'uint256' }, { type: 'uint256' }],
+  },
+  {
+    type: 'function',
+    stateMutability: 'view',
+    name: 'getPositionInfo',
+    inputs: [
+      { name: 'poolId', type: 'bytes32' },
+      { name: 'owner', type: 'address' },
+      { name: 'tickLower', type: 'int24' },
+      { name: 'tickUpper', type: 'int24' },
+      { name: 'salt', type: 'bytes32' },
+    ],
+    outputs: [{ type: 'uint128' }, { type: 'uint256' }, { type: 'uint256' }],
   },
 ] as const;
 
@@ -162,6 +186,13 @@ export interface EvmLpPositionView {
   valueNative: string;
   /** Share of the pool by value, 0..100. Voting/payouts count only `vt`. */
   sharePct: number | null;
+  /**
+   * Trading fees earned and not yet collected (since the last collect / liquidity change), decimal
+   * strings; null when they could not be read. `feesValueNative` values both sides at the pool price.
+   */
+  feesVt: string | null;
+  feesNative: string | null;
+  feesValueNative: string | null;
 }
 
 export interface EvmVaultLpView {
@@ -198,6 +229,13 @@ export interface EvmVaultLpView {
   positionCount?: number;
   /** v4: every live position, vault first, then by value. */
   positions?: EvmLpPositionView[];
+  /** v4: uncollected trading fees, valued in native (decimal strings); null if unreadable. */
+  vaultFeesVt?: string | null;
+  vaultFeesNative?: string | null;
+  vaultFeesValueNative?: string | null;
+  totalFeesValueNative?: string | null;
+  /** v4: LP fee in hundredths of a bip (3000 = 0.3%), from slot0. */
+  feeTier?: number;
   lastError: string | null;
 }
 
@@ -412,6 +450,26 @@ export class EvmLiquidityService {
       sqrtP > 0n ? (Number((2n ** 192n * 10n ** BigInt(decimals)) / (sqrtP * sqrtP)) / 1e18).toString() : null;
     const vaultLiquidity = positions.filter(p => ids.includes(p.tokenId)).reduce((s, p) => s + p.liquidity, 0n);
 
+    const fees = await this.readV4Fees(stateView, positionManager, poolId, totals.positions);
+    // VT → native at the pool price (vtIsCurrency0 = false: price = VT per native = sqrtP² / 2^192).
+    const vtToNative = (raw: bigint): bigint => (sqrtP === 0n ? 0n : (raw * 2n ** 192n) / (sqrtP * sqrtP));
+    const feeRows = totals.positions.map(p => {
+      const f = fees.get(p.tokenId);
+      return f ? { ...f, value: f.native + vtToNative(f.vt) } : null;
+    });
+    const sumFees = (pick: (i: number) => boolean, key: 'vt' | 'native' | 'value'): bigint | null => {
+      let s = 0n;
+      for (let i = 0; i < feeRows.length; i++) {
+        if (!pick(i)) continue;
+        const r = feeRows[i];
+        if (!r) return null;
+        s += r[key];
+      }
+      return s;
+    };
+    const isVaultRow = (i: number): boolean => totals.positions[i].isVault;
+    const fmt = (v: bigint | null, d: number): string | null => (v === null ? null : formatUnits(v, d));
+
     return {
       ...base,
       protocol: 'uniswap-v4',
@@ -430,7 +488,7 @@ export class EvmLiquidityService {
       vaultNative: formatUnits(totals.vaultNative, 18),
       activeLiquidity: activeLiquidity.toString(),
       positionCount: totals.positions.length,
-      positions: totals.positions.map(p => ({
+      positions: totals.positions.map((p, i) => ({
         tokenId: p.tokenId.toString(),
         owner: p.owner,
         isVault: p.isVault,
@@ -441,8 +499,71 @@ export class EvmLiquidityService {
         native: formatUnits(p.native, 18),
         valueNative: formatUnits(p.valueNative, 18),
         sharePct: p.sharePct,
+        feesVt: fmt(feeRows[i]?.vt ?? null, decimals),
+        feesNative: fmt(feeRows[i]?.native ?? null, 18),
+        feesValueNative: fmt(feeRows[i]?.value ?? null, 18),
       })),
+      vaultFeesVt: fmt(sumFees(isVaultRow, 'vt'), decimals),
+      vaultFeesNative: fmt(sumFees(isVaultRow, 'native'), 18),
+      vaultFeesValueNative: fmt(sumFees(isVaultRow, 'value'), 18),
+      totalFeesValueNative: fmt(
+        sumFees(() => true, 'value'),
+        18
+      ),
+      feeTier: Number(slot0[3]),
     };
+  }
+
+  /**
+   * Uncollected fees per position (raw VT / native), read in ONE Multicall3 round trip (two calls
+   * per position). PositionManager owns every position in the PoolManager with salt = bytes32(tokenId).
+   * A failed read leaves that position out of the map.
+   */
+  private async readV4Fees(
+    stateView: Address,
+    positionManager: Address,
+    poolId: Hex,
+    positions: { tokenId: bigint; tickLower: number; tickUpper: number }[]
+  ): Promise<Map<bigint, { vt: bigint; native: bigint }>> {
+    const out = new Map<bigint, { vt: bigint; native: bigint }>();
+    if (positions.length === 0) return out;
+    const contracts = positions.flatMap(p => [
+      {
+        address: stateView,
+        abi: V4_STATE_VIEW_ABI,
+        functionName: 'getFeeGrowthInside',
+        args: [poolId, p.tickLower, p.tickUpper],
+      },
+      {
+        address: stateView,
+        abi: V4_STATE_VIEW_ABI,
+        functionName: 'getPositionInfo',
+        args: [poolId, positionManager, p.tickLower, p.tickUpper, `0x${p.tokenId.toString(16).padStart(64, '0')}`],
+      },
+    ]);
+    let results: { status: 'success' | 'failure'; result?: unknown; error?: unknown }[];
+    try {
+      results = await this.contractReader.publicClient.multicall({ contracts, allowFailure: true });
+    } catch (error) {
+      this.logger.warn(`LP view: fee multicall for ${poolId} failed — ${error}`);
+      return out;
+    }
+    positions.forEach((p, i) => {
+      const inside = results[2 * i];
+      const info = results[2 * i + 1];
+      if (inside?.status !== 'success' || info?.status !== 'success') {
+        this.logger.warn(`LP view: fees of position ${p.tokenId} in ${poolId} unreadable`);
+        return;
+      }
+      const [g0, g1] = inside.result as readonly [bigint, bigint];
+      const [liquidity, last0, last1] = info.result as readonly [bigint, bigint, bigint];
+      // Pool key is (native, VT): currency0 = native, currency1 = VT.
+      out.set(p.tokenId, {
+        native: uncollectedFees(liquidity, g0, last0),
+        vt: uncollectedFees(liquidity, g1, last1),
+      });
+    });
+    return out;
   }
 
   /** Block the pool's positions are scanned from: the vault's seeding tx, cached per pool. */

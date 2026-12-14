@@ -213,16 +213,16 @@ export class VaultShortResponse {
     expose: { name: 'vaultArchetype' },
   })
   vaultArchetype: VaultArchetype;
+}
 
+export class VaultFullResponse extends VaultShortResponse {
   @ApiProperty({ description: 'Target basket of an index-weighted vault', required: false, nullable: true })
   @DtoRepresent({
     transform: false,
     expose: { name: 'indexConfig' },
   })
   indexConfig?: IndexConfig | null;
-}
 
-export class VaultFullResponse extends VaultShortResponse {
   @ApiProperty({ description: 'Type of the vault', enum: VaultType })
   @DtoRepresent({
     transform: false,
@@ -1069,7 +1069,41 @@ export class VaultFullResponse extends VaultShortResponse {
     transform: false,
     expose: { name: 'acquireExpansionPriceType' },
   })
-  acquireExpansionPriceType?: 'limit' | 'market';
+  acquireExpansionPriceType?: 'limit' | 'market' | 'nav';
+
+  @ApiProperty({
+    description:
+      'Robinhood index vaults: the recurring acquire expansion (active, paused or the last ended one); null if none',
+    required: false,
+    nullable: true,
+  })
+  @DtoRepresent({
+    transform: false,
+    expose: { name: 'expansionSchedule' },
+  })
+  expansionSchedule?: {
+    status: 'active' | 'paused' | 'finished' | 'cancelled';
+    intervalHours: number;
+    maxRounds: number | null;
+    roundsOpened: number;
+    nextRunAt: string | null;
+    /** Each round's window length, ms. */
+    roundDurationMs: number | null;
+    /** Each round's ETH maximum in wei; null = no maximum. */
+    roundMaxWei: string | null;
+    /** Why the next round has not opened yet, when it is due. */
+    waitingReason: string | null;
+  } | null;
+
+  @ApiProperty({
+    description: 'Shortest proposal voting window for this vault, ms (depends on holder count)',
+    required: false,
+  })
+  @DtoRepresent({
+    transform: false,
+    expose: { name: 'minVotingDurationMs' },
+  })
+  minVotingDurationMs?: number;
 
   @ApiProperty({ description: 'Acquire expansion fixed price: VT per 1 native unit (ETH/ADA)', required: false })
   @DtoRepresent({
@@ -1084,6 +1118,47 @@ export class VaultFullResponse extends VaultShortResponse {
     expose: { name: 'acquireExpansionMarketPrice' },
   })
   acquireExpansionMarketPrice?: number;
+
+  @ApiProperty({ description: 'V13: max share of the VT supply (bps) one expansion can mint', required: false })
+  @DtoRepresent({
+    transform: false,
+    expose: { name: 'evmMaxExpansionBps' },
+  })
+  evmMaxExpansionBps?: number;
+
+  @ApiProperty({ description: 'V13 locked vaults: VT a new expansion opened now could mint at most', required: false })
+  @DtoRepresent({
+    transform: false,
+    expose: { name: 'evmExpansionVtCapNow' },
+  })
+  evmExpansionVtCapNow?: number;
+
+  @ApiProperty({ description: 'V13 acquire expansion: VT this expansion can mint in total', required: false })
+  @DtoRepresent({
+    transform: false,
+    expose: { name: 'acquireExpansionVtCap' },
+  })
+  acquireExpansionVtCap?: number;
+
+  @ApiProperty({
+    description: 'V13 fixed-price acquire expansion: VT still mintable (ETH in progress counted)',
+    required: false,
+  })
+  @DtoRepresent({
+    transform: false,
+    expose: { name: 'acquireExpansionVtLeft' },
+  })
+  acquireExpansionVtLeft?: number;
+
+  @ApiProperty({
+    description: 'V13 fixed-price acquire expansion: ETH that still fits under the VT cap',
+    required: false,
+  })
+  @DtoRepresent({
+    transform: false,
+    expose: { name: 'acquireExpansionVtCapEthLeft' },
+  })
+  acquireExpansionVtCapEthLeft?: number;
 
   @ApiProperty({ description: 'Owner of the vault', type: () => User })
   @DtoRepresent({

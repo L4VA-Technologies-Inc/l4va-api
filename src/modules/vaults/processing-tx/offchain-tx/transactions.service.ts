@@ -12,6 +12,7 @@ import { In, IsNull, Not, Repository } from 'typeorm';
 
 import { TransactionsResponseDto, TransactionsResponseItemsDto } from './dto/transactions-response.dto';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { Asset } from '@/database/asset.entity';
 import { Proposal } from '@/database/proposal.entity';
 import { Transaction } from '@/database/transaction.entity';
@@ -48,9 +49,7 @@ export class TransactionsService {
     private readonly gcsService: GoogleCloudStorageService,
     private readonly eventEmitter: EventEmitter2
   ) {
-    this.blockfrost = new BlockFrostAPI({
-      projectId: this.configService.get<string>('BLOCKFROST_API_KEY'),
-    });
+    this.blockfrost = createBlockfrostApi(this.configService);
   }
 
   async createTransaction(data: {
@@ -697,6 +696,27 @@ export class TransactionsService {
     transaction.tx_index = txIndex.toString();
 
     return this.transactionRepository.save(transaction);
+  }
+
+  /**
+   * Atomic status flip by hash: updates only when the status differs and returns the row only to the
+   * caller that changed it, so concurrent confirmations (webhook + poller, several replicas) run the
+   * post-confirmation side effects once. Returns null when not found or already in that status.
+   */
+  async transitionStatusByHash(
+    txHash: string,
+    txIndex: number,
+    status: TransactionStatus
+  ): Promise<Transaction | null> {
+    const result = await this.transactionRepository
+      .createQueryBuilder()
+      .update(Transaction)
+      .set({ status, tx_index: txIndex.toString() })
+      .where('tx_hash = :txHash', { txHash })
+      .andWhere('status <> :status', { status })
+      .execute();
+    if (!result.affected) return null;
+    return this.transactionRepository.findOne({ where: { tx_hash: txHash } });
   }
 
   /**

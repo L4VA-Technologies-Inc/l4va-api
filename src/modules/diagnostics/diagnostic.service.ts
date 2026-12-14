@@ -9,6 +9,7 @@ import { BlockchainService } from '../vaults/processing-tx/onchain/blockchain.se
 import { Datum1 } from '../vaults/processing-tx/onchain/types/type';
 import { getAddressFromHash, getUtxosExtract, getVaultUtxo } from '../vaults/processing-tx/onchain/utils/lib';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { Asset } from '@/database/asset.entity';
 import { AssetsWhitelistEntity } from '@/database/assetsWhitelist.entity';
 import { Claim } from '@/database/claim.entity';
@@ -52,9 +53,7 @@ export class DiagnosticService {
     this.adminAddress = this.configService.get<string>('ADMIN_ADDRESS');
     this.networkId = Number(this.configService.get<string>('NETWORK_ID')) || 0;
 
-    this.blockfrost = new BlockFrostAPI({
-      projectId: this.configService.get<string>('BLOCKFROST_API_KEY'),
-    });
+    this.blockfrost = createBlockfrostApi(this.configService);
 
     this.scPolicyId = this.configService.get<string>('SC_POLICY_ID');
   }

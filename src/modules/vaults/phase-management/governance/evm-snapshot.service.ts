@@ -466,24 +466,26 @@ export class EvmSnapshotService {
         `[EVM Snapshot] Vault ${vaultId}: incremental replay from block ${fromBlock.toString()} (latest=${latestBlock.toString()})`
       );
     } else {
+      // The VT is deployed in the vault's createVault tx: its receipt is exact and costs one call.
+      // The bytecode bisection is only a fallback — RPCs without historical state may answer
+      // getCode at an old block with today's code, which drags it down to the factory deploy block.
+      const creationBlock = await this.vaultCreationBlock(vaultId);
       try {
-        fromBlock = await this.findContractDeploymentBlock(vaultId, vtAddress, latestBlock);
+        fromBlock = creationBlock ?? (await this.findContractDeploymentBlock(vaultId, vtAddress, latestBlock));
       } catch (error) {
         if (this.isMissingTrieNodeError(error)) {
-          // Non-archive RPCs may fail historical eth_getCode lookups. The VT is
-          // created in the vault's createVault tx, whose receipt any RPC serves;
-          // replaying from the factory deploy block instead blows the chunk limit.
-          const creationBlock = await this.vaultCreationBlock(vaultId);
-          fromBlock = creationBlock ?? (await this.factoryDeployBlock(vaultId));
+          // No createVault tx on record and the RPC has no historical state: the factory
+          // deploy block is the only safe lower bound left (may exceed the chunk limit).
+          fromBlock = await this.factoryDeployBlock(vaultId);
           this.logger.warn(
-            `[EVM Snapshot] Vault ${vaultId}: deployment block lookup failed on non-archive RPC; falling back to replay from ${creationBlock !== null ? 'createVault' : 'factory deploy'} block ${fromBlock.toString()}`
+            `[EVM Snapshot] Vault ${vaultId}: deployment block lookup failed on non-archive RPC; falling back to replay from factory deploy block ${fromBlock.toString()}`
           );
         } else {
           throw error;
         }
       }
       this.logger.debug(
-        `[EVM Snapshot] Vault ${vaultId}: full replay from deployment block ${fromBlock.toString()} (latest=${latestBlock.toString()})`
+        `[EVM Snapshot] Vault ${vaultId}: full replay from ${creationBlock !== null ? 'createVault' : 'deployment'} block ${fromBlock.toString()} (latest=${latestBlock.toString()})`
       );
     }
 

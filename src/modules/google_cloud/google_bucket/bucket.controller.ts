@@ -24,6 +24,7 @@ import { AuthGuard } from '../../auth/auth.guard';
 import { GoogleCloudStorageService } from './bucket.service';
 import { UploadImageDto } from './dto/bucket.dto';
 
+import { ipfsGatewayUrl } from '@/common/cardano/ipfs-gateway';
 import { FileEntity } from '@/database/file.entity';
 import { ApiDoc } from '@/decorators/api-doc.decorator';
 
@@ -102,14 +103,14 @@ export class GoogleCloudStorageController {
 
       stream.on('error', () => {
         if (!res.headersSent) {
-          res.redirect(`https://ipfs.blockfrost.dev/ipfs/${cleanId}`);
+          res.redirect(ipfsGatewayUrl(cleanId));
         }
       });
 
       stream.pipe(res);
     } catch (error) {
       if (!res.headersSent) {
-        res.redirect(`https://ipfs.blockfrost.dev/ipfs/${cleanId}`);
+        res.redirect(ipfsGatewayUrl(cleanId));
       }
     }
   }

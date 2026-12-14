@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { aggregateV4Positions } from './evm-v4-pool-view.math';
+import { aggregateV4Positions, uncollectedFees } from './evm-v4-pool-view.math';
 import type { V4Position } from './evm-v4-position-scanner.service';
 
 import { sqrtPriceAtTick } from '@/modules/vaults/phase-management/governance/evm-lp-voting.math';
@@ -74,5 +74,18 @@ describe('aggregateV4Positions', () => {
     const t = run([{ ...otherPos, liquidity: 0n }]);
     expect(t.positions).toHaveLength(0);
     expect(t.vaultSharePct).toBeNull();
+  });
+});
+
+describe('uncollectedFees', () => {
+  const Q128 = 2n ** 128n;
+  it('is growth delta × liquidity / 2^128', () => {
+    expect(uncollectedFees(1000n, 5n * Q128, 2n * Q128)).toBe(3000n);
+  });
+  it('handles uint256 wraparound', () => {
+    expect(uncollectedFees(10n, Q128, 2n ** 256n - Q128)).toBe(20n);
+  });
+  it('is zero when nothing accrued', () => {
+    expect(uncollectedFees(10n, Q128, Q128)).toBe(0n);
   });
 });

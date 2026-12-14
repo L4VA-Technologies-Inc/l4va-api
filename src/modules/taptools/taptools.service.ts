@@ -20,6 +20,8 @@ import { PaginatedWalletSummaryDto, WalletOverviewDto } from './dto/wallet-summa
 import { TapToolsTokenPoolDto } from './interfaces/taptools.interface';
 import { TapToolsClient } from './taptools.client';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
+import { ipfsGatewayBase } from '@/common/cardano/ipfs-gateway';
 import { buildEvmTransport, robinhoodChain } from '@/common/evm/evm-transport';
 import {
   fetchJsonWithRetry,
@@ -208,9 +210,7 @@ export class TaptoolsService {
     this.isMainnet = this.configService.get<string>('CARDANO_NETWORK') === 'mainnet';
     this.priceDeviationProtectionEnabled = this.getDeviationProtectionEnabled();
 
-    this.blockfrost = new BlockFrostAPI({
-      projectId: this.configService.get<string>('BLOCKFROST_API_KEY'),
-    });
+    this.blockfrost = createBlockfrostApi(this.configService);
   }
 
   private getDeviationThresholdPercentByClass(isNFT: boolean): number {
@@ -3823,7 +3823,7 @@ export class TaptoolsService {
       let normalizedImage = normalizeAssetImageSource(rawImage) || '';
 
       if (/^ipfs:\/\//i.test(normalizedImage)) {
-        normalizedImage = normalizedImage.replace(/^ipfs:\/\//i, 'https://ipfs.blockfrost.dev/ipfs/');
+        normalizedImage = normalizedImage.replace(/^ipfs:\/\//i, ipfsGatewayBase());
       }
 
       const assetData: AssetValueDto = {

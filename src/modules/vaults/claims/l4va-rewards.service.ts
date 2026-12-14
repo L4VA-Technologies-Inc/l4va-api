@@ -10,6 +10,7 @@ import { TransactionsService } from '../processing-tx/offchain-tx/transactions.s
 
 import { ClaimsService } from './claims.service';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { Claim } from '@/database/claim.entity';
 import { Snapshot } from '@/database/snapshot.entity';
 import { Transaction } from '@/database/transaction.entity';
@@ -94,9 +95,7 @@ export class L4vaRewardsService {
 
     // General Config
     this.isMainnet = this.configService.get<string>('CARDANO_NETWORK') === 'mainnet';
-    this.blockfrost = new BlockFrostAPI({
-      projectId: this.configService.get<string>('BLOCKFROST_API_KEY'),
-    });
+    this.blockfrost = createBlockfrostApi(this.configService);
   }
 
   /**

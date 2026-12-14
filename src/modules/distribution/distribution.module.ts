@@ -16,6 +16,7 @@ import { AcquireOnlyDistributionOrchestrator } from './orchestrators/acquire-onl
 import { AcquirerDistributionOrchestrator } from './orchestrators/acquirer-distribution.orchestrator';
 import { ContributorDistributionOrchestrator } from './orchestrators/contributor-distribution.orchestrator';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { Asset } from '@/database/asset.entity';
 import { Claim } from '@/database/claim.entity';
 import { Transaction } from '@/database/transaction.entity';
@@ -55,9 +56,7 @@ import { VyfiModule } from '@/modules/vyfi/vyfi.module';
     {
       provide: BlockFrostAPI,
       useFactory: (configService: ConfigService) => {
-        return new BlockFrostAPI({
-          projectId: configService.get<string>('BLOCKFROST_API_KEY'),
-        });
+        return createBlockfrostApi(configService);
       },
       inject: [ConfigService],
     },

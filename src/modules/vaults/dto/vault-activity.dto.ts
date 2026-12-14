@@ -88,7 +88,7 @@ export interface ExpansionPhaseInfo {
   stage: 'started' | 'closed';
   /** Closed only. `cancelled`: the EVM cycle was cancelled and contributions refunded. */
   outcome?: ExpansionOutcome;
-  /** Closed only, when recorded: duration_expired | asset_max_reached | max_ada_reached. */
+  /** Closed only, when recorded: duration_expired | asset_max_reached | max_ada_reached | cancelled_by_proposal. */
   reason?: string | null;
   /** Cancelled only: why the cycle was cancelled, when known. */
   reasonMessage?: string | null;

@@ -1,12 +1,28 @@
 import { randomBytes } from 'crypto';
 
-import { BadRequestException, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { instanceToPlain, plainToInstance } from 'class-transformer';
 import * as csv from 'csv-parse';
-import { Brackets, In, Not, Repository } from 'typeorm';
-import { keccak256, encodePacked, formatEther, parseEther, createPublicClient, parseAbi, type Address } from 'viem';
+import { Brackets, FindOperator, In, Not, Raw, Repository } from 'typeorm';
+import {
+  keccak256,
+  encodePacked,
+  formatEther,
+  formatUnits,
+  parseEther,
+  createPublicClient,
+  parseAbi,
+  type Address,
+} from 'viem';
 
 import { DexHunterService } from '../dexhunter/dexhunter.service';
 import { GoogleCloudStorageService } from '../google_cloud/google_bucket/bucket.service';
@@ -46,13 +62,25 @@ import { TerminationStatus } from './phase-management/governance/termination.ser
 import { TransactionsService } from './processing-tx/offchain-tx/transactions.service';
 import { BlockchainWebhookService } from './processing-tx/onchain/blockchain-webhook.service';
 import { BlockchainService } from './processing-tx/onchain/blockchain.service';
+import {
+  sumExpansionAcquireWei,
+  sumOutstandingAcquireSignatures,
+} from './processing-tx/onchain/evm-acquire-signatures';
 import { EvmContractReader } from './processing-tx/onchain/evm-contract-reader.service';
 import { EvmContributionBackfillService } from './processing-tx/onchain/evm-contribution-backfill.service';
 import { EvmCycleCloseService } from './processing-tx/onchain/evm-cycle-close.service';
 import { EvmLpCarveoutRecord } from './processing-tx/onchain/evm-lp.config';
 import { buildOperationId } from './processing-tx/onchain/evm-position.service';
 import { basketAssetCapFor, findEvmProtocolVersionByFactory } from './processing-tx/onchain/evm-protocol-versions';
-import { readV13RootStatus, vaultIsV13, type V13RootStatus } from './processing-tx/onchain/evm-v13';
+import {
+  acquireExpansionCapacity,
+  readV13ExpansionVtCapNow,
+  readV13RootStatus,
+  toV13CycleView,
+  VAULT_V13_ABI,
+  vaultIsV13,
+  type V13RootStatus,
+} from './processing-tx/onchain/evm-v13';
 import { EvmVaultSignerService } from './processing-tx/onchain/evm-vault-signer.service';
 import { ProtocolFeeType } from './processing-tx/onchain/protocol-fee-config.abi';
 import { valuation_sc_type, vault_sc_privacy } from './processing-tx/onchain/types/vault-sc-type';
@@ -81,6 +109,7 @@ import { TagEntity } from '@/database/tag.entity';
 import { TokenVerification, VerificationPlatform } from '@/database/token-verification.entity';
 import { Transaction } from '@/database/transaction.entity';
 import { User } from '@/database/user.entity';
+import { ExpansionScheduleStatus, VaultExpansionSchedule } from '@/database/vault-expansion-schedule.entity';
 import { Vault } from '@/database/vault.entity';
 import { transformToSnakeCase } from '@/helpers';
 import {
@@ -109,6 +138,10 @@ import {
   SmartContractVaultStatus,
   ChainType,
 } from '@/types/vault.types';
+
+/** Case-insensitive match for whitelist wallet addresses: EVM addresses arrive checksummed or lowercase. */
+const sameAddress = (address: string): FindOperator<string> =>
+  Raw(alias => `LOWER(${alias}) = LOWER(:address)`, { address });
 
 /**
  * VaultsService
@@ -1262,6 +1295,37 @@ export class VaultsService {
    * @param userId - (Optional) User ID for access control
    * @returns Full vault response
    */
+  /**
+   * A private vault is shown only to a signed-in user who is part of it: the owner, a wallet on
+   * its contributor or acquirer whitelist, or a holder (contributed assets, VT or LP in a snapshot).
+   */
+  private async assertPrivateVaultAccess(vault: Vault, userId?: string): Promise<void> {
+    if (vault.privacy !== VaultPrivacy.private) return;
+    if (!userId) throw new UnauthorizedException('Sign in to view this private vault');
+
+    const ownerId = typeof vault.owner === 'string' ? vault.owner : vault.owner?.id;
+    if (ownerId === userId) return;
+
+    const user = await this.usersRepository.findOne({ where: { id: userId }, select: ['id', 'address'] });
+    if (user?.address) {
+      const where = { vault: { id: vault.id }, wallet_address: sameAddress(user.address) };
+      const [isContributor, isAcquirer] = await Promise.all([
+        this.contributorWhitelistRepository.exists({ where }),
+        this.acquirerWhitelistRepository.exists({ where }),
+      ]);
+      if (isContributor || isAcquirer) return;
+    }
+
+    const isMember = await this.vaultsRepository
+      .createQueryBuilder('vault')
+      .where('vault.id = :vaultId', { vaultId: vault.id })
+      .andWhere(userVaultMembership(userId, user?.address))
+      .getExists();
+    if (isMember) return;
+
+    throw new ForbiddenException('This vault is private');
+  }
+
   async getVaultById(vaultId: string, userId?: string): Promise<VaultFullResponse> {
     const vault = await this.vaultsRepository.findOne({
       where: { id: vaultId, deleted: false, vault_status: Not(VaultStatus.draft) },
@@ -1281,6 +1345,8 @@ export class VaultsService {
     if (!vault) {
       throw new BadRequestException('Vault not found');
     }
+
+    await this.assertPrivateVaultAccess(vault, userId);
 
     // Load only necessary fields from whitelists
     const [assetsWhitelist, acquirerWhitelist] = await Promise.all([
@@ -1402,9 +1468,10 @@ export class VaultsService {
 
     // Acquire expansion data
     let acquireExpansionCurrentAdaLovelace: number | undefined;
+    let acquireExpansionRaisedWei: bigint | undefined;
     let acquireExpansionMaxAdaLovelace: number | undefined;
     let acquireExpansionNoMax: boolean | undefined;
-    let acquireExpansionPriceType: 'limit' | 'market' | undefined;
+    let acquireExpansionPriceType: 'limit' | 'market' | 'nav' | undefined;
     let acquireExpansionLimitPrice: number | undefined;
     let acquireExpansionMarketPrice: number | undefined;
 
@@ -1530,12 +1597,25 @@ export class VaultsService {
         const config = acquireExpansionProposal.metadata.acquireExpansion;
         acquireExpansionNoMax = config.noMax;
         acquireExpansionMaxAdaLovelace = config.maxAda;
-        acquireExpansionCurrentAdaLovelace = config.currentAdaRaised || 0;
+        // EVM: `currentAdaRaised` is only kept up to date for Cardano, so sum the ETH actually raised.
+        acquireExpansionCurrentAdaLovelace =
+          vault.chain_type === ChainType.robinhood ? undefined : config.currentAdaRaised || 0;
+        if (vault.chain_type === ChainType.robinhood) {
+          acquireExpansionRaisedWei = await this.confirmedEthRaisedInExpansion(vault);
+        }
         acquireExpansionPriceType = config.priceType;
         acquireExpansionLimitPrice = config.limitPrice;
         acquireExpansionMarketPrice = config.marketPriceSnapshot;
       }
     }
+
+    const expansionSchedule =
+      vault.chain_type === ChainType.robinhood ? await this.expansionScheduleView(vault.id) : null;
+
+    const expansionVtCap = await this.expansionVtCapView(
+      vault,
+      acquireExpansionPriceType === 'limit' ? Number(acquireExpansionLimitPrice) || 0 : 0
+    );
 
     const rawStats = await this.transactionRepository
       .createQueryBuilder('transaction')
@@ -1566,6 +1646,7 @@ export class VaultsService {
     });
 
     const tokenHolders = countSnapshotRecipients(latestSnapshot);
+    const minVotingDurationMs = this.systemSettingsService.minVotingDurationFor(tokenHolders);
 
     const [adaPrice, ethPrice] = await Promise.all([this.priceService.getAdaPrice(), this.priceService.getEthPrice()]);
     const totalAcquiredAda = Number(vault.total_acquired_value_ada ?? 0);
@@ -1719,12 +1800,16 @@ export class VaultsService {
         acquireExpansionCurrentAdaLovelace,
         acquireExpansionMaxAdaLovelace,
         adaPrice,
-        ethPrice
+        ethPrice,
+        acquireExpansionRaisedWei
       ),
       acquireExpansionNoMax,
       acquireExpansionPriceType,
       acquireExpansionLimitPrice,
       acquireExpansionMarketPrice,
+      expansionSchedule,
+      ...expansionVtCap,
+      minVotingDurationMs,
       // Protocol fees
       // Per-asset rate: total fee = assetCount × protocolFeePerAssetLovelace
       protocolFeePerAssetLovelace: this.systemSettingsService.protocolFeePerAsset,
@@ -1779,13 +1864,13 @@ export class VaultsService {
       if (user) {
         if (!semiPrivateContribOpen) {
           isWhitelistedContributor = await this.contributorWhitelistRepository.exists({
-            where: { vault: { id: vaultId }, wallet_address: user.address },
+            where: { vault: { id: vaultId }, wallet_address: sameAddress(user.address) },
           });
         }
 
         if (!semiPrivateAcquireOpen) {
           isWhitelistedAcquirer = await this.acquirerWhitelistRepository.exists({
-            where: { vault: { id: vaultId }, wallet_address: user.address },
+            where: { vault: { id: vaultId }, wallet_address: sameAddress(user.address) },
           });
         }
       }
@@ -2053,7 +2138,7 @@ export class VaultsService {
                   AND vault.vault_status IN (:...contribStatuses)
                   AND (
                     NOT EXISTS (SELECT 1 FROM contributor_whitelist cw2 WHERE cw2.vault_id = vault.id)
-                    OR EXISTS (SELECT 1 FROM contributor_whitelist cw3 WHERE cw3.vault_id = vault.id AND cw3.wallet_address = :userWalletAddress)
+                    OR EXISTS (SELECT 1 FROM contributor_whitelist cw3 WHERE cw3.vault_id = vault.id AND LOWER(cw3.wallet_address) = LOWER(:userWalletAddress))
                   ))`,
                 {
                   semiPrivate: VaultPrivacy.semiPrivate,
@@ -2067,7 +2152,7 @@ export class VaultsService {
                   AND vault.vault_status IN (:...acquireStatuses)
                   AND (
                     NOT EXISTS (SELECT 1 FROM acquirer_whitelist aw2 WHERE aw2.vault_id = vault.id)
-                    OR EXISTS (SELECT 1 FROM acquirer_whitelist aw3 WHERE aw3.vault_id = vault.id AND aw3.wallet_address = :userWalletAddress)
+                    OR EXISTS (SELECT 1 FROM acquirer_whitelist aw3 WHERE aw3.vault_id = vault.id AND LOWER(aw3.wallet_address) = LOWER(:userWalletAddress))
                   ))`,
                 {
                   semiPrivate: VaultPrivacy.semiPrivate,
@@ -2084,11 +2169,11 @@ export class VaultsService {
               )
               // private vaults: user must be in contributor or acquirer whitelist
               .orWhere(
-                '(vault.privacy != :publicPrivacy AND vault.privacy != :semiPrivate AND EXISTS (SELECT 1 FROM contributor_whitelist cw WHERE cw.vault_id = vault.id AND cw.wallet_address = :userWalletAddress))',
+                '(vault.privacy != :publicPrivacy AND vault.privacy != :semiPrivate AND EXISTS (SELECT 1 FROM contributor_whitelist cw WHERE cw.vault_id = vault.id AND LOWER(cw.wallet_address) = LOWER(:userWalletAddress)))',
                 { publicPrivacy: VaultPrivacy.public, semiPrivate: VaultPrivacy.semiPrivate, userWalletAddress }
               )
               .orWhere(
-                '(vault.privacy != :publicPrivacy AND vault.privacy != :semiPrivate AND EXISTS (SELECT 1 FROM acquirer_whitelist aw WHERE aw.vault_id = vault.id AND aw.wallet_address = :userWalletAddress))',
+                '(vault.privacy != :publicPrivacy AND vault.privacy != :semiPrivate AND EXISTS (SELECT 1 FROM acquirer_whitelist aw WHERE aw.vault_id = vault.id AND LOWER(aw.wallet_address) = LOWER(:userWalletAddress)))',
                 { publicPrivacy: VaultPrivacy.public, semiPrivate: VaultPrivacy.semiPrivate, userWalletAddress }
               );
           })
@@ -3339,12 +3424,115 @@ export class VaultsService {
    * Cardano in lovelace; EVM raised = wei × 1e6 and max = ETH × 1e6 (the proposal form's scale).
    * On EVM the ETH values are the real amounts, so USD uses the ETH price and ADA is derived.
    */
+  /** The vault's recurring expansion for the vault page: the running one, else the last one. */
+  private async expansionScheduleView(vaultId: string): Promise<VaultFullResponse['expansionSchedule']> {
+    const schedule = await this.proposalRepository.manager.getRepository(VaultExpansionSchedule).findOne({
+      where: { vaultId },
+      order: { createdAt: 'DESC' },
+    });
+    if (!schedule) return null;
+    const proposal = await this.proposalRepository.findOne({ where: { id: schedule.proposalId } });
+    const cfg = proposal?.metadata?.acquireExpansion;
+    const due = !!schedule.nextRunAt && schedule.nextRunAt.getTime() <= Date.now();
+    return {
+      status: schedule.status,
+      intervalHours: schedule.intervalHours,
+      maxRounds: schedule.maxRounds,
+      roundsOpened: schedule.roundsOpened,
+      nextRunAt: schedule.nextRunAt ? schedule.nextRunAt.toISOString() : null,
+      roundDurationMs: cfg?.duration ?? null,
+      // The form stores the ETH maximum × 1e6 (the lovelace scale), so × 1e12 gives wei.
+      roundMaxWei:
+        cfg && !cfg.noMax && cfg.maxAda ? (BigInt(Math.round(Number(cfg.maxAda))) * 10n ** 12n).toString() : null,
+      // Internal errors stay in the DB and logs; the page only learns that the round is waiting.
+      waitingReason:
+        due && schedule.status === ExpansionScheduleStatus.active
+          ? 'The next round opens as soon as the previous one has closed and the vault is ready.'
+          : null,
+    };
+  }
+
+  /**
+   * V13 limits how many VT one expansion can mint (`maxExpansionBps` of supply + owed VT). The
+   * acquire form and the proposal form show it, so users see this limit before the API refuses ETH.
+   * - Locked / expansion vaults: the cap a new expansion would get (for the proposal form).
+   * - Acquire expansion: the open cycle's cap, the VT already taken (ETH on-chain plus ETH held by
+   *   contributions in progress) and, at a fixed price, the ETH that still fits. Same numbers as
+   *   the contribution check in EvmVaultContributionService.
+   * Empty when the vault is not V13 or a read fails: the server-side check still applies.
+   */
+  private async expansionVtCapView(
+    vault: Vault,
+    fixedVtPerEth: number
+  ): Promise<{
+    evmMaxExpansionBps?: number;
+    evmExpansionVtCapNow?: number;
+    acquireExpansionVtCap?: number;
+    acquireExpansionVtLeft?: number;
+    acquireExpansionVtCapEthLeft?: number;
+  }> {
+    if (vault.chain_type !== ChainType.robinhood || !vault.contract_address || !vaultIsV13(vault)) return {};
+    const client = this.evmContractReader.publicClient;
+    const address = vault.contract_address as Address;
+    const vtDecimals = Number(vault.ft_token_decimals ?? 18);
+    const toVt = (raw: bigint) => Number(formatUnits(raw, vtDecimals));
+    try {
+      if (vault.vault_status === VaultStatus.locked || vault.vault_status === VaultStatus.expansion) {
+        const { capVt, maxExpansionBps } = await readV13ExpansionVtCapNow(client, address);
+        return { evmMaxExpansionBps: maxExpansionBps, evmExpansionVtCapNow: toVt(capVt) };
+      }
+      if (vault.vault_status !== VaultStatus.acquire_expansion) return {};
+
+      const cycleId = await this.evmContractReader.currentCycleId(address);
+      const [cycle, rawV13, reservedWei, { maxExpansionBps }] = await Promise.all([
+        this.evmContractReader.getCycle(address, cycleId),
+        client.readContract({ address, abi: VAULT_V13_ABI, functionName: 'cycleV13', args: [cycleId] }),
+        sumOutstandingAcquireSignatures(this.transactionRepository, vault.id),
+        readV13ExpansionVtCapNow(client, address),
+      ]);
+      const view = toV13CycleView(rawV13 as readonly unknown[]);
+      const cap = acquireExpansionCapacity({
+        vtCap: view.vtCap,
+        fixedVtTotal: view.fixedVtTotal,
+        usedWei: cycle.nativeCollected + reservedWei,
+        vtPerEth: fixedVtPerEth,
+        vtDecimals,
+      });
+      return {
+        evmMaxExpansionBps: maxExpansionBps,
+        acquireExpansionVtCap: toVt(cap.roomVt),
+        // Market / NAV prices are set at close, so the VT taken and the ETH left are not known yet.
+        ...(fixedVtPerEth > 0
+          ? {
+              acquireExpansionVtLeft: toVt(cap.leftVt),
+              acquireExpansionVtCapEthLeft: Number(formatEther(cap.leftWei)),
+            }
+          : {}),
+      };
+    } catch (error) {
+      this.logger.warn(`Expansion VT cap read failed for vault ${vault.id}: ${(error as Error).message}`);
+      return {};
+    }
+  }
+
+  /**
+   * ETH raised by the current Robinhood acquire expansion: confirmed acquires only (pending,
+   * failed or abandoned ones are not "raised"), created since the expansion opened.
+   */
+  private async confirmedEthRaisedInExpansion(vault: Vault): Promise<bigint> {
+    if (!vault.expansion_phase_start) return 0n;
+    return sumExpansionAcquireWei(this.transactionRepository, vault.id, vault.expansion_phase_start, [
+      TransactionStatus.confirmed,
+    ]);
+  }
+
   private acquireExpansionAmounts(
     isEvm: boolean,
     currentScaled: number | undefined,
     maxScaled: number | undefined,
     adaPrice: number,
-    ethPrice: number
+    ethPrice: number,
+    raisedWei?: bigint
   ): {
     acquireExpansionCurrentAdaLovelace?: number;
     acquireExpansionCurrentAda?: number;
@@ -3365,7 +3553,7 @@ export class VaultsService {
         acquireExpansionMaxUsd: maxScaled ? (maxScaled / 1_000_000) * adaPrice : undefined,
       };
     }
-    const currentEth = currentScaled ? Number(currentScaled) / 1e24 : undefined;
+    const currentEth = raisedWei !== undefined ? Number(formatEther(raisedWei)) : undefined;
     const maxEth = maxScaled ? maxScaled / 1_000_000 : undefined;
     const toAda = (eth: number | undefined) =>
       eth !== undefined && adaPrice > 0 ? (eth * ethPrice) / adaPrice : undefined;

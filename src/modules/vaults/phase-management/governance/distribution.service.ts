@@ -14,6 +14,7 @@ import {
   DistributionRecipient,
 } from './dto/distribution.dto';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { Claim } from '@/database/claim.entity';
 import { Proposal } from '@/database/proposal.entity';
 import { Snapshot } from '@/database/snapshot.entity';
@@ -74,9 +75,7 @@ export class DistributionService {
   ) {
     this.isMainnet = this.configService.get<string>('CARDANO_NETWORK') === 'mainnet';
 
-    this.blockfrost = new BlockFrostAPI({
-      projectId: this.configService.get<string>('BLOCKFROST_API_KEY'),
-    });
+    this.blockfrost = createBlockfrostApi(this.configService);
   }
 
   /**

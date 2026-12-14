@@ -17,6 +17,7 @@ import {
   validateSplit,
 } from './cardano-buyback.planner';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { createLucidBlockfrostProvider, lucidNetworkFromCardanoEnv } from '@/common/cardano/blockfrost-lucid';
 import { getBurnWallet } from '@/common/cardano/burn-wallet';
 import { L4VA_BURN_REDEEMER, findL4vaPolicy } from '@/common/cardano/l4va-token-policy';
@@ -121,7 +122,7 @@ export class CardanoBuybackService {
 
     this.isMainnet = get('CARDANO_NETWORK') === 'mainnet';
     this.blockfrostProjectId = get('BLOCKFROST_API_KEY');
-    this.blockfrost = new BlockFrostAPI({ projectId: this.blockfrostProjectId });
+    this.blockfrost = createBlockfrostApi(this.configService, this.blockfrostProjectId);
 
     try {
       this.loadConfig(get, big);

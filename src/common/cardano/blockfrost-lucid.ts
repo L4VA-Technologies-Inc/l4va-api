@@ -1,12 +1,14 @@
 import type { Network } from '@lucid-evolution/core-types';
 import { Blockfrost } from '@lucid-evolution/lucid';
 
+import { cardanoApiBaseUrl } from './blockfrost-api';
+
 /**
- * Blockfrost HTTPS root for Lucid’s provider (`/api/v0`).
- * Same pattern as Lucid + Blockfrost usage in VyFi and governance-refund services.
+ * Blockfrost-compatible HTTPS root for Lucid's provider (`/api/v0`).
+ * `CARDANO_API_URL` overrides it (e.g. Demeter's Blockfrost port); unset = hosted Blockfrost.
  */
 export function blockfrostCardanoApiV0BaseUrl(network: Network): string {
-  return `https://cardano-${network.toLowerCase()}.blockfrost.io/api/v0`;
+  return cardanoApiBaseUrl(network, process.env.CARDANO_API_URL);
 }
 
 export function createLucidBlockfrostProvider(projectId: string, network: Network): Blockfrost {

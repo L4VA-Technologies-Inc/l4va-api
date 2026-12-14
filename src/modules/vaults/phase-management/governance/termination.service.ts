@@ -19,6 +19,7 @@ import { VaultManagingService } from '../../processing-tx/onchain/vault-managing
 import { TreasuryWalletService } from '../../treasure/treasure-wallet.service';
 import { TreasuryExtractionService } from '../../treasure/treasury-extraction.service';
 
+import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { getBurnWallet } from '@/common/cardano/burn-wallet';
 import { Asset } from '@/database/asset.entity';
 import { Claim } from '@/database/claim.entity';
@@ -129,9 +130,7 @@ export class TerminationService {
     this.adminSKey = this.configService.get<string>('ADMIN_S_KEY');
     this.adminHash = this.configService.get<string>('ADMIN_KEY_HASH');
 
-    this.blockfrost = new BlockFrostAPI({
-      projectId: this.configService.get<string>('BLOCKFROST_API_KEY'),
-    });
+    this.blockfrost = createBlockfrostApi(this.configService);
 
     // Cache claim creation attempts for 5 minutes to prevent duplicates
     this.claimCreationCache = new NodeCache({

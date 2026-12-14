@@ -26,6 +26,16 @@ export class SupportController {
   }
 
   @ApiDoc({
+    summary: 'Unread support replies',
+    description: 'Number of team replies the user has not seen yet. Opening the chat marks them read.',
+    status: 200,
+  })
+  @Get('unread')
+  async getUnread(@Request() req: AuthRequest): Promise<{ count: number }> {
+    return { count: await this.supportService.getUnreadCount(req.user.sub) };
+  }
+
+  @ApiDoc({
     summary: 'Start a support chat',
     description: 'Opens a private ticket channel in the team Discord, or adds the message to the open chat.',
     status: 201,

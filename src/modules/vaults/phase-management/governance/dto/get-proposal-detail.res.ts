@@ -111,6 +111,8 @@ export class ProposalDetailDto {
     id: string;
     name: string;
     vault_token_ticker?: string;
+    /** Current VT supply in whole tokens. */
+    ftTokenSupply?: number | null;
     vault_status?: string;
     /** 'cardano' | 'robinhood' — the client uses this to pick the fee/payment path. */
     chainType?: string;

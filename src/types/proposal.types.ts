@@ -28,6 +28,10 @@ export enum ProposalType {
   ASSET_WHITELIST_UPDATE = 'asset_whitelist_update',
   /** Index-weighted EVM vaults: replace the target basket and trade to it. */
   INDEX_REWEIGHT = 'index_reweight',
+  /** Robinhood index vaults: end a recurring acquire-expansion series. */
+  STOP_RECURRING_EXPANSION = 'stop_recurring_expansion',
+  /** Cardano: close the vault's running (plain) expansion early. */
+  CANCEL_EXPANSION = 'cancel_expansion',
 }
 
 export enum MarketplaceAction {

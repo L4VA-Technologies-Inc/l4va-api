@@ -590,6 +590,14 @@ export class MarketService implements OnModuleInit {
     const high24hUsd = adaToUsd(stats?.highAda);
     const low24hUsd = adaToUsd(stats?.lowAda);
     const liqEth = liqUsd != null && ethPrice > 0 ? liqUsd / ethPrice : null;
+    // FDV/TVL from the same FDV and vault TVL the row shows (works for EVM vaults, which never
+    // get the stored ratio outside index revaluation); stored vault.fdv_tvl is the fallback.
+    const fdvAdaNum = mapped.fdv_ada != null ? Number(mapped.fdv_ada) : null;
+    const tvlAdaNum = mapped.tvl_ada != null ? Number(mapped.tvl_ada) : null;
+    const storedFdvTvl =
+      item.vault?.fdv_tvl != null && Number(item.vault.fdv_tvl) > 0 ? Number(item.vault.fdv_tvl) : null;
+    const fdvTvl =
+      fdvAdaNum != null && fdvAdaNum > 0 && tvlAdaNum != null && tvlAdaNum > 0 ? fdvAdaNum / tvlAdaNum : storedFdvTvl;
 
     return {
       id: mapped.vault_id,
@@ -606,6 +614,7 @@ export class MarketService implements OnModuleInit {
       fdv: fdvUsd,
       fdv_ada: mapped.fdv_ada,
       fdv_eth: fdvEth,
+      fdv_tvl: fdvTvl,
       volume_24h: volume24hUsd,
       volume_24h_ada: stats?.volumeAda ?? null,
       volume_24h_eth: usdToEth(volume24hUsd),

@@ -1,6 +1,6 @@
 export type TokenSource = 'vault' | 'robinhood' | 'cardano' | 'coingecko';
 
-export type TokenOverviewField = 'mcap' | 'fdv' | 'liquidity' | 'holders' | 'volume' | 'high' | 'low';
+export type TokenOverviewField = 'mcap' | 'fdv' | 'fdv_tvl' | 'liquidity' | 'holders' | 'volume' | 'high' | 'low';
 
 export type TokenSwapKind = 'uniswap' | 'dexhunter';
 
@@ -47,6 +47,7 @@ export interface TokenDetail {
   fdv: number | null;
   fdv_eth: number | null;
   fdv_ada: number | null;
+  fdv_tvl?: number | null;
   volume_24h: number | null;
   volume_24h_eth: number | null;
   volume_24h_ada: number | null;
