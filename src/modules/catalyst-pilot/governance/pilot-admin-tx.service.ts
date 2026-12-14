@@ -15,7 +15,7 @@ import {
 } from '../vault/liquid-vault.codec';
 import { PilotVaultService } from '../vault/pilot-vault.service';
 
-import { PilotAction } from './pilot-governance.entities';
+import { PilotMarketAction as PilotAction } from './pilot-governance.entities';
 
 export interface SentTx {
   txHash: string;

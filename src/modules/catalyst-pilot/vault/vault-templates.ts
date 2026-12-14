@@ -99,8 +99,8 @@ export function assertDeployable(
 }
 
 /**
- * Starting mandate of a new vault, by strategy. Saved once at registration with the AI off;
- * the admin reviews it and switches the AI on. Limits stay inside the template's contract
+ * Starting mandate of a new vault, by strategy. Saved once at registration with the AI off
+ * (no outside holders yet, so it applies directly). Later changes are holder votes. Limits stay inside the template's contract
  * defaults (25% per trade, 10% reserve, 24 h gap).
  */
 export function defaultMandate(strategy: VaultStrategyId, asset: RwaAssetPreset): MandateInput {
@@ -136,6 +136,10 @@ export function defaultMandate(strategy: VaultStrategyId, asset: RwaAssetPreset)
       votingHours: 48,
       quorumPct: 10,
       aiEnabled: false,
+      // Holders approve this envelope; trades inside it run after a 2 h veto window.
+      execution: 'auto',
+      vetoHours: 2,
+      vetoPct: 10,
     };
   }
   return {
@@ -148,5 +152,8 @@ export function defaultMandate(strategy: VaultStrategyId, asset: RwaAssetPreset)
     votingHours: 48,
     quorumPct: 10,
     aiEnabled: false,
+    execution: 'auto',
+    vetoHours: 2,
+    vetoPct: 10,
   };
 }

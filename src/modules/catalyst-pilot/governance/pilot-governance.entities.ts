@@ -1,19 +1,30 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 
+import type { MandateInput } from '@/modules/ai-governance/ai-governance.service';
+
 /**
- * Actions the pilot vault can execute on chain: `Admin` (pause, fee) or the v4
- * `Rebalance` (silver <-> USDCx with the counterparty, priced by Pyth).
- * `units` is a whole number of silver units, as a string (bigint-safe JSON).
+ * Market actions the pilot vault executes on chain: `Admin` (pause, fee) or the v4
+ * `Rebalance` (RWA <-> USDCx with the counterparty, priced by Pyth).
+ * `units` is a whole number of RWA units, as a string (bigint-safe JSON).
  */
-export type PilotAction =
+export type PilotMarketAction =
   | { type: 'pause'; hours?: number }
   | { type: 'unpause' }
   | { type: 'set_fee'; feeBps: number }
   | { type: 'rebalance'; side: 'buy' | 'sell'; units: string; ruleId?: string; estimatedUsd?: number };
 
+/** Governance action: holders approve a new mandate (the envelope the AI works in). Off chain. */
+export type PilotMandateAction = { type: 'mandate'; mandate: MandateInput };
+
+export type PilotAction = PilotMarketAction | PilotMandateAction;
+
 export type PilotActionType = PilotAction['type'];
 
-export const PILOT_ACTIONS: PilotActionType[] = ['pause', 'unpause', 'set_fee', 'rebalance'];
+/** Actions a mandate can permit (the mandate change itself is always a holder vote). */
+export const PILOT_ACTIONS: PilotMarketAction['type'][] = ['pause', 'unpause', 'set_fee', 'rebalance'];
+
+/** vote: quorum + majority "yes"; veto: passes unless "no" reaches the mandate's veto threshold. */
+export type PilotProposalMode = 'vote' | 'veto';
 
 /**
  * submitted = passed and sent, waiting to be seen on chain; executed = on chain;
@@ -61,6 +72,9 @@ export class PilotProposal {
   /** VT per stake key when the proposal opened; a vote counts at most this (null = legacy). */
   @Column({ type: 'jsonb', nullable: true })
   holder_snapshot: Record<string, string> | null;
+
+  @Column({ type: 'varchar', default: 'vote' })
+  mode: PilotProposalMode;
 
   /** Mandate version the proposal was made under (ai_mandate.version). */
   @Column({ type: 'int', nullable: true })

@@ -50,9 +50,16 @@ export class PilotGovernanceController {
 
   @Put('mandate')
   @UseGuards(AdminGuard)
-  @ApiOperation({ summary: 'Save a new mandate version (admin)' })
-  async setMandate(@Param('vault') key: string, @Body() body: MandateInput): Promise<MandateView> {
-    return this.gov.saveMandate(await this.registry.get(key), body, 'admin');
+  @ApiOperation({
+    summary:
+      'Propose a new mandate (admin). With outside holders it goes to a holder vote and applies only if it passes; before that it applies directly',
+  })
+  async setMandate(
+    @Param('vault') key: string,
+    @Body() body: MandateInput & { rationale?: string }
+  ): Promise<{ mandate?: MandateView; proposal?: PilotProposal }> {
+    const { rationale, ...input } = body;
+    return this.gov.saveMandate(await this.registry.get(key), input as MandateInput, 'admin', rationale);
   }
 
   @Get('decisions')

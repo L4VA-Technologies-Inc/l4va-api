@@ -17,6 +17,9 @@ const mandate: MandateView = {
   votingHours: 6,
   quorumPct: 10,
   aiEnabled: true,
+  execution: 'vote',
+  vetoHours: 2,
+  vetoPct: 10,
 };
 
 const snap = (over: Partial<VaultSnapshot> = {}): VaultSnapshot => ({
@@ -141,5 +144,21 @@ describe('vote weight (holder snapshot at open)', () => {
   });
   it('legacy proposals without a snapshot keep min(cast, now)', () => {
     expect(voteWeight(100n, 40n, null, 'x')).toBe(40n);
+  });
+});
+
+describe('veto mode (auto mandate)', () => {
+  const p = (yes: string, no: string) => ({ yes_weight: yes, no_weight: no, supply_at_open: '1000', mode: 'veto' as const });
+  it('passes with no votes at all', () => {
+    expect(tally(p('0', '0'), 10, 10).passed).toBe(true);
+  });
+  it('is blocked when "no" reaches the veto share and outweighs "yes"', () => {
+    expect(tally(p('0', '100'), 10, 10)).toMatchObject({ passed: false, vetoed: true });
+    expect(tally(p('200', '100'), 10, 10).passed).toBe(true);
+    expect(tally(p('0', '99'), 10, 10).passed).toBe(true);
+  });
+  it('vote mode still needs quorum and a majority', () => {
+    expect(tally({ ...p('0', '0'), mode: 'vote' }, 10, 10).passed).toBe(false);
+    expect(tally({ ...p('100', '0'), mode: 'vote' }, 10, 10).passed).toBe(true);
   });
 });

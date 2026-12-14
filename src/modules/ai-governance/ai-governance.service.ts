@@ -8,6 +8,7 @@ import { AiDecisionLog, AiMandate, DecisionOutcome } from './ai-governance.entit
 import {
   DEFAULT_LIMITS,
   MandateLimits,
+  MandateExecution,
   MandateRule,
   MandateView,
   MoveRule,
@@ -26,6 +27,9 @@ export interface MandateInput {
   votingHours?: number;
   quorumPct?: number;
   aiEnabled?: boolean;
+  execution?: MandateExecution;
+  vetoHours?: number;
+  vetoPct?: number;
 }
 
 export interface RunResult {
@@ -85,15 +89,18 @@ export class AiGovernanceService {
    * Saves a new mandate version. `allowedActions` = what the adapter supports;
    * `limitCheck` lets the adapter enforce its own hard caps (e.g. the contract's).
    */
-  async saveMandate(
+  /**
+   * Validates a mandate against the current one without saving it (used before a mandate
+   * change is put to a holder vote). Returns the row it would save.
+   */
+  async checkMandate(
     kind: string,
     ref: string,
     input: MandateInput,
-    by: string | null,
     allowedActions: string[],
     limitCheck?: (l: MandateLimits) => string | null
-  ): Promise<MandateView> {
-    if (!input.objectives?.trim()) throw new BadRequestException('objectives required');
+  ): Promise<Omit<AiMandate, 'id' | 'created_at' | 'created_by'>> {
+    if (!input?.objectives?.trim()) throw new BadRequestException('objectives required');
     const actions = input.permittedActions ?? [];
     if (!actions.length || actions.some(a => !allowedActions.includes(a))) {
       throw new BadRequestException(`permitted actions must be a subset of ${allowedActions.join(', ')}`);
@@ -108,8 +115,16 @@ export class AiGovernanceService {
       throw new BadRequestException('voting hours must be 1-336');
     }
     if (!(quorumPct > 0 && quorumPct <= 100)) throw new BadRequestException('quorum must be 0-100%');
+    const execution = input.execution ?? current?.execution ?? 'vote';
+    if (execution !== 'vote' && execution !== 'auto') throw new BadRequestException('execution must be vote or auto');
+    const vetoHours = input.vetoHours ?? current?.vetoHours ?? 2;
+    const vetoPct = input.vetoPct ?? current?.vetoPct ?? 10;
+    if (!(Number.isInteger(vetoHours) && vetoHours >= 0 && vetoHours <= 72)) {
+      throw new BadRequestException('veto window must be 0-72 hours');
+    }
+    if (!(vetoPct > 0 && vetoPct <= 100)) throw new BadRequestException('veto threshold must be 0-100%');
 
-    const row = await this.mandates.save({
+    return {
       vault_kind: kind,
       vault_ref: ref,
       version: (current?.version ?? 0) + 1,
@@ -120,9 +135,26 @@ export class AiGovernanceService {
       voting_hours: votingHours,
       quorum_pct: String(quorumPct),
       ai_enabled: input.aiEnabled ?? current?.aiEnabled ?? false,
-      created_by: by,
-    });
-    return toView(row);
+      execution,
+      veto_hours: vetoHours,
+      veto_pct: String(vetoPct),
+    };
+  }
+
+  /**
+   * Saves a new mandate version. `allowedActions` = what the adapter supports;
+   * `limitCheck` lets the adapter enforce its own hard caps (e.g. the contract's).
+   */
+  async saveMandate(
+    kind: string,
+    ref: string,
+    input: MandateInput,
+    by: string | null,
+    allowedActions: string[],
+    limitCheck?: (l: MandateLimits) => string | null
+  ): Promise<MandateView> {
+    const row = await this.checkMandate(kind, ref, input, allowedActions, limitCheck);
+    return toView(await this.mandates.save({ ...row, created_by: by }));
   }
 
   // --- decisions -----------------------------------------------------------
@@ -326,6 +358,9 @@ function toView(r: AiMandate): MandateView {
     votingHours: r.voting_hours,
     quorumPct: Number(r.quorum_pct),
     aiEnabled: r.ai_enabled,
+    execution: (r.execution === 'auto' ? 'auto' : 'vote') as MandateExecution,
+    vetoHours: r.veto_hours ?? 2,
+    vetoPct: Number(r.veto_pct ?? 10),
   };
 }
 

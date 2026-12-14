@@ -4,7 +4,7 @@ import { PilotVaultRegistryService } from '../registry/pilot-vault-registry.serv
 import { PilotVaultService } from '../vault/pilot-vault.service';
 
 import { MAX_FEE_BPS, MAX_PAUSE_MS } from './pilot-admin-tx.service';
-import { PilotAction } from './pilot-governance.entities';
+import { PilotMarketAction as PilotAction } from './pilot-governance.entities';
 import { PilotGovernanceService } from './pilot-governance.service';
 import { PILOT_KIND, PilotSnapshotService } from './pilot-snapshot.service';
 

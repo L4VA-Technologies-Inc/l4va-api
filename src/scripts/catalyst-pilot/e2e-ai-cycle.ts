@@ -149,12 +149,29 @@ async function cycle(
   users: Repository<User>,
   proposals: Repository<PilotProposal>
 ): Promise<void> {
-  const mandate = await gov.saveMandate(
+  const holder = env('CATALYST_TEST_HOLDER_ADDRESS');
+  const stake = stakeOf(holder);
+  let user = await users.findOne({ where: { stake_address: stake } });
+  user ??= await users.save(users.create({ address: holder, stake_address: stake, name: 'catalyst-e2e-holder' }));
+
+  // Holders own the mandate: with outside VT the change is a proposal they vote on.
+  const saved = await gov.saveMandate(
     ref,
     process.env.MANDATE_JSON ? JSON.parse(process.env.MANDATE_JSON) : (TEST_MANDATE as never),
-    'e2e'
+    'e2e',
+    'E2E mandate change'
   );
-  console.log(`mandate v${mandate.version}: ${mandate.rules.map(r => r.id).join(', ')}`);
+  if (saved.proposal) {
+    console.log(`mandate change proposal ${saved.proposal.id} (${saved.proposal.mode}): holder votes yes`);
+    await gov.vote(user.id, saved.proposal.id, true);
+    await proposals.update(saved.proposal.id, { voting_ends_at: new Date(Date.now() - 1000) });
+    await settle(gov, proposals, saved.proposal.id);
+  }
+  const mandate = await gov.getMandate(ref);
+  if (!mandate) throw new Error('no mandate');
+  console.log(
+    `mandate v${mandate.version} (${mandate.execution}${mandate.execution === 'auto' ? `, veto ${mandate.vetoHours} h` : ''}): ${mandate.rules.map(r => r.id).join(', ')}`
+  );
 
   const run = await gov.aiPropose(ref);
   console.log(`AI: ${run.outcome} - ${run.reason}`);
@@ -164,14 +181,14 @@ async function cycle(
     `proposal ${p.id}: ${JSON.stringify(p.action)}; outside supply ${p.supply_at_open}, own ${p.own_vt_at_open}`
   );
 
-  const holder = env('CATALYST_TEST_HOLDER_ADDRESS');
-  const stake = stakeOf(holder);
-  let user = await users.findOne({ where: { stake_address: stake } });
-  user ??= await users.save(users.create({ address: holder, stake_address: stake, name: 'catalyst-e2e-holder' }));
-  p = await gov.vote(user.id, p.id, true);
-  console.log(`holder voted yes: yes=${p.yes_weight} of ${p.supply_at_open}`);
+  if (p.mode === 'vote') {
+    p = await gov.vote(user.id, p.id, true);
+    console.log(`holder voted yes: yes=${p.yes_weight} of ${p.supply_at_open}`);
+  } else {
+    console.log(`auto mandate: executes after the veto window unless holders block it (no vote cast)`);
+  }
 
-  // TEST SHORTCUT: close the vote now instead of waiting voting_hours.
+  // TEST SHORTCUT: close the vote / veto window now instead of waiting.
   await proposals.update(p.id, { voting_ends_at: new Date(Date.now() - 1000) });
   await settle(gov, proposals, p.id);
 }
@@ -242,6 +259,16 @@ async function main(): Promise<void> {
       const open = await proposals.findOne({ where: { status: 'submitted' }, order: { created_at: 'DESC' } });
       if (!open) throw new Error('no submitted proposal to settle');
       await settle(app.get(PilotGovernanceService), proposals, open.id);
+      await show('end');
+    }
+    if (step === 'propose') {
+      // ACTION_JSON = a PilotAction; in an `auto` mandate it runs after the veto window (no vote).
+      const gov = app.get(PilotGovernanceService);
+      const proposals = app.get<Repository<PilotProposal>>(getRepositoryToken(PilotProposal));
+      const p = await gov.adminPropose(ref, JSON.parse(env('ACTION_JSON')), 'E2E admin action');
+      console.log(`proposal ${p.id}: ${JSON.stringify(p.action)} mode=${p.mode} ends ${p.voting_ends_at.toISOString()}`);
+      await proposals.update(p.id, { voting_ends_at: new Date(Date.now() - 1000) }); // TEST SHORTCUT
+      await settle(gov, proposals, p.id);
       await show('end');
     }
     if (step === 'cycle' || step === 'all') {

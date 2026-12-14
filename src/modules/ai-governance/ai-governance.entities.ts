@@ -45,6 +45,21 @@ export class AiMandate {
   @Column({ type: 'boolean', default: false })
   ai_enabled: boolean;
 
+  /**
+   * vote: every action needs a holder vote (quorum + majority).
+   * auto: actions inside this mandate execute after a veto window unless holders block them.
+   */
+  @Column({ type: 'varchar', default: 'vote' })
+  execution: string;
+
+  /** auto: hours holders have to veto an action (0 = next governance run). */
+  @Column({ type: 'int', default: 2 })
+  veto_hours: number;
+
+  /** auto: share of outside VT voting "no" that blocks an action, percent. */
+  @Column({ type: 'numeric', default: 10 })
+  veto_pct: string;
+
   @Column({ type: 'varchar', nullable: true })
   created_by: string | null;
 

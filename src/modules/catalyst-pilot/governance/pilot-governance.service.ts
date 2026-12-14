@@ -10,7 +10,14 @@ import { PilotVaultService } from '../vault/pilot-vault.service';
 import { defaultMandate } from '../vault/vault-templates';
 
 import { MAX_FEE_BPS, MIN_FEE_BPS, PilotAdminTxService } from './pilot-admin-tx.service';
-import { PILOT_ACTIONS, PilotAction, PilotProposal, PilotVote } from './pilot-governance.entities';
+import {
+  PILOT_ACTIONS,
+  PilotAction,
+  PilotMarketAction,
+  PilotProposal,
+  PilotProposalMode,
+  PilotVote,
+} from './pilot-governance.entities';
 import { PilotHoldersService } from './pilot-holders.service';
 import { PILOT_KIND, PilotSnapshotService } from './pilot-snapshot.service';
 
@@ -34,19 +41,30 @@ export function voteWeight(cast: bigint, now: bigint, snapshot: Record<string, s
 /** Sends of one passed proposal before giving up (each expired unseen). */
 const MAX_EXECUTION_ATTEMPTS = 3;
 
-/** Outcome of a closed vote (pure, unit tested). */
+/**
+ * Outcome of a closed vote (pure, unit tested).
+ * vote: quorum of outside VT took part and "yes" outweighs "no".
+ * veto: passes unless "no" reaches `vetoPct` of outside VT and outweighs "yes".
+ */
 export function tally(
-  p: Pick<PilotProposal, 'yes_weight' | 'no_weight' | 'supply_at_open'>,
-  quorumPct: number
+  p: Pick<PilotProposal, 'yes_weight' | 'no_weight' | 'supply_at_open'> & { mode?: PilotProposalMode },
+  quorumPct: number,
+  vetoPct = 10
 ): {
   passed: boolean;
   quorumMet: boolean;
+  vetoed?: boolean;
 } {
   const yes = BigInt(p.yes_weight);
   const no = BigInt(p.no_weight);
   const supply = BigInt(p.supply_at_open);
+  const pct = (x: number): bigint => BigInt(Math.round(x * 100));
+  if (p.mode === 'veto') {
+    const vetoed = supply > 0n && no * 10_000n >= supply * pct(vetoPct) && no > yes;
+    return { quorumMet: true, vetoed, passed: !vetoed };
+  }
   // quorum: (yes + no) / supply >= quorumPct / 100, in integers (pct with 2 decimals)
-  const quorumMet = supply > 0n && (yes + no) * 10_000n >= supply * BigInt(Math.round(quorumPct * 100));
+  const quorumMet = supply > 0n && (yes + no) * 10_000n >= supply * pct(quorumPct);
   return { quorumMet, passed: quorumMet && yes > no };
 }
 
@@ -102,17 +120,40 @@ export class PilotGovernanceService {
     return this.ai.versions(PILOT_KIND, v.scriptHash);
   }
 
-  async saveMandate(v: PilotVaultRef, input: MandateInput, userId: string | null): Promise<MandateView> {
+  /**
+   * Mandate change. Holders own the envelope: once outside holders exist, a new mandate is
+   * put to a holder vote (quorum + majority) and applies only if it passes. Before that
+   * (new vault, nobody outside to vote) it applies directly.
+   */
+  async saveMandate(
+    v: PilotVaultRef,
+    input: MandateInput,
+    userId: string | null,
+    rationale?: string
+  ): Promise<{ mandate?: MandateView; proposal?: PilotProposal }> {
     const state = await this.vault.readState(v).catch(() => null);
-    return this.ai.saveMandate(PILOT_KIND, v.scriptHash, input, userId, PILOT_ACTIONS, l =>
-      contractLimitProblem(l, state)
+    const current = await this.getMandate(v);
+    // Validate now, so a broken mandate never reaches a vote.
+    await this.ai.checkMandate(PILOT_KIND, v.scriptHash, input, PILOT_ACTIONS, l => contractLimitProblem(l, state));
+    const outside = state ? state.vtSupply - (await this.holders.ownVt(v, state.vtName)) : 0n;
+    if (!current || outside <= 0n) return { mandate: await this.applyMandate(v, input, userId) };
+    const action: PilotAction = { type: 'mandate', mandate: input };
+    const why = rationale?.trim() || `Mandate change proposed by ${userId ?? 'admin'}`;
+    return { proposal: await this.open(v, action, why, 'admin', await this.inputs(v), current) };
+  }
+
+  private applyMandate(v: PilotVaultRef, input: MandateInput, by: string | null): Promise<MandateView> {
+    return this.vault.readState(v).then(
+      state =>
+        this.ai.saveMandate(PILOT_KIND, v.scriptHash, input, by, PILOT_ACTIONS, l => contractLimitProblem(l, state)),
+      () => this.ai.saveMandate(PILOT_KIND, v.scriptHash, input, by, PILOT_ACTIONS, l => contractLimitProblem(l, null))
     );
   }
 
   /** Saves the strategy's starting mandate (AI off) when the vault has none yet. */
   async ensureDefaultMandate(v: PilotVaultRef): Promise<MandateView | null> {
     if (await this.getMandate(v)) return null;
-    return this.saveMandate(v, defaultMandate(v.strategy, v.asset), 'factory');
+    return this.applyMandate(v, defaultMandate(v.strategy, v.asset), 'factory');
   }
 
   // --- proposals -----------------------------------------------------------
@@ -123,6 +164,11 @@ export class PilotGovernanceService {
   }
 
   async adminPropose(v: PilotVaultRef, action: PilotAction, rationale: string): Promise<PilotProposal> {
+    if (action.type === 'mandate') {
+      const r = await this.saveMandate(v, action.mandate, 'admin', rationale);
+      if (!r.proposal) throw new BadRequestException('no outside holders yet: the mandate was applied directly');
+      return r.proposal;
+    }
     const mandate = await this.requireMandate(v);
     if (!mandate.permittedActions.includes(action.type)) {
       throw new BadRequestException('action not permitted by the mandate');
@@ -140,7 +186,7 @@ export class PilotGovernanceService {
   /** Called by the AI adapter once the core has validated the action. */
   async openAiProposal(
     v: PilotVaultRef,
-    action: PilotAction,
+    action: PilotMarketAction,
     rationale: string,
     ctx: ProposeContext
   ): Promise<PilotProposal> {
@@ -237,7 +283,7 @@ export class PilotGovernanceService {
     });
     for (const due_p of due) {
       const p = await this.recount(v, due_p);
-      const { passed } = tally(p, mandate?.quorumPct ?? 10);
+      const { passed } = tally(p, mandate?.quorumPct ?? 10, mandate?.vetoPct ?? 10);
       if (!passed) {
         await this.proposals.update(p.id, { status: 'rejected' });
         continue;
@@ -284,8 +330,19 @@ export class PilotGovernanceService {
       await this.proposals.update(p.id, { status: 'expired', error: stale.slice(0, 2000) });
       return;
     }
+    if (p.action.type === 'mandate') {
+      // Off chain: the approved mandate becomes the new version.
+      try {
+        const m = await this.applyMandate(v, p.action.mandate, `vote:${p.id}`);
+        await this.proposals.update(p.id, { status: 'executed', executed_at: new Date(), error: `mandate v${m.version}` });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        await this.proposals.update(p.id, { status: 'failed', error: message.slice(0, 2000) });
+      }
+      return;
+    }
     try {
-      const sent = await this.adminTx.execute(v, p.action);
+      const sent = await this.adminTx.execute(v, p.action as PilotMarketAction);
       await this.proposals.update(p.id, {
         status: 'submitted',
         execution_tx: sent.txHash,
@@ -314,6 +371,7 @@ export class PilotGovernanceService {
     if (mandateVersion !== null && mandate.version !== mandateVersion) {
       return `mandate changed since the proposal opened (v${mandateVersion} -> v${mandate.version})`;
     }
+    if (action.type === 'mandate') return null;
     if (!mandate.permittedActions.includes(action.type)) return 'action no longer permitted by the mandate';
     if (action.type !== 'rebalance') return null;
     try {
@@ -347,7 +405,12 @@ export class PilotGovernanceService {
     const state = await this.vault.readState(v);
     const own = await this.holders.ownVt(v, state.vtName);
     const outside = state.vtSupply - own;
-    if (outside <= 0n) throw new BadRequestException('no VT is held outside our own wallets yet: nobody can vote');
+    // Mandate changes always need a holder vote; actions inside an `auto` mandate only a veto window.
+    const mode: PilotProposalMode = action.type !== 'mandate' && mandate.execution === 'auto' ? 'veto' : 'vote';
+    const windowHours = mode === 'veto' ? mandate.vetoHours : mandate.votingHours;
+    if (mode === 'vote' && outside <= 0n) {
+      throw new BadRequestException('no VT is held outside our own wallets yet: nobody can vote');
+    }
     const holderSnapshot = await this.holders.holderSnapshot(v, state.vtName);
     return this.proposals.save({
       vault_script_hash: v.scriptHash,
@@ -361,7 +424,8 @@ export class PilotGovernanceService {
       mandate_version: mandate.version,
       decision_id: ctx?.decisionId ?? null,
       trigger: ctx?.trigger ? jsonSafe(ctx.trigger) : null,
-      voting_ends_at: new Date(Date.now() + mandate.votingHours * 3_600_000),
+      mode,
+      voting_ends_at: new Date(Date.now() + windowHours * 3_600_000),
       status: 'active',
     });
   }

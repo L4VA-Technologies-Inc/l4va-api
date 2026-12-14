@@ -166,7 +166,13 @@ export interface MandateView {
   votingHours: number;
   quorumPct: number;
   aiEnabled: boolean;
+  /** vote = holders approve every action; auto = actions run after a veto window (holders approve the mandate). */
+  execution: MandateExecution;
+  vetoHours: number;
+  vetoPct: number;
 }
+
+export type MandateExecution = 'vote' | 'auto';
 
 export interface ProposeContext {
   mandateVersion: number;
