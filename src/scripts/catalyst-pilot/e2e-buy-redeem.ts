@@ -32,8 +32,6 @@ const m = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 
 const overrides: Record<string, string> = {
   CARDANO_NETWORK: 'preprod',
-  CATALYST_VAULT_SCRIPT_HASH: m.scriptHash,
-  CATALYST_VAULT_REF_SCRIPT: m.refScript,
   CATALYST_USDCX_POLICY: m.usdcxPolicy,
   CATALYST_USDCX_NAME: m.usdcxName,
   KOIOS_API_URL: 'https://preprod.koios.rest/api/v1',

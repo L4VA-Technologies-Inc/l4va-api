@@ -7,6 +7,7 @@ import { PilotVaultRegistryService } from '../registry/pilot-vault-registry.serv
 import type { PilotVaultRef } from '../registry/pilot-vault.ref';
 import { VaultState } from '../vault/liquid-vault.codec';
 import { PilotVaultService } from '../vault/pilot-vault.service';
+import { defaultMandate } from '../vault/vault-templates';
 
 import { MAX_FEE_BPS, MIN_FEE_BPS, PilotAdminTxService } from './pilot-admin-tx.service';
 import { PILOT_ACTIONS, PilotAction, PilotProposal, PilotVote } from './pilot-governance.entities';
@@ -106,6 +107,12 @@ export class PilotGovernanceService {
     return this.ai.saveMandate(PILOT_KIND, v.scriptHash, input, userId, PILOT_ACTIONS, l =>
       contractLimitProblem(l, state)
     );
+  }
+
+  /** Saves the strategy's starting mandate (AI off) when the vault has none yet. */
+  async ensureDefaultMandate(v: PilotVaultRef): Promise<MandateView | null> {
+    if (await this.getMandate(v)) return null;
+    return this.saveMandate(v, defaultMandate(v.strategy, v.asset), 'factory');
   }
 
   // --- proposals -----------------------------------------------------------

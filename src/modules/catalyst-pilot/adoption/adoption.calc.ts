@@ -18,6 +18,8 @@ export interface PilotTx {
   /** Stake keys (or payment credentials when no stake key) whose funds the tx spends. */
   payers: string[];
   runsDeclaredScript: boolean;
+  /** Which declared script hashes (vaults) the tx ran: for the per-vault breakdown. */
+  scriptHashes?: string[];
   consumesPyth: boolean;
   movesUsdcx: boolean;
 }
@@ -83,6 +85,38 @@ export function selectCounted(txs: PilotTx[], integration: Integration, ownWalle
     });
   }
   return out;
+}
+
+export interface VaultAdoptionRow {
+  scriptHash: string;
+  integration: Integration;
+  txCount: number;
+  /** External fees before program caps (daily / wallet caps apply to the program total only). */
+  grossFeesAda: number;
+  distinctWallets: number;
+}
+
+/**
+ * Per-vault view of the counted txs (informational: Catalyst counts the project total,
+ * the caps are applied there). A tx that ran two declared scripts is listed under both.
+ */
+export function vaultBreakdown(txs: PilotTx[], scriptHashes: string[], ownWallets: Set<string>): VaultAdoptionRow[] {
+  const rows: VaultAdoptionRow[] = [];
+  for (const integration of ['oracle', 'stablecoin'] as Integration[]) {
+    for (const hash of scriptHashes) {
+      const mine = txs.filter(t => (t.scriptHashes ?? []).includes(hash));
+      const counted = selectCounted(mine, integration, ownWallets);
+      const wallets = new Set(counted.flatMap(c => Object.keys(c.shares)));
+      rows.push({
+        scriptHash: hash,
+        integration,
+        txCount: counted.length,
+        grossFeesAda: Math.round(counted.reduce((a, c) => a + c.feeAda, 0) * 1e6) / 1e6,
+        distinctWallets: wallets.size,
+      });
+    }
+  }
+  return rows;
 }
 
 /**

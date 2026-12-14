@@ -57,9 +57,11 @@ export function toPilotTx(tx: KoiosTxInfo, fp: Footprint): PilotTx {
     .filter(i => !isScriptAddress(i.payment_addr.bech32))
     .map(i => i.stake_addr ?? i.payment_addr.cred);
 
-  const runsDeclaredScript =
-    (tx.plutus_contracts ?? []).some(c => c.script_hash && fp.scriptHashes.has(c.script_hash)) ||
-    (tx.assets_minted ?? []).some(a => fp.scriptHashes.has(a.policy_id));
+  const ran = new Set<string>();
+  for (const c of tx.plutus_contracts ?? [])
+    if (c.script_hash && fp.scriptHashes.has(c.script_hash)) ran.add(c.script_hash);
+  for (const a of tx.assets_minted ?? []) if (fp.scriptHashes.has(a.policy_id)) ran.add(a.policy_id);
+  const runsDeclaredScript = ran.size > 0;
 
   const consumesPyth =
     hasAsset(tx.reference_inputs, fp.pythStatePolicy) && (tx.withdrawals ?? []).some(w => w.amount === '0');
@@ -74,6 +76,7 @@ export function toPilotTx(tx: KoiosTxInfo, fp: Footprint): PilotTx {
     feeLovelace: Number(tx.fee),
     payers,
     runsDeclaredScript,
+    scriptHashes: [...ran],
     consumesPyth,
     movesUsdcx,
   };

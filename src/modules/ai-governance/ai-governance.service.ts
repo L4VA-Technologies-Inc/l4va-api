@@ -11,6 +11,7 @@ import {
   MandateRule,
   MandateView,
   MoveRule,
+  RegimeRule,
   VaultAdapter,
   VaultSnapshot,
 } from './ai-governance.types';
@@ -149,7 +150,13 @@ export class AiGovernanceService {
     const snapshot = await adapter.snapshot(ref);
     const now = Date.now();
     const windows = mandate.rules.filter((r): r is MoveRule => r.type === 'move').map(r => r.windowHours);
-    const market = await this.market.view(snapshot.priceFeed, snapshot.assetPrice, [24, 168, ...windows], now);
+    const market = await this.market.view(
+      snapshot.priceFeed,
+      snapshot.assetPrice,
+      [24, 168, ...windows],
+      now,
+      macroInputs(mandate.rules)
+    );
     const evaluation = evaluate(mandate, snapshot, market, {
       lastTriggerAtMs: await this.lastTriggers(kind, ref),
       nowMs: now,
@@ -279,7 +286,13 @@ export class AiGovernanceService {
     const rule = mandate.rules.find(r => r.id === ruleId);
     if (!rule) return `rule ${ruleId} is no longer in the mandate`;
     const windows = rule.type === 'move' ? [rule.windowHours] : [];
-    const market = await this.market.view(snapshot.priceFeed, snapshot.assetPrice, windows);
+    const market = await this.market.view(
+      snapshot.priceFeed,
+      snapshot.assetPrice,
+      windows,
+      Date.now(),
+      macroInputs([rule])
+    );
     // Cooldown and gap guards are about opening proposals, not executing them.
     const e = evaluate(
       { rules: [rule], limits: { ...mandate.limits, minGapHours: 0 } },
@@ -326,4 +339,11 @@ function checkLimits(l: MandateLimits): string | null {
     return 'fee limits must be integers with min <= max';
   }
   return null;
+}
+
+/** Feeds and windows the regime rules read (macro signals). */
+export function macroInputs(rules: MandateRule[]): { feed: string; windowHours: number }[] {
+  return rules
+    .filter((r): r is RegimeRule => r.type === 'regime')
+    .flatMap(r => r.signals.map(sig => ({ feed: sig.feed, windowHours: r.windowHours })));
 }

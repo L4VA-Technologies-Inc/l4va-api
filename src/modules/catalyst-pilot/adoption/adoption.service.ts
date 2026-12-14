@@ -4,7 +4,14 @@ import { PilotConfigService } from '../pilot-config.service';
 import { PILOT_TARGETS } from '../pilot.constants';
 import { PilotVaultRegistryService } from '../registry/pilot-vault-registry.service';
 
-import { IntegrationReport, PilotTx, buildReport, combinedFraction } from './adoption.calc';
+import {
+  IntegrationReport,
+  PilotTx,
+  VaultAdoptionRow,
+  buildReport,
+  combinedFraction,
+  vaultBreakdown,
+} from './adoption.calc';
 import { Footprint, KoiosTxInfo, toPilotTx } from './koios-mapping';
 
 export interface AdoptionReport {
@@ -17,6 +24,8 @@ export interface AdoptionReport {
   combinedFraction: number;
   /** Combined counted fees (a tx counting for both is counted once), for the kicker. */
   combinedFeesAda: number;
+  /** Per vault, before program caps (informational). */
+  vaults: (VaultAdoptionRow & { slug: string | null; name: string | null })[];
 }
 
 const TX_INFO_BATCH = 50;
@@ -80,7 +89,18 @@ export class AdoptionService {
         { fraction: stablecoin.fraction, target: PILOT_TARGETS.stablecoin.target },
       ]),
       combinedFeesAda,
+      vaults: await this.byVault(txs, own),
     };
+  }
+
+  private async byVault(txs: PilotTx[], own: Set<string>): Promise<AdoptionReport['vaults']> {
+    const declared = await this.footprint();
+    const names = new Map((await this.registry.list(true)).map(v => [v.scriptHash, v]));
+    return vaultBreakdown(txs, declared.scriptHashes, own).map(r => ({
+      ...r,
+      slug: names.get(r.scriptHash)?.slug ?? null,
+      name: names.get(r.scriptHash)?.name ?? null,
+    }));
   }
 
   async loadFootprintTxs(): Promise<PilotTx[]> {

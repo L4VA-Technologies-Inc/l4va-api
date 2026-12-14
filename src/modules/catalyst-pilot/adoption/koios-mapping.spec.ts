@@ -49,6 +49,7 @@ describe('koios mapping', () => {
       feeLovelace: 612345,
       payers: ['stake1user'],
       runsDeclaredScript: true,
+      scriptHashes: ['our_script'],
       consumesPyth: true,
       movesUsdcx: true,
     });

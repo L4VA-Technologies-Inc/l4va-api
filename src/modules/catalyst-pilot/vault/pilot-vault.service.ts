@@ -186,17 +186,34 @@ export class PilotVaultService {
    * without re-serialising the body, then submits it through Koios.
    * Only pilot vault txs are accepted (they must mint or burn our VT).
    */
-  async submit(v: PilotVaultRef, txCbor: string, witnessHex: string): Promise<{ txHash: string }> {
+  /**
+   * Wallet-submit flow (preferred for Catalyst: the user's wallet signs, pays AND submits;
+   * we never relay or co-sign). Adds the wallet's witnesses to the built tx without
+   * re-serialising the body, checks the treasury is still current (409 otherwise) and
+   * returns the signed tx for CIP-30 submitTx. Nothing is broadcast here.
+   */
+  async assemble(v: PilotVaultRef, txCbor: string, witnessHex: string): Promise<{ txCbor: string; txHash: string }> {
+    const tx = this.withWitness(v, txCbor, witnessHex);
+    await this.assertTreasuryCurrent(v, tx);
+    return { txCbor: tx.to_hex(), txHash: tx.transaction_hash().to_hex() };
+  }
+
+  private withWitness(v: PilotVaultRef, txCbor: string, witnessHex: string): FixedTransaction {
     const tx = asBadRequest(() => FixedTransaction.from_hex(txCbor));
     const mint = tx.body().mint();
     const ours =
       mint?.keys().len() &&
       [...Array(mint.keys().len()).keys()].some(i => mint.keys().get(i).to_hex() === v.scriptHash);
     if (!ours) throw new BadRequestException('Not a transaction of this vault');
-
     const vkeys = asBadRequest(() => TransactionWitnessSet.from_hex(witnessHex)).vkeys();
     if (!vkeys || vkeys.len() === 0) throw new BadRequestException('Missing wallet signature');
     for (let i = 0; i < vkeys.len(); i++) tx.add_vkey_witness(vkeys.get(i));
+    return tx;
+  }
+
+  /** Relay flow (fallback for wallets without submitTx): we broadcast the user-signed tx. */
+  async submit(v: PilotVaultRef, txCbor: string, witnessHex: string): Promise<{ txHash: string }> {
+    const tx = this.withWitness(v, txCbor, witnessHex);
 
     // M-3: one treasury UTxO, so a trade built before another one landed is dead.
     // Say so before broadcasting; the client rebuilds and asks for a fresh signature.

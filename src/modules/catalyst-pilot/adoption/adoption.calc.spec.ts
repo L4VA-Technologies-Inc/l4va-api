@@ -135,3 +135,35 @@ describe('catalyst adoption calc', () => {
     });
   });
 });
+
+describe('per-vault breakdown', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { vaultBreakdown } = require('./adoption.calc');
+  const tx = (hash: string, scripts: string[], payer: string, fee = 400_000): PilotTx => ({
+    txHash: hash,
+    blockTime: 1_800_000_000,
+    epochNo: 600,
+    feeLovelace: fee,
+    payers: [payer],
+    runsDeclaredScript: scripts.length > 0,
+    scriptHashes: scripts,
+    consumesPyth: true,
+    movesUsdcx: true,
+  });
+
+  it('splits counted fees by the vault script the tx ran, excluding own wallets', () => {
+    const rows = vaultBreakdown(
+      [tx('a', ['gold'], 'u1'), tx('b', ['gold'], 'u2'), tx('c', ['silver'], 'u1'), tx('d', ['gold'], 'team')],
+      ['gold', 'silver'],
+      new Set(['team'])
+    );
+    const gold = rows.find(
+      (r: { scriptHash: string; integration: string }) => r.scriptHash === 'gold' && r.integration === 'oracle'
+    );
+    expect(gold).toMatchObject({ txCount: 2, grossFeesAda: 0.8, distinctWallets: 2 });
+    const silver = rows.find(
+      (r: { scriptHash: string; integration: string }) => r.scriptHash === 'silver' && r.integration === 'stablecoin'
+    );
+    expect(silver).toMatchObject({ txCount: 1, grossFeesAda: 0.4, distinctWallets: 1 });
+  });
+});

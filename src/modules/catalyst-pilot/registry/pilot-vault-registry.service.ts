@@ -30,12 +30,15 @@ export interface RegisterVaultInput {
 }
 
 const SLUG = /^[a-z0-9][a-z0-9-]{1,40}$/;
+const RESERVED_SLUGS = new Set(['admin', 'new', 'create']);
 const HASH = /^[0-9a-f]{56}$/;
 const OUT_REF = /^[0-9a-f]{64}#\d+$/;
 
 /** Problems of a vault definition against the curated registry (pure, unit tested). */
 export function registrationProblem(input: RegisterVaultInput): string | null {
   if (!SLUG.test(input.slug ?? '')) return 'slug: lowercase letters, digits and dashes';
+  // Static client routes under /pilot/.
+  if (RESERVED_SLUGS.has(input.slug)) return `slug "${input.slug}" is reserved`;
   if (!input.name?.trim()) return 'name is required';
   if (!RWA_ASSETS[input.assetId]) return `unknown asset ${input.assetId}`;
   const template = input.template ?? 'SINGLE_RWA_V5';
@@ -94,6 +97,10 @@ export class PilotVaultRegistryService {
   async live(): Promise<PilotVaultRef[]> {
     const rows = await this.vaults.find({ where: { status: In(['active', 'hidden']) } });
     return rows.map(toRef);
+  }
+
+  async anyStrategy(strategy: VaultStrategyId): Promise<boolean> {
+    return this.vaults.exist({ where: { strategy, status: In(['active', 'hidden']) } });
   }
 
   /** By slug or id. */

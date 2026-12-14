@@ -40,7 +40,39 @@ export interface LevelRule {
   tradePct: number;
 }
 
-export type MandateRule = BandRule | MoveRule | LevelRule;
+/** One macro input of a regime rule (a market-data feed, e.g. "pyth:2307" = US dollar index). */
+export interface MacroSignal {
+  feed: string;
+  label: string;
+  /** +1: a rise of this signal favours holding the asset; -1: a rise works against it. */
+  direction: 1 | -1;
+}
+
+/** A score threshold and the asset share of NAV it calls for. */
+export interface Regime {
+  name: string;
+  /** Applies when the score is >= minScore (highest matching threshold wins). */
+  minScore: number;
+  targetAssetPct: number;
+}
+
+/**
+ * Macro regime: each signal votes +1 / -1 / 0 from its change over `windowHours`
+ * (|change| < deadbandPct = 0), times its direction. The summed score picks a regime;
+ * the vault trades toward its target asset share when off by more than tolerancePct.
+ * Any missing or stale signal = no action (never a guess).
+ */
+export interface RegimeRule {
+  id: string;
+  type: 'regime';
+  windowHours: number;
+  deadbandPct: number;
+  signals: MacroSignal[];
+  regimes: Regime[];
+  tolerancePct: number;
+}
+
+export type MandateRule = BandRule | MoveRule | LevelRule | RegimeRule;
 export type MandateRuleType = MandateRule['type'];
 
 export interface MandateLimits {
@@ -86,6 +118,8 @@ export interface MarketView {
   price: number;
   /** Percent change of the price over the window, null = not enough history. */
   changePct(windowHours: number): number | null;
+  /** Percent change of another feed (macro signal) over the window; null = missing or stale. */
+  feedChangePct?(feed: string, windowHours: number): number | null;
 }
 
 export interface Trigger {

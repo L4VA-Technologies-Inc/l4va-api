@@ -38,7 +38,10 @@ export class PilotConfigService {
     return this.config.get<string>('PYTH_PRO_ACCESS_TOKEN') || undefined;
   }
 
-  /** Declared footprint: our new script hashes / policy ids (CATALYST_FOOTPRINT_SCRIPT_HASHES). */
+  /**
+   * Extra declared footprint ids beyond the vault registry (CATALYST_FOOTPRINT_SCRIPT_HASHES), e.g. a
+   * retired pre-factory vault. Vaults themselves come from catalyst_pilot_vault.
+   */
   get footprintScriptHashes(): string[] {
     return this.list('CATALYST_FOOTPRINT_SCRIPT_HASHES');
   }
@@ -62,21 +65,6 @@ export class PilotConfigService {
   /** Last epoch of the program (687 = 2027-02-23). */
   get windowEndEpoch(): number {
     return Number(this.config.get<string>('CATALYST_WINDOW_END_EPOCH') ?? 687);
-  }
-
-  /** Pilot liquid vault script hash (= VT policy id). */
-  get vaultScriptHash(): string {
-    return this.config.get<string>('CATALYST_VAULT_SCRIPT_HASH') ?? '';
-  }
-
-  /** UTxO holding the vault validator as reference script, "txHash#index". */
-  get vaultRefScript(): string {
-    return this.config.get<string>('CATALYST_VAULT_REF_SCRIPT') ?? '';
-  }
-
-  /** Bech32 of the fee address stored in the vault datum. */
-  get vaultFeeAddress(): string {
-    return this.config.get<string>('CATALYST_VAULT_FEE_ADDRESS') ?? '';
   }
 
   /** Blockfrost (second relay for submits), if a key is configured. */

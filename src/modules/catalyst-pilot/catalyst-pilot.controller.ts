@@ -3,6 +3,7 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 
 import { AdoptionReport, AdoptionService } from './adoption/adoption.service';
+import { PilotGovernanceService } from './governance/pilot-governance.service';
 import { PYTH_FEED } from './pilot.constants';
 import { DisplayPrice, PythPriceService } from './pyth/pyth-price.service';
 import { PilotVaultRegistryService, RegisterVaultInput } from './registry/pilot-vault-registry.service';
@@ -56,7 +57,8 @@ export class CatalystPilotController {
     private readonly adoption: AdoptionService,
     private readonly pyth: PythPriceService,
     private readonly vault: PilotVaultService,
-    private readonly registry: PilotVaultRegistryService
+    private readonly registry: PilotVaultRegistryService,
+    private readonly gov: PilotGovernanceService
   ) {}
 
   @Get('adoption')
@@ -109,7 +111,10 @@ export class CatalystPilotController {
   @UseGuards(AdminGuard)
   @ApiOperation({ summary: 'Register a deployed vault; its datum is checked against the asset registry (admin)' })
   async register(@Body() body: RegisterBody): Promise<Record<string, unknown>> {
-    return publicRef(await this.registry.register(body));
+    const v = await this.registry.register(body);
+    // Starting mandate for the strategy, AI off until an admin reviews it.
+    const mandate = await this.gov.ensureDefaultMandate(v).catch(() => null);
+    return { ...publicRef(v), defaultMandateVersion: mandate?.version ?? null };
   }
 
   @Patch('admin/vaults/:vault/status')
@@ -149,6 +154,14 @@ export class CatalystPilotController {
   @ApiOperation({ summary: 'Status of a submitted pilot tx: confirmed, pending, or expired (safe to retry)' })
   txStatus(@Param('hash') hash: string, @Query('validTo') validTo: string): Promise<{ status: PilotTxStatus }> {
     return this.vault.txStatus(hash, Number(validTo));
+  }
+
+  @Post('vaults/:vault/assemble')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ApiOperation({ summary: "Attach the wallet signature; returns the signed tx for the wallet's own submitTx" })
+  async assemble(@Param('vault') key: string, @Body() body: SubmitBody): Promise<{ txCbor: string; txHash: string }> {
+    const v = await this.registry.get(key);
+    return this.vault.assemble(v, body.txCbor, body.witness);
   }
 
   @Post('vaults/:vault/submit')

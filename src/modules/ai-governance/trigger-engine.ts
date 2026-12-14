@@ -1,4 +1,13 @@
-import { Evaluation, MandateView, MarketView, RuleSide, Trigger, VaultSnapshot } from './ai-governance.types';
+import {
+  Evaluation,
+  MandateView,
+  MarketView,
+  Regime,
+  RegimeRule,
+  RuleSide,
+  Trigger,
+  VaultSnapshot,
+} from './ai-governance.types';
 
 export interface EngineState {
   /** Last time each rule opened a proposal, POSIX ms. */
@@ -65,6 +74,31 @@ export function evaluate(
         }
         break;
       }
+      case 'regime': {
+        const r = regimeOf(rule, market);
+        if ('missing' in r) {
+          skipped.push({ ruleId: rule.id, reason: r.missing });
+          break;
+        }
+        const assetPct = s.navUsd > 0 ? (s.assetUsd / s.navUsd) * 100 : 0;
+        const diff = r.regime.targetAssetPct - assetPct;
+        if (Math.abs(diff) > rule.tolerancePct) {
+          fired = {
+            side: diff > 0 ? 'buy' : 'sell',
+            desiredUsd: (Math.abs(diff) / 100) * s.navUsd,
+            reason:
+              `Macro score ${r.score} (${r.votes.map(v => `${v.label} ${round2(v.change)}%`).join(', ')} over ` +
+              `${rule.windowHours} h) = ${r.regime.name}: target ${r.regime.targetAssetPct}% asset, now ${round2(assetPct)}%`,
+            observed: {
+              score: r.score,
+              assetPct: round2(assetPct),
+              targetAssetPct: r.regime.targetAssetPct,
+              ...Object.fromEntries(r.votes.map(v => [`${v.label}ChangePct`, round2(v.change)])),
+            },
+          };
+        }
+        break;
+      }
       case 'level': {
         const p = market.price;
         const below = rule.below !== undefined && rule.below !== null && p <= rule.below;
@@ -102,6 +136,26 @@ export function evaluate(
     triggers.push({ ruleId: rule.id, type: rule.type, ...fired, maxTradeUsd: round2(maxTradeUsd) });
   }
   return { triggers, skipped };
+}
+
+/** Score and regime of a regime rule, or why it can not be evaluated (pure). */
+export function regimeOf(
+  rule: RegimeRule,
+  market: Pick<MarketView, 'feedChangePct'>
+): { score: number; regime: Regime; votes: { label: string; change: number; vote: number }[] } | { missing: string } {
+  const votes: { label: string; change: number; vote: number }[] = [];
+  for (const sig of rule.signals) {
+    const change = market.feedChangePct?.(sig.feed, rule.windowHours) ?? null;
+    if (change === null || !Number.isFinite(change)) {
+      return { missing: `macro signal ${sig.label} (${sig.feed}) is missing or stale: no action` };
+    }
+    const vote = Math.abs(change) < rule.deadbandPct ? 0 : Math.sign(change) * sig.direction;
+    votes.push({ label: sig.label, change, vote });
+  }
+  const score = votes.reduce((a, v) => a + v.vote, 0);
+  const regime = [...rule.regimes].sort((a, b) => b.minScore - a.minScore).find(x => score >= x.minScore);
+  if (!regime) return { missing: `no regime defined for score ${score}` };
+  return { score, regime, votes };
 }
 
 function globalGuard(s: VaultSnapshot, l: MandateView['limits'], nowMs: number): string | undefined {
@@ -158,6 +212,25 @@ export function validateRules(rules: MandateView['rules']): string | null {
         if (!['buy', 'sell'].includes(r.side) || !pct(r.tradePct) || r.tradePct === 0)
           return `${r.id}: bad side or size`;
         break;
+      case 'regime': {
+        if (!(r.windowHours >= 24 && r.windowHours <= 24 * 90)) return `${r.id}: window must be 1 to 90 days`;
+        if (!(r.deadbandPct >= 0 && r.deadbandPct <= 20)) return `${r.id}: deadband must be 0-20%`;
+        if (!(r.tolerancePct > 0 && r.tolerancePct <= 50)) return `${r.id}: tolerance must be in (0, 50]%`;
+        if (!Array.isArray(r.signals) || r.signals.length < 1 || r.signals.length > 8) return `${r.id}: 1-8 signals`;
+        for (const sig of r.signals) {
+          if (!/^pyth:\d+$/.test(sig.feed ?? '')) return `${r.id}: signal feed must look like pyth:<id>`;
+          if (sig.direction !== 1 && sig.direction !== -1) return `${r.id}: signal direction must be 1 or -1`;
+          if (!sig.label?.trim()) return `${r.id}: signal needs a label`;
+        }
+        if (!Array.isArray(r.regimes) || r.regimes.length < 2) return `${r.id}: at least two regimes`;
+        if (!r.regimes.every(x => pct(x.targetAssetPct) && Number.isInteger(x.minScore) && x.name?.trim()))
+          return `${r.id}: regimes need a name, integer minScore and target 0-100%`;
+        // The lowest regime must cover every possible score, so a score never falls through.
+        if (Math.min(...r.regimes.map(x => x.minScore)) > -r.signals.length) {
+          return `${r.id}: the lowest regime must start at score ${-r.signals.length} or below`;
+        }
+        break;
+      }
       default:
         return `unknown rule type ${(r as { type: string }).type}`;
     }

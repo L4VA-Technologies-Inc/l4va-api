@@ -15,6 +15,8 @@
  * Optional: HOLDER_BUY_USDCX (500), MANDATE_JSON (overrides the test mandate).
  * The vote is closed early by moving voting_ends_at: TEST SHORTCUT, local DB only.
  */
+import * as fs from 'fs';
+
 import {
   Address,
   BaseAddress,
@@ -185,6 +187,14 @@ async function settle(gov: PilotGovernanceService, proposals: Repository<PilotPr
 async function main(): Promise<void> {
   const app = await NestFactory.createApplicationContext(CycleModule, { logger: ['error', 'warn', 'log'] });
   try {
+    if (process.env.STEP === 'register') {
+      // REGISTER_JSON = file with the JSON printed by deploy-pilot-vault.ts (same checks as the admin API).
+      const body = JSON.parse(fs.readFileSync(env('REGISTER_JSON'), 'utf8'));
+      const v = await app.get(PilotVaultRegistryService).register(body);
+      const m = await app.get(PilotGovernanceService).ensureDefaultMandate(v);
+      console.log(`registered ${v.slug} (${v.scriptHash}); default mandate v${m?.version ?? '-'}`);
+      return;
+    }
     const vault = app.get(PilotVaultService);
     // The vault must be registered (POST /catalyst-pilot/admin/vaults); VAULT = its slug.
     const ref = await app.get(PilotVaultRegistryService).get(env('VAULT'));

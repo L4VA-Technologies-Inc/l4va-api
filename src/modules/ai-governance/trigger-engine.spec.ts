@@ -110,3 +110,66 @@ describe('rule validation', () => {
     expect(validateRules([{ ...floor, id: 'bad id!' }])).toContain('rule id');
   });
 });
+
+describe('macro regime rule', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { defaultMandate, rwaAsset } = require('../catalyst-pilot/vault/vault-templates');
+  const regime = defaultMandate('macro_rotation', rwaAsset('gold')).rules[0] as MandateRule;
+  const macro = (changes: Record<string, number | null>): MarketView => ({
+    price: 30,
+    changePct: () => null,
+    feedChangePct: f => (f in changes ? changes[f] : null),
+  });
+  const DXY = 'pyth:2307';
+  const Y10 = 'pyth:1527';
+  const VXX = 'pyth:1772';
+  // NAV 1200: asset 840 = 70%. Limits: minStable 25%, maxTrade 25%.
+  const limits = { ...DEFAULT_LIMITS, minStablePct: 25 };
+
+  it('default macro mandate passes validation', () => {
+    expect(validateRules([regime])).toBeNull();
+    expect(validateRules(defaultMandate('rotation', rwaAsset('gold')).rules)).toBeNull();
+  });
+
+  it('defensive (weak dollar, falling yields, rising VXX) keeps 70%: no trade', () => {
+    const e = run([regime], snap(), macro({ [DXY]: -3, [Y10]: -5, [VXX]: 10 }), {}, limits);
+    expect(e.triggers).toHaveLength(0);
+  });
+
+  it('risk-on sells toward 30%, capped by the per-trade limit', () => {
+    const e = run([regime], snap(), macro({ [DXY]: 3, [Y10]: 5, [VXX]: -10 }), {}, limits);
+    expect(e.triggers).toHaveLength(1);
+    expect(e.triggers[0]).toMatchObject({ side: 'sell', type: 'regime' });
+    expect(e.triggers[0].observed).toMatchObject({ score: -3, targetAssetPct: 30, assetPct: 70 });
+    expect(e.triggers[0].maxTradeUsd).toBe(300); // 25% of NAV, desired 40% = 480
+  });
+
+  it('neutral buys toward 50% from a low asset share', () => {
+    const s = snap({ stableUsd: 840, assetUsd: 360 }); // asset 30%
+    const e = run([regime], s, macro({ [DXY]: 0.5, [Y10]: 2, [VXX]: 0 }), {}, limits);
+    expect(e.triggers[0]).toMatchObject({ side: 'buy' });
+    expect(e.triggers[0].observed).toMatchObject({ score: -1, targetAssetPct: 50 });
+  });
+
+  it('inside tolerance does nothing', () => {
+    const s = snap({ stableUsd: 540, assetUsd: 660 }); // 55% vs neutral 50%, tolerance 7.5
+    expect(run([regime], s, macro({ [DXY]: 0, [Y10]: 0, [VXX]: 0 }), {}, limits).triggers).toHaveLength(0);
+  });
+
+  it('a missing or stale signal means no action', () => {
+    const e = run([regime], snap(), macro({ [DXY]: 3, [Y10]: 5 }), {}, limits);
+    expect(e.triggers).toHaveLength(0);
+    expect(e.skipped[0].reason).toContain('VXX');
+  });
+
+  it('validation rejects regimes that do not cover every score', () => {
+    const bad = {
+      ...regime,
+      regimes: [
+        { name: 'a', minScore: 0, targetAssetPct: 50 },
+        { name: 'b', minScore: 2, targetAssetPct: 70 },
+      ],
+    };
+    expect(validateRules([bad as MandateRule])).toContain('lowest regime');
+  });
+});

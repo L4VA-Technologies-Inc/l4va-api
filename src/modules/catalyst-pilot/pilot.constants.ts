@@ -34,6 +34,10 @@ export const PYTH_FEED = {
   ADA_USD: 16,
   XAG_USD: 345,
   XAU_USD: 346,
+  /** Macro signals for the Macro Intelligence regime rule (off chain only, never priced in a tx). */
+  USD_INDEX: 2307,
+  US_10Y_YIELD: 1527,
+  VXX: 1772,
 } as const;
 
 export const PYTH_PRO_REST_URL = 'https://pyth-lazer.dourolabs.app/v1';
@@ -65,3 +69,6 @@ export const PILOT_TARGETS: Record<'oracle' | 'stablecoin', IntegrationTarget> =
   oracle: { target: 500, floor: 300, minWallets: 30 },
   stablecoin: { target: 1000, floor: 360, minWallets: 36 },
 };
+
+/** Feeds sampled for macro regime rules (stored history; see MarketDataService). */
+export const MACRO_FEEDS = [PYTH_FEED.USD_INDEX, PYTH_FEED.US_10Y_YIELD, PYTH_FEED.VXX] as const;
