@@ -14,6 +14,7 @@ import { PilotSnapshotService } from './governance/pilot-snapshot.service';
 import { PilotErrorTracker } from './monitor/pilot-error-tracker';
 import { PilotMonitorService } from './monitor/pilot-monitor.service';
 import { PilotConfigService } from './pilot-config.service';
+import { PilotHistoryBackfill } from './pyth/pilot-history.backfill';
 import { PilotPriceSampler } from './pyth/pilot-price.sampler';
 import { PythPriceService } from './pyth/pyth-price.service';
 import { PilotVaultRegistryService } from './registry/pilot-vault-registry.service';
@@ -31,6 +32,7 @@ import { AlertsModule } from '@/modules/alerts/alerts.module';
     PilotConfigService,
     PythPriceService,
     PilotPriceSampler,
+    PilotHistoryBackfill,
     AdoptionService,
     AdoptionReportCron,
     PilotErrorTracker,

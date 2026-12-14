@@ -5,7 +5,8 @@ import { Throttle } from '@nestjs/throttler';
 import { AdoptionReport, AdoptionService } from './adoption/adoption.service';
 import { PilotGovernanceService } from './governance/pilot-governance.service';
 import { PilotMonitorService, VaultHealth } from './monitor/pilot-monitor.service';
-import { PYTH_FEED } from './pilot.constants';
+import { MACRO_FEEDS, PYTH_FEED } from './pilot.constants';
+import { BackfillResult, PilotHistoryBackfill } from './pyth/pilot-history.backfill';
 import { DisplayPrice, PythPriceService } from './pyth/pyth-price.service';
 import { PilotVaultRegistryService, RegisterVaultInput } from './registry/pilot-vault-registry.service';
 import { PilotVaultStatus } from './registry/pilot-vault.entity';
@@ -43,6 +44,13 @@ class RegisterBody implements RegisterVaultInput {
   manifest?: Record<string, unknown>;
 }
 
+class BackfillBody {
+  /** Feed ids; default = macro signals + feeds of live vaults. */
+  feeds?: number[];
+  /** Days back, 1..120; default 35 (30-day rule window + margin). */
+  days?: number;
+}
+
 class StatusBody {
   status: PilotVaultStatus;
 }
@@ -60,7 +68,8 @@ export class CatalystPilotController {
     private readonly vault: PilotVaultService,
     private readonly registry: PilotVaultRegistryService,
     private readonly gov: PilotGovernanceService,
-    private readonly monitor: PilotMonitorService
+    private readonly monitor: PilotMonitorService,
+    private readonly history: PilotHistoryBackfill
   ) {}
 
   @Get('adoption')
@@ -107,6 +116,18 @@ export class CatalystPilotController {
   @ApiOperation({ summary: 'Monitor results per vault (also alerted to Slack); ?refresh=1 runs a check now' })
   async health(@Query('refresh') refresh?: string): Promise<VaultHealth[]> {
     return refresh === '1' ? this.monitor.check() : this.monitor.health();
+  }
+
+  @Post('admin/backfill')
+  @UseGuards(AdminGuard)
+  @ApiOperation({
+    summary:
+      'Fill stored price history from Pyth Pro (hourly closes); default: macro signals + live vault feeds, 35 days',
+  })
+  async backfill(@Body() body: BackfillBody): Promise<BackfillResult[]> {
+    const feeds = new Set<number>(body.feeds?.length ? body.feeds : [...MACRO_FEEDS]);
+    if (!body.feeds?.length) for (const v of await this.registry.live()) feeds.add(v.asset.feedId);
+    return this.history.backfill([...feeds], body.days ?? 35);
   }
 
   @Get('admin/vaults')

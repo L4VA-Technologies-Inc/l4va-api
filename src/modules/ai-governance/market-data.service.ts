@@ -25,10 +25,10 @@ const MACRO_MAX_AGE_MS = 80 * 3_600_000;
 export class MarketDataService {
   constructor(@InjectRepository(AiMarketPrice) private readonly prices: Repository<AiMarketPrice>) {}
 
-  async record(feed: string, price: number, sampledAt: Date, confidence?: number, session?: string): Promise<void> {
+  async record(feed: string, price: number, sampledAt: Date, confidence?: number, session?: string): Promise<boolean> {
     // One row per feed and publisher time: re-sampling an unchanged price is a no-op.
     const exists = await this.prices.exist({ where: { feed, sampled_at: sampledAt } });
-    if (exists) return;
+    if (exists) return false;
     await this.prices.insert({
       feed,
       price: String(price),
@@ -36,6 +36,7 @@ export class MarketDataService {
       market_session: session ?? null,
       sampled_at: sampledAt,
     });
+    return true;
   }
 
   async history(feed: string, fromMs: number, toMs = Date.now()): Promise<PricePoint[]> {

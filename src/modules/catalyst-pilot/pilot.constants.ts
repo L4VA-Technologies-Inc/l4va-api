@@ -72,3 +72,16 @@ export const PILOT_TARGETS: Record<'oracle' | 'stablecoin', IntegrationTarget> =
 
 /** Feeds sampled for macro regime rules (stored history; see MarketDataService). */
 export const MACRO_FEEDS = [PYTH_FEED.USD_INDEX, PYTH_FEED.US_10Y_YIELD, PYTH_FEED.VXX] as const;
+
+/** Pyth Pro history (TradingView-style OHLC), for backfilling stored samples. At most 500 candles a call. */
+export const PYTH_PRO_HISTORY_URL = 'https://pyth.dourolabs.app/v1';
+
+/** Pyth Pro symbols of the feeds we sample, for the history API (it takes symbols, not ids). */
+export const PYTH_SYMBOL: Record<number, string> = {
+  [PYTH_FEED.ADA_USD]: 'Crypto.ADA/USD',
+  [PYTH_FEED.XAG_USD]: 'Metal.XAG/USD',
+  [PYTH_FEED.XAU_USD]: 'Metal.XAU/USD',
+  [PYTH_FEED.USD_INDEX]: 'FX.USDXY',
+  [PYTH_FEED.US_10Y_YIELD]: 'InterestRate.US10Y',
+  [PYTH_FEED.VXX]: 'Equity.US.VXX/USD',
+};

@@ -37,13 +37,20 @@ import { Repository } from 'typeorm';
 import { SnakeNamingStrategy } from 'typeorm-naming-strategies';
 
 import { User } from '../../database/user.entity';
+import { macroInputs } from '../../modules/ai-governance/ai-governance.service';
+import { RegimeRule } from '../../modules/ai-governance/ai-governance.types';
+import { MarketDataService } from '../../modules/ai-governance/market-data.service';
+import { regimeOf } from '../../modules/ai-governance/trigger-engine';
 import { CatalystPilotModule } from '../../modules/catalyst-pilot/catalyst-pilot.module';
 import { PilotProposal } from '../../modules/catalyst-pilot/governance/pilot-governance.entities';
 import { PilotGovernanceService } from '../../modules/catalyst-pilot/governance/pilot-governance.service';
 import { PilotMonitorService } from '../../modules/catalyst-pilot/monitor/pilot-monitor.service';
+import { MACRO_FEEDS } from '../../modules/catalyst-pilot/pilot.constants';
+import { PilotHistoryBackfill } from '../../modules/catalyst-pilot/pyth/pilot-history.backfill';
 import { PilotVaultRegistryService } from '../../modules/catalyst-pilot/registry/pilot-vault-registry.service';
 import type { PilotVaultRef } from '../../modules/catalyst-pilot/registry/pilot-vault.ref';
 import { PilotVaultService } from '../../modules/catalyst-pilot/vault/pilot-vault.service';
+import { defaultMandate, rwaAsset } from '../../modules/catalyst-pilot/vault/vault-templates';
 
 const env = (k: string): string => {
   const v = process.env[k];
@@ -188,6 +195,18 @@ async function settle(gov: PilotGovernanceService, proposals: Repository<PilotPr
 async function main(): Promise<void> {
   const app = await NestFactory.createApplicationContext(CycleModule, { logger: ['error', 'warn', 'log'] });
   try {
+    if (process.env.STEP === 'macro-backfill') {
+      // Stored history for the macro regime rule (+ vault feeds); DAYS default 35.
+      const feeds: number[] = [...MACRO_FEEDS];
+      for (const v of await app.get(PilotVaultRegistryService).live()) feeds.push(v.asset.feedId);
+      const r = await app.get(PilotHistoryBackfill).backfill([...new Set(feeds)], Number(process.env.DAYS ?? 35));
+      console.log(JSON.stringify(r, null, 2));
+      // What the default macro rule would decide today on this history.
+      const rule = defaultMandate('macro_rotation', rwaAsset('gold')).rules![0] as RegimeRule;
+      const view = await app.get(MarketDataService).view('pyth:346', 0, [], Date.now(), macroInputs([rule]));
+      console.log('macro regime today:', JSON.stringify(regimeOf(rule, view)));
+      return;
+    }
     if (process.env.STEP === 'health') {
       // Runs the monitor once (Slack alerts follow the usual env rules).
       console.log(JSON.stringify(await app.get(PilotMonitorService).check(), null, 2));
