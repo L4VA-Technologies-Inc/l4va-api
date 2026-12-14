@@ -4,6 +4,7 @@ import { Throttle } from '@nestjs/throttler';
 
 import { AdoptionReport, AdoptionService } from './adoption/adoption.service';
 import { PilotGovernanceService } from './governance/pilot-governance.service';
+import { PilotMonitorService, VaultHealth } from './monitor/pilot-monitor.service';
 import { PYTH_FEED } from './pilot.constants';
 import { DisplayPrice, PythPriceService } from './pyth/pyth-price.service';
 import { PilotVaultRegistryService, RegisterVaultInput } from './registry/pilot-vault-registry.service';
@@ -58,7 +59,8 @@ export class CatalystPilotController {
     private readonly pyth: PythPriceService,
     private readonly vault: PilotVaultService,
     private readonly registry: PilotVaultRegistryService,
-    private readonly gov: PilotGovernanceService
+    private readonly gov: PilotGovernanceService,
+    private readonly monitor: PilotMonitorService
   ) {}
 
   @Get('adoption')
@@ -98,6 +100,13 @@ export class CatalystPilotController {
   @ApiOperation({ summary: 'Listed vaults (registry only, no chain reads)' })
   async vaults(): Promise<Record<string, unknown>[]> {
     return (await this.registry.list()).map(publicRef);
+  }
+
+  @Get('admin/health')
+  @UseGuards(AdminGuard)
+  @ApiOperation({ summary: 'Monitor results per vault (also alerted to Slack); ?refresh=1 runs a check now' })
+  async health(@Query('refresh') refresh?: string): Promise<VaultHealth[]> {
+    return refresh === '1' ? this.monitor.check() : this.monitor.health();
   }
 
   @Get('admin/vaults')

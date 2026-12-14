@@ -57,6 +57,12 @@ export class MarketDataService {
     return Number(row.price);
   }
 
+  /** Time of the newest stored sample of a feed, POSIX ms (null = never sampled). */
+  async lastSampleAt(feed: string): Promise<number | null> {
+    const row = await this.prices.findOne({ where: { feed }, order: { sampled_at: 'DESC' } });
+    return row ? row.sampled_at.getTime() : null;
+  }
+
   async firstSampleAt(feed: string): Promise<number | null> {
     const row = await this.prices.findOne({
       where: { feed, sampled_at: MoreThanOrEqual(new Date(0)) },

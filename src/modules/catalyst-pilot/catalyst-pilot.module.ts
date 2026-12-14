@@ -11,6 +11,8 @@ import { PilotProposal, PilotVote } from './governance/pilot-governance.entities
 import { PilotGovernanceService } from './governance/pilot-governance.service';
 import { PilotHoldersService } from './governance/pilot-holders.service';
 import { PilotSnapshotService } from './governance/pilot-snapshot.service';
+import { PilotErrorTracker } from './monitor/pilot-error-tracker';
+import { PilotMonitorService } from './monitor/pilot-monitor.service';
 import { PilotConfigService } from './pilot-config.service';
 import { PilotPriceSampler } from './pyth/pilot-price.sampler';
 import { PythPriceService } from './pyth/pyth-price.service';
@@ -31,7 +33,9 @@ import { AlertsModule } from '@/modules/alerts/alerts.module';
     PilotPriceSampler,
     AdoptionService,
     AdoptionReportCron,
+    PilotErrorTracker,
     PilotVaultService,
+    PilotMonitorService,
     PilotVaultRegistryService,
     PilotHoldersService,
     PilotSnapshotService,

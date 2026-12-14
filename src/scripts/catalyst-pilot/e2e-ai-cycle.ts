@@ -40,6 +40,7 @@ import { User } from '../../database/user.entity';
 import { CatalystPilotModule } from '../../modules/catalyst-pilot/catalyst-pilot.module';
 import { PilotProposal } from '../../modules/catalyst-pilot/governance/pilot-governance.entities';
 import { PilotGovernanceService } from '../../modules/catalyst-pilot/governance/pilot-governance.service';
+import { PilotMonitorService } from '../../modules/catalyst-pilot/monitor/pilot-monitor.service';
 import { PilotVaultRegistryService } from '../../modules/catalyst-pilot/registry/pilot-vault-registry.service';
 import type { PilotVaultRef } from '../../modules/catalyst-pilot/registry/pilot-vault.ref';
 import { PilotVaultService } from '../../modules/catalyst-pilot/vault/pilot-vault.service';
@@ -187,6 +188,11 @@ async function settle(gov: PilotGovernanceService, proposals: Repository<PilotPr
 async function main(): Promise<void> {
   const app = await NestFactory.createApplicationContext(CycleModule, { logger: ['error', 'warn', 'log'] });
   try {
+    if (process.env.STEP === 'health') {
+      // Runs the monitor once (Slack alerts follow the usual env rules).
+      console.log(JSON.stringify(await app.get(PilotMonitorService).check(), null, 2));
+      return;
+    }
     if (process.env.STEP === 'register') {
       // REGISTER_JSON = file with the JSON printed by deploy-pilot-vault.ts (same checks as the admin API).
       const body = JSON.parse(fs.readFileSync(env('REGISTER_JSON'), 'utf8'));

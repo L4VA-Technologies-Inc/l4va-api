@@ -4,9 +4,11 @@ import {
   ConflictException,
   Injectable,
   Logger,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 
+import { PilotErrorTracker } from '../monitor/pilot-error-tracker';
 import { PilotConfigService } from '../pilot-config.service';
 import { PythPriceService } from '../pyth/pyth-price.service';
 import type { PilotVaultRef } from '../registry/pilot-vault.ref';
@@ -126,8 +128,26 @@ export class PilotVaultService {
 
   constructor(
     private readonly cfg: PilotConfigService,
-    private readonly pyth: PythPriceService
+    private readonly pyth: PythPriceService,
+    @Optional() private readonly errors?: PilotErrorTracker
   ) {}
+
+  /** Runs a user-flow step and records its failure for the monitor (then rethrows). */
+  private async tracked<T>(v: PilotVaultRef, kind: 'build' | 'submit', fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (err) {
+      // Bad user input (4xx other than a stale vault) is not a system failure.
+      const stale = err instanceof ConflictException;
+      // A node rejection ("Submit failed") is a real failure even though it is a 400.
+      const nodeRejected = err instanceof BadRequestException && err.message.startsWith('Submit failed');
+      const userError = err instanceof BadRequestException && !stale && !nodeRejected;
+      if (!userError) {
+        this.errors?.record(v.slug, stale ? 'stale' : kind, err instanceof Error ? err.message : String(err));
+      }
+      throw err;
+    }
+  }
 
   async view(v: PilotVaultRef): Promise<VaultView> {
     const s = await this.snapshot(v);
@@ -146,7 +166,11 @@ export class PilotVaultService {
     };
   }
 
-  async buildBuy(v: PilotVaultRef, userAddress: string, depositUnits: bigint): Promise<BuiltTx<BuyQuote>> {
+  buildBuy(v: PilotVaultRef, userAddress: string, depositUnits: bigint): Promise<BuiltTx<BuyQuote>> {
+    return this.tracked(v, 'build', () => this.buildBuyInner(v, userAddress, depositUnits));
+  }
+
+  private async buildBuyInner(v: PilotVaultRef, userAddress: string, depositUnits: bigint): Promise<BuiltTx<BuyQuote>> {
     if (depositUnits <= 0n) throw new BadRequestException('deposit must be positive');
     const s = await this.tradableSnapshot(v);
     const quote = asBadRequest(() => quoteBuy(depositUnits, s.navBuy, s.state.vtSupply, s.state.feeBps));
@@ -164,7 +188,11 @@ export class PilotVaultService {
     return { txCbor, quote, priceTimestampMs: Number(s.priceTsMs), validToMs };
   }
 
-  async buildRedeem(v: PilotVaultRef, userAddress: string, vtIn: bigint): Promise<BuiltTx<RedeemQuote>> {
+  buildRedeem(v: PilotVaultRef, userAddress: string, vtIn: bigint): Promise<BuiltTx<RedeemQuote>> {
+    return this.tracked(v, 'build', () => this.buildRedeemInner(v, userAddress, vtIn));
+  }
+
+  private async buildRedeemInner(v: PilotVaultRef, userAddress: string, vtIn: bigint): Promise<BuiltTx<RedeemQuote>> {
     if (vtIn <= 0n) throw new BadRequestException('amount must be positive');
     const s = await this.tradableSnapshot(v);
     const quote = asBadRequest(() => quoteRedeem(vtIn, s.navRedeem, s.state.vtSupply, s.state.feeBps, s.usdcxHeld));
@@ -192,7 +220,15 @@ export class PilotVaultService {
    * re-serialising the body, checks the treasury is still current (409 otherwise) and
    * returns the signed tx for CIP-30 submitTx. Nothing is broadcast here.
    */
-  async assemble(v: PilotVaultRef, txCbor: string, witnessHex: string): Promise<{ txCbor: string; txHash: string }> {
+  assemble(v: PilotVaultRef, txCbor: string, witnessHex: string): Promise<{ txCbor: string; txHash: string }> {
+    return this.tracked(v, 'submit', () => this.assembleInner(v, txCbor, witnessHex));
+  }
+
+  private async assembleInner(
+    v: PilotVaultRef,
+    txCbor: string,
+    witnessHex: string
+  ): Promise<{ txCbor: string; txHash: string }> {
     const tx = this.withWitness(v, txCbor, witnessHex);
     await this.assertTreasuryCurrent(v, tx);
     return { txCbor: tx.to_hex(), txHash: tx.transaction_hash().to_hex() };
@@ -212,7 +248,11 @@ export class PilotVaultService {
   }
 
   /** Relay flow (fallback for wallets without submitTx): we broadcast the user-signed tx. */
-  async submit(v: PilotVaultRef, txCbor: string, witnessHex: string): Promise<{ txHash: string }> {
+  submit(v: PilotVaultRef, txCbor: string, witnessHex: string): Promise<{ txHash: string }> {
+    return this.tracked(v, 'submit', () => this.submitInner(v, txCbor, witnessHex));
+  }
+
+  private async submitInner(v: PilotVaultRef, txCbor: string, witnessHex: string): Promise<{ txHash: string }> {
     const tx = this.withWitness(v, txCbor, witnessHex);
 
     // M-3: one treasury UTxO, so a trade built before another one landed is dead.
