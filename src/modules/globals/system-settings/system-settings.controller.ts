@@ -107,6 +107,7 @@ export class SystemSettingsController {
       evm_vault_cancel_enabled: this.systemSettingsService.evmVaultCancelEnabled,
       evm_contribution_withdraw_enabled: this.systemSettingsService.evmContributionWithdrawEnabled,
       evm_staking_enabled: this.systemSettingsService.evmStakingEnabled,
+      evm_nft_marketplace_enabled: this.systemSettingsService.evmNftMarketplaceEnabled,
       vault_archetypes_enabled: {
         [ChainType.cardano]: this.systemSettingsService.vaultArchetypesEnabled(ChainType.cardano),
         [ChainType.robinhood]: this.systemSettingsService.vaultArchetypesEnabled(ChainType.robinhood),
