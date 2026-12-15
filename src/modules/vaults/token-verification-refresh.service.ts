@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { ILike, Not, Repository } from 'typeorm';
 
 import { DexHunterService } from '../dexhunter/dexhunter.service';
 import { WayUpPricingService } from '../wayup/wayup-pricing.service';
@@ -32,7 +32,7 @@ export class TokenVerificationRefreshService {
     }
 
     const pending = await this.tokenVerificationRepository.find({
-      where: { is_verified: false },
+      where: { is_verified: false, policy_id: Not(ILike('0x%')) },
       order: { updated_at: 'ASC' },
       take: BATCH_SIZE,
     });
