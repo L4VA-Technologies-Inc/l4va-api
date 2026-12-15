@@ -57,6 +57,7 @@ import { DexHunterPricingService } from '@/modules/dexhunter/dexhunter-pricing.s
 import { DexHunterService } from '@/modules/dexhunter/dexhunter.service';
 import { SystemSettingsService } from '@/modules/globals/system-settings/system-settings.service';
 import { NftMarketService, isNftMarketAction } from '@/modules/nft-market/nft-market.service';
+import { nftContractsOf, unverifiedEvmCollections } from '@/modules/nft-market/verified-collections';
 import { RewardEventProducer } from '@/modules/rewards/services/reward-event-producer.service';
 import { TapToolsClient } from '@/modules/taptools/taptools.client';
 import { PaginatedResponseDto } from '@/modules/vaults/dto/paginated-response.dto';
@@ -1843,6 +1844,21 @@ export class GovernanceService {
               'At least one ERC-20/ERC-721 contract address must be selected for expansion'
             );
           }
+          // Expansion can bring new NFT collections in: same verified-collection gate as creation.
+          const expansionNfts = await nftContractsOf(
+            this.evmContractReader.publicClient,
+            expansionEvmAssets.map(a => a.contractAddress)
+          );
+          const unverifiedNfts = await unverifiedEvmCollections(
+            this.tokenVerificationRepository,
+            Number(this.configService.get('EVM_CHAIN_ID')),
+            expansionNfts
+          );
+          if (unverifiedNfts.length > 0) {
+            throw new BadRequestException(
+              `NFT collection(s) not on the verified list: ${unverifiedNfts.join(', ')}. Only verified collections can be added.`
+            );
+          }
 
           if (expansionNoLimit && expansionNoMax) {
             throw new BadRequestException(
@@ -3189,7 +3205,10 @@ export class GovernanceService {
       const isBuy = action.exec === ExecType.BUY;
       const isOffer = action.exec === ExecType.OFFER;
       const isCancelOffer = action.exec === ExecType.CANCEL_OFFER;
-      const isSwapAction = action.slippage !== undefined || action.market?.toLowerCase() === 'dexhunter';
+      // NFT_SELL_OFFER / NFT_BUY keep a market-data snapshot object in `market`, not a market name.
+      const isSwapAction =
+        action.slippage !== undefined ||
+        (typeof action.market === 'string' && action.market.toLowerCase() === 'dexhunter');
 
       if (isBuy || isOffer || isCancelOffer) {
         let wayupUrl: string | undefined;

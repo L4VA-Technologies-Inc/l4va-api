@@ -6,9 +6,12 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { getAddress, verifyTypedData, zeroAddress, type Address, type Hex } from 'viem';
 
+import { unverifiedEvmCollections } from './verified-collections';
+
 import { EvmContribution } from '@/database/evm-contribution.entity';
 import { EvmExternalPosition, EvmPositionStatus } from '@/database/evm-external-position.entity';
 import { EvmNftOffer, EvmNftOfferStatus } from '@/database/evm-nft-offer.entity';
+import { TokenVerification } from '@/database/token-verification.entity';
 import { Vault } from '@/database/vault.entity';
 import { SystemSettingsService } from '@/modules/globals/system-settings/system-settings.service';
 import { OpenSeaPricingService, type NftMarketData } from '@/modules/opensea/opensea-pricing.service';
@@ -107,6 +110,7 @@ export class NftMarketService {
     @InjectRepository(EvmNftOffer) private readonly offers: Repository<EvmNftOffer>,
     @InjectRepository(EvmExternalPosition) private readonly positions: Repository<EvmExternalPosition>,
     @InjectRepository(EvmContribution) private readonly contributions: Repository<EvmContribution>,
+    @InjectRepository(TokenVerification) private readonly verifications: Repository<TokenVerification>,
     private readonly reader: EvmContractReader,
     private readonly swapService: EvmSwapService,
     private readonly opensea: OpenSeaPricingService,
@@ -528,6 +532,12 @@ export class NftMarketService {
         }
         if (a.tokenId != null && BigInt(a.tokenId) !== listing.tokenId) {
           throw new BadRequestException('Listing is for a different token');
+        }
+        const [unverified] = await unverifiedEvmCollections(this.verifications, this.chainId, [listing.nft]);
+        if (unverified) {
+          throw new BadRequestException(
+            `Collection ${listing.nft} is not on the verified list; only verified collections can be bought`
+          );
         }
         if (listing.price > BigInt(a.maxPriceWei)) {
           throw new BadRequestException(`Listing price ${listing.price} is above maxPriceWei`);

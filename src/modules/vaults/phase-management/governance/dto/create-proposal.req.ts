@@ -250,9 +250,10 @@ export class MarketplaceActionDto {
 
   // ===== Common fields =====
   @ApiProperty({
-    description: 'Market platform',
+    description: 'Market platform (not used by NFT_SELL_OFFER / NFT_BUY: those always go through Seaport)',
     default: 'WayUp',
   })
+  @ValidateIf(o => o.exec !== 'NFT_SELL_OFFER' && o.exec !== 'NFT_BUY')
   @IsString()
   market: string;
 
