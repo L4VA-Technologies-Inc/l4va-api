@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { OnEvent } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
+import { formatEther } from 'viem';
 
 import { User } from '@/database/user.entity';
 import { GovernanceActionStatus, NotificationService } from '@/modules/notification/notification.service';
@@ -701,5 +702,32 @@ export class NotificationEventsListener {
         );
       }
     }
+  }
+
+  /** A buyer offered on a vault NFT (Robinhood): VT holders and the owner can put it to a vote. */
+  @OnEvent('nft_offer.received')
+  async handleNftOfferReceived(event: {
+    vaultId: string;
+    vaultName: string;
+    nftContract: string;
+    tokenId: string;
+    priceWei: string;
+    diffPctVsFloor: number | null;
+    recipientIds: string[];
+  }) {
+    const eth = formatEther(BigInt(event.priceWei));
+    const vsFloor =
+      event.diffPctVsFloor === null
+        ? ''
+        : ` (${event.diffPctVsFloor >= 0 ? '+' : ''}${event.diffPctVsFloor.toFixed(1)}% vs floor)`;
+    await this.notificationService.sendBulkNotification(
+      {
+        title: `New offer on ${event.vaultName} NFT`,
+        description: `New offer on NFT #${event.tokenId}: ${eth} WETH${vsFloor}. Holders can propose to sell at this offer.`,
+        vaultId: event.vaultId,
+        vaultName: event.vaultName,
+      },
+      event.recipientIds
+    );
   }
 }

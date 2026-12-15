@@ -113,6 +113,13 @@ export class EvmExternalPosition {
   })
   underlying_returned?: string;
 
+  /** NFT bought by this position (SeaportNftAdapter receipts are fungible, so the map lives here). */
+  @Column({ name: 'nft_contract', type: 'varchar', length: 42, nullable: true })
+  nft_contract?: string | null;
+
+  @Column({ name: 'nft_token_id', type: 'varchar', nullable: true })
+  nft_token_id?: string | null;
+
   @Column({ name: 'open_tx_hash', type: 'varchar', nullable: true })
   open_tx_hash?: string;
 

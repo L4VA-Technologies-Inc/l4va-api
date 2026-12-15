@@ -13,16 +13,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { instanceToPlain, plainToInstance } from 'class-transformer';
 import * as csv from 'csv-parse';
 import { Brackets, FindOperator, In, Not, Raw, Repository } from 'typeorm';
-import {
-  keccak256,
-  encodePacked,
-  formatEther,
-  formatUnits,
-  parseEther,
-  createPublicClient,
-  parseAbi,
-  type Address,
-} from 'viem';
+import { keccak256, encodePacked, formatEther, formatUnits, parseEther, createPublicClient, type Address } from 'viem';
 
 import { DexHunterService } from '../dexhunter/dexhunter.service';
 import { GoogleCloudStorageService } from '../google_cloud/google_bucket/bucket.service';
@@ -119,6 +110,7 @@ import {
 } from '@/modules/ai/spec/resolve-spec';
 import { DistributionCalculationService } from '@/modules/distribution/distribution-calculation.service';
 import { SystemSettingsService } from '@/modules/globals/system-settings';
+import { nftContractsOf, unverifiedEvmCollections } from '@/modules/nft-market/verified-collections';
 import { ClaimsService } from '@/modules/vaults/claims/claims.service';
 import { CollectionItemDto } from '@/modules/vaults/dto/get-collection-names.dto';
 import { AssetValuationMethod, AssetOriginType, AssetStatus, AssetType } from '@/types/asset.types';
@@ -226,10 +218,6 @@ function normalizeMinAcquireThresholdForDb(
 // ---------------------------------------------------------------------------
 /** Recipients listed on an expansion card; the card shows the full count. */
 const EXPANSION_RECIPIENTS_LIMIT = 25;
-
-const ERC165_ABI = parseAbi(['function supportsInterface(bytes4 interfaceId) view returns (bool)']);
-const ERC721_INTERFACE_ID = '0x80ac58cd' as const;
-const ERC1155_INTERFACE_ID = '0xd9b67a26' as const;
 
 /** Admin txs of the EVM termination flow, nested under the termination card. */
 const EVM_TERMINATION_TX_TYPES = [
@@ -373,50 +361,30 @@ export class VaultsService {
   }
 
   /**
-   * Rejects EVM asset-whitelist entries that are NFT collections (ERC721/ERC1155)
-   * when evm_nft_assets_enabled is off. Detected via ERC-165 supportsInterface
-   * rather than a client-supplied type, since whitelist entries carry no NFT/FT
-   * marker of their own.
+   * Robinhood whitelist NFT gate. NFT collections (ERC-721/1155, detected via ERC-165 since
+   * whitelist entries carry no NFT/FT marker) need the `evm_nft_assets_enabled` flag and, off
+   * testnet, a verified `token_verifications` row: the admin-curated collection list.
    */
   private async assertNoNftWhitelistEntriesForEvm(contractAddresses: string[]): Promise<void> {
-    if (this.systemSettingsService.evmNftAssetsEnabled || contractAddresses.length === 0) {
+    if (contractAddresses.length === 0) {
       return;
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const client: any = this.getEvmPublicClient();
-    const nftAddresses: string[] = [];
-
-    await Promise.all(
-      contractAddresses.map(async address => {
-        const [isErc721, isErc1155] = await Promise.all([
-          client
-            .readContract({
-              address: address as Address,
-              abi: ERC165_ABI,
-              functionName: 'supportsInterface',
-              args: [ERC721_INTERFACE_ID],
-            })
-            .catch(() => false),
-          client
-            .readContract({
-              address: address as Address,
-              abi: ERC165_ABI,
-              functionName: 'supportsInterface',
-              args: [ERC1155_INTERFACE_ID],
-            })
-            .catch(() => false),
-        ]);
-
-        if (isErc721 || isErc1155) {
-          nftAddresses.push(address);
-        }
-      })
-    );
-
-    if (nftAddresses.length > 0) {
+    const nftAddresses = await nftContractsOf(this.getEvmPublicClient(), contractAddresses);
+    if (nftAddresses.length === 0) return;
+    if (!this.systemSettingsService.evmNftAssetsEnabled) {
       throw new BadRequestException(
         `NFT assets are temporarily disabled for this chain. Remove NFT contract(s) from the whitelist: ${nftAddresses.join(', ')}`
+      );
+    }
+    const unverified = await unverifiedEvmCollections(
+      this.tokenVerificationRepository,
+      Number(this.configService.get('EVM_CHAIN_ID')),
+      nftAddresses
+    );
+    if (unverified.length > 0) {
+      throw new BadRequestException(
+        `NFT collection(s) not on the verified list: ${unverified.join(', ')}. Only verified collections can be whitelisted.`
       );
     }
   }

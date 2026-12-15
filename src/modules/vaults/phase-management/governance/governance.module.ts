@@ -42,6 +42,7 @@ import { Vote } from '@/database/vote.entity';
 import { AlertsModule } from '@/modules/alerts/alerts.module';
 import { DexHunterModule } from '@/modules/dexhunter/dexhunter.module';
 import { DistributionCalculationModule } from '@/modules/distribution/distribution-calculation.module';
+import { NftMarketModule } from '@/modules/nft-market/nft-market.module';
 import { RedisModule } from '@/modules/redis/redis.module';
 import { RewardsModule } from '@/modules/rewards/rewards.module';
 import { TapToolsPricingModule } from '@/modules/taptools/taptools-pricing.module';
@@ -70,6 +71,7 @@ import { WayUpModule } from '@/modules/wayup/wayup.module';
     ]),
     RedisModule,
     SnapshotModule,
+    NftMarketModule,
     AssetsModule,
     WayUpModule,
     TreasureWalletModule,
