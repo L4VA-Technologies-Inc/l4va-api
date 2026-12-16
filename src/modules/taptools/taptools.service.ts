@@ -38,6 +38,7 @@ import { User } from '@/database/user.entity';
 import { Vault } from '@/database/vault.entity';
 import { AlertsService } from '@/modules/alerts/alerts.service';
 import { SystemSettingsService } from '@/modules/globals/system-settings/system-settings.service';
+import { OpenSeaPricingService } from '@/modules/opensea/opensea-pricing.service';
 import { PriceService } from '@/modules/price/price.service';
 import { AssetsService } from '@/modules/vaults/assets/assets.service';
 import { votingBalances } from '@/modules/vaults/phase-management/governance/voting-power.util';
@@ -205,6 +206,7 @@ export class TaptoolsService {
     private readonly alertsService: AlertsService,
     private readonly tapToolsClient: TapToolsClient,
     private readonly vyfiService: VyfiService,
+    private readonly openSeaPricing: OpenSeaPricingService,
     @Optional() @Inject('TreasuryWalletService') private readonly treasuryWalletService?: TreasuryWalletService
   ) {
     this.isMainnet = this.configService.get<string>('CARDANO_NETWORK') === 'mainnet';
@@ -2552,6 +2554,23 @@ export class TaptoolsService {
   // EVM (Robinhood chain) wallet asset fetching
   // ---------------------------------------------------------------------------
 
+  /** Mainnet NFT unit price in ADA from OpenSea (floor/recent sales with haircut); null when unpriced. */
+  private async getOpenSeaNftPriceAda(contractAddress: string, adaPriceUsd: number): Promise<number | null> {
+    if (adaPriceUsd <= 0) return null;
+    try {
+      const price = await this.openSeaPricing.getConservativePriceWei(contractAddress, '0');
+      if (!price) return null;
+      const ethPriceUsd = await this.priceService.getEthPrice();
+      if (!ethPriceUsd || ethPriceUsd <= 0) return null;
+      return ((Number(price.wei) / 1e18) * ethPriceUsd) / adaPriceUsd;
+    } catch (error) {
+      this.logger.warn(
+        `OpenSea NFT price unavailable for ${contractAddress}: ${error instanceof Error ? error.message : error}`
+      );
+      return null;
+    }
+  }
+
   /**
    * Resolve the ADA price for an EVM asset.
    *
@@ -2592,7 +2611,13 @@ export class TaptoolsService {
       if (!feedConfig.allowDexscreenerFallback) return null;
     }
 
-    // 4. Mainnet — DexScreener fallback
+    // 4. Mainnet NFTs — OpenSea collection price (same conservative price the lock-time valuation uses).
+    //    Chainlink and DexScreener do not price NFT collections.
+    if (isNft) {
+      return this.getOpenSeaNftPriceAda(contractAddress, adaPriceUsd);
+    }
+
+    // 5. Mainnet — DexScreener fallback
     const dexPriceUsd = await this.getDexScreenerPriceUsd(contractAddress);
     if (dexPriceUsd !== null && adaPriceUsd > 0) return dexPriceUsd / adaPriceUsd;
 
