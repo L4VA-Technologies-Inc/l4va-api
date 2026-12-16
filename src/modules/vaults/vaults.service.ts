@@ -3727,12 +3727,44 @@ export class VaultsService {
    * @param collections - Array of policy objects to look up
    * @returns Array of TokenVerification records (saved or unsaved) with verification data
    */
+  /** Manually verified EVM collections (0x addresses) from token_verifications. */
+  async getVerifiedEvmCollections(): Promise<TokenVerification[]> {
+    return this.tokenVerificationRepository
+      .createQueryBuilder('t')
+      .where('t.is_verified = true')
+      .andWhere("t.policy_id ILIKE '0x%'")
+      .orderBy('t.collection_name', 'ASC')
+      .getMany();
+  }
+
   async getCollections(collections: CollectionItemDto[]): Promise<TokenVerification[]> {
     return await Promise.all(collections.map(collection => this.getCollectionInfoByCollectionItem(collection)));
   }
 
   private async getCollectionInfoByCollectionItem(collection: CollectionItemDto): Promise<TokenVerification> {
     const { policyId, assetName } = collection;
+
+    // EVM contract addresses: only our manual whitelist applies. Cardano lookups
+    // (DexHunter / WayUp) know nothing about 0x addresses, so never call them.
+    if (/^0x[0-9a-fA-F]{40}$/.test(policyId)) {
+      const evmRow = await this.tokenVerificationRepository
+        .createQueryBuilder('t')
+        .where('LOWER(t.policy_id) = :addr', { addr: policyId.toLowerCase() })
+        .orderBy('t.is_verified', 'DESC')
+        .getOne();
+      return (
+        evmRow ??
+        Object.assign(new TokenVerification(), {
+          policy_id: policyId.toLowerCase(),
+          token_id: null,
+          collection_name: null,
+          is_verified: false,
+          platform: null,
+          is_lp_token: false,
+          lp_pool_onchain_id: null,
+        })
+      );
+    }
 
     // Always check database first for manually registered tokens (including LP tokens)
     const existing = await this.tokenVerificationRepository.findOne({
