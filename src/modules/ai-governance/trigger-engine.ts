@@ -37,7 +37,19 @@ export function evaluate(
   const triggers: Trigger[] = [];
 
   for (const rule of mandate.rules) {
-    let fired: { side: RuleSide; desiredUsd: number; reason: string; observed: Trigger['observed'] } | null = null;
+    let fired: {
+      side: RuleSide;
+      asset?: string;
+      desiredUsd: number;
+      reason: string;
+      observed: Trigger['observed'];
+    } | null = null;
+
+    // Basket vaults trade one asset at a time: only regime rules with target weights apply.
+    if (s.assets && !(rule.type === 'regime' && rule.regimes.every(x => x.targetWeights))) {
+      skipped.push({ ruleId: rule.id, reason: 'basket vaults use regime rules with target weights only' });
+      continue;
+    }
 
     switch (rule.type) {
       case 'band':
@@ -78,6 +90,10 @@ export function evaluate(
         const r = regimeOf(rule, market);
         if ('missing' in r) {
           skipped.push({ ruleId: rule.id, reason: r.missing });
+          break;
+        }
+        if (s.assets && r.regime.targetWeights) {
+          fired = basketMove(rule, r, s);
           break;
         }
         const assetPct = s.navUsd > 0 ? (s.assetUsd / s.navUsd) * 100 : 0;
@@ -124,12 +140,13 @@ export function evaluate(
       continue;
     }
 
-    const cap = sizeCap(fired.side, s, l);
+    const cap = sizeCap(fired.side, s, l, fired.asset);
     const maxTradeUsd = Math.min(fired.desiredUsd, cap);
-    if (maxTradeUsd < s.lotUsd) {
+    const lotUsd = s.assets?.find(a => a.key === fired.asset)?.lotUsd ?? s.lotUsd;
+    if (maxTradeUsd < lotUsd) {
       skipped.push({
         ruleId: rule.id,
-        reason: `allowed size ${round2(maxTradeUsd)} USD is below one lot (${round2(s.lotUsd)} USD)`,
+        reason: `allowed size ${round2(maxTradeUsd)} USD is below one lot (${round2(lotUsd)} USD)`,
       });
       continue;
     }
@@ -171,13 +188,51 @@ function globalGuard(s: VaultSnapshot, l: MandateView['limits'], nowMs: number):
   return undefined;
 }
 
-/** Largest trade the limits allow, USD. */
-export function sizeCap(side: RuleSide, s: VaultSnapshot, l: MandateView['limits']): number {
+/**
+ * Basket regime: trade the asset furthest from its target share, when off by more than the
+ * tolerance. One asset per step; the next evaluation picks the next one.
+ */
+function basketMove(
+  rule: RegimeRule,
+  r: { score: number; regime: Regime; votes: { label: string; change: number; vote: number }[] },
+  s: VaultSnapshot
+): { side: RuleSide; asset: string; desiredUsd: number; reason: string; observed: Trigger['observed'] } | null {
+  const weights = r.regime.targetWeights ?? {};
+  let best: { key: string; label: string; pct: number; target: number; diff: number } | null = null;
+  for (const a of s.assets ?? []) {
+    const target = weights[a.key] ?? 0;
+    const pct = s.navUsd > 0 ? (a.usd / s.navUsd) * 100 : 0;
+    const diff = target - pct;
+    if (Math.abs(diff) > rule.tolerancePct && (!best || Math.abs(diff) > Math.abs(best.diff))) {
+      best = { key: a.key, label: a.label, pct, target, diff };
+    }
+  }
+  if (!best) return null;
+  return {
+    side: best.diff > 0 ? 'buy' : 'sell',
+    asset: best.key,
+    desiredUsd: (Math.abs(best.diff) / 100) * s.navUsd,
+    reason:
+      `Score ${r.score} (${r.votes.map(v => `${v.label} ${round2(v.change)}%`).join(', ')} over ` +
+      `${rule.windowHours} h) = ${r.regime.name}: target ${best.target}% ${best.label}, now ${round2(best.pct)}%`,
+    observed: {
+      score: r.score,
+      assetPct: round2(best.pct),
+      targetAssetPct: best.target,
+      ...Object.fromEntries(r.votes.map(v => [`${v.label}ChangePct`, round2(v.change)])),
+    },
+  };
+}
+
+/** Largest trade the limits allow, USD. Basket vaults: for the given asset. */
+export function sizeCap(side: RuleSide, s: VaultSnapshot, l: MandateView['limits'], asset?: string): number {
   const byNav = (l.maxTradePct / 100) * s.navUsd;
   if (side === 'buy') {
     // Spending stable must leave stable >= minStablePct of NAV (NAV ~ unchanged at mid).
     return Math.max(0, Math.min(byNav, s.stableUsd - (l.minStablePct / 100) * s.navUsd));
   }
+  const a = asset ? s.assets?.find(x => x.key === asset) : undefined;
+  if (a) return Math.max(0, Math.min(byNav, a.usd - Math.max(a.lotUsd, a.minUsd ?? 0)));
   // Keep at least one lot of the asset.
   return Math.max(0, Math.min(byNav, s.assetUsd - s.lotUsd));
 }
@@ -225,6 +280,14 @@ export function validateRules(rules: MandateView['rules']): string | null {
         if (!Array.isArray(r.regimes) || r.regimes.length < 2) return `${r.id}: at least two regimes`;
         if (!r.regimes.every(x => pct(x.targetAssetPct) && Number.isInteger(x.minScore) && x.name?.trim()))
           return `${r.id}: regimes need a name, integer minScore and target 0-100%`;
+        const weighted = r.regimes.filter(x => x.targetWeights).length;
+        if (weighted && weighted !== r.regimes.length) return `${r.id}: set target weights on every regime or none`;
+        for (const x of r.regimes) {
+          if (!x.targetWeights) continue;
+          const ws = Object.values(x.targetWeights);
+          if (!ws.length || !ws.every(pct)) return `${r.id}: target weights must be 0-100%`;
+          if (ws.reduce((a, b) => a + b, 0) > 100) return `${r.id}: target weights of ${x.name} add up to over 100%`;
+        }
         // The lowest regime must cover every possible score, so a score never falls through.
         if (Math.min(...r.regimes.map(x => x.minScore)) > -r.signals.length) {
           return `${r.id}: the lowest regime must start at score ${-r.signals.length} or below`;

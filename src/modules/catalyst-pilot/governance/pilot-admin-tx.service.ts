@@ -86,6 +86,8 @@ export class PilotAdminTxService {
   /** Sends the tx; it is only final once seen on chain before `validToMs`. */
   async execute(v: PilotVaultRef, action: PilotAction): Promise<SentTx> {
     if (action.type === 'rebalance') return this.executeRebalance(v, action);
+    // Basket vaults: pause / fee go through the admin logic script (not built yet).
+    if (v.kind === 'basket') throw new Error(`${action.type} is not available for basket vaults yet`);
     // Dedicated key only: no fallback to the platform admin key.
     const sKey = this.config.get<string>('CATALYST_ADMIN_S_KEY');
     const admin = this.config.get<string>('CATALYST_ADMIN_ADDRESS');
@@ -145,6 +147,7 @@ export class PilotAdminTxService {
       counterpartyAddress: cp,
       adminAddress: admin,
       spreadBps: BigInt(this.config.get<string>('CATALYST_REBALANCE_SPREAD_BPS') ?? '0'),
+      asset: action.asset,
     });
     const tx = FixedTransaction.from_hex(built.txCbor);
     tx.sign_and_add_vkey_signature(PrivateKey.from_bech32(adminKey));

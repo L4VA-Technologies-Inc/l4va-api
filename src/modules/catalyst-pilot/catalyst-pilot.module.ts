@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { AdoptionReportCron } from './adoption/adoption-report.cron';
 import { AdoptionService } from './adoption/adoption.service';
+import { BasketVaultService } from './basket/basket-vault.service';
 import { CatalystPilotController } from './catalyst-pilot.controller';
 import { PilotAdminTxService } from './governance/pilot-admin-tx.service';
 import { PilotAiAdapter } from './governance/pilot-ai.adapter';
@@ -37,6 +38,7 @@ import { AlertsModule } from '@/modules/alerts/alerts.module';
     AdoptionReportCron,
     PilotErrorTracker,
     PilotVaultService,
+    BasketVaultService,
     PilotMonitorService,
     PilotVaultRegistryService,
     PilotHoldersService,

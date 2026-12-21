@@ -3,6 +3,7 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 
 import { AdoptionReport, AdoptionService } from './adoption/adoption.service';
+import { BASKETS, BASKET_TEMPLATE } from './basket/basket-templates';
 import { PilotGovernanceService } from './governance/pilot-governance.service';
 import { PilotMonitorService, VaultHealth } from './monitor/pilot-monitor.service';
 import { MACRO_FEEDS, PYTH_FEED } from './pilot.constants';
@@ -34,7 +35,10 @@ class TradeBody {
 class RegisterBody implements RegisterVaultInput {
   slug: string;
   name: string;
-  assetId: string;
+  /** Single-asset vaults: RWA_ASSETS id. */
+  assetId?: string;
+  /** Basket vaults: BASKETS id (deploy-basket-vault.ts prints the whole body). */
+  basketId?: string;
   template?: RegisterVaultInput['template'];
   strategy?: RegisterVaultInput['strategy'];
   scriptHash: string;
@@ -84,13 +88,13 @@ export class CatalystPilotController {
   @ApiOperation({ summary: 'Pyth Pro prices of every listed vault asset, plus ADA/USD' })
   async getPrices(): Promise<DisplayPrice[]> {
     const feeds = new Set<number>([PYTH_FEED.ADA_USD]);
-    for (const v of await this.registry.list()) feeds.add(v.asset.feedId);
+    for (const v of await this.registry.list()) for (const a of v.assets) feeds.add(a.feedId);
     return this.pyth.getDisplayPrices([...feeds].sort((a, b) => a - b));
   }
 
   @Get('assets')
   @ApiOperation({ summary: 'Curated RWA assets and templates the factory can deploy' })
-  assets(): { assets: Record<string, unknown>[]; templates: string[] } {
+  assets(): { assets: Record<string, unknown>[]; templates: string[]; baskets: Record<string, unknown>[] } {
     return {
       assets: Object.values(RWA_ASSETS).map(a => ({
         id: a.id,
@@ -101,7 +105,14 @@ export class CatalystPilotController {
         template: a.template,
         mainnetReady: a.dueDiligence === 'done' && !!a.mainnet,
       })),
-      templates: Object.keys(VAULT_TEMPLATES),
+      templates: [...Object.keys(VAULT_TEMPLATES), BASKET_TEMPLATE],
+      baskets: Object.values(BASKETS).map(b => ({
+        id: b.id,
+        label: b.label,
+        assets: b.assets,
+        maxWeightsPct: b.maxWeightsBps.map(w => Number(w) / 100),
+        strategies: b.strategies,
+      })),
     };
   }
 
@@ -127,7 +138,7 @@ export class CatalystPilotController {
   })
   async backfill(@Body() body: BackfillBody): Promise<BackfillResult[]> {
     const feeds = new Set<number>(body.feeds?.length ? body.feeds : [...MACRO_FEEDS]);
-    if (!body.feeds?.length) for (const v of await this.registry.live()) feeds.add(v.asset.feedId);
+    if (!body.feeds?.length) for (const v of await this.registry.live()) for (const a of v.assets) feeds.add(a.feedId);
     return this.history.backfill([...feeds], body.days ?? 35);
   }
 
@@ -160,7 +171,7 @@ export class CatalystPilotController {
   @ApiOperation({ summary: 'One vault: registry entry, treasury, NAV from Pyth, VT price' })
   async getVault(@Param('vault') key: string): Promise<Record<string, unknown>> {
     const v = await this.registry.get(key);
-    return { ...publicRef(v), ...jsonSafe(await this.vault.view(v)) };
+    return { ...publicRef(v), ...jsonSafe(await this.vault.viewAny(v)) };
   }
 
   @Post('vaults/:vault/buy')

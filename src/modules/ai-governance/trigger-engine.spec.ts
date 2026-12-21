@@ -173,3 +173,74 @@ describe('macro regime rule', () => {
     expect(validateRules([bad as MandateRule])).toContain('lowest regime');
   });
 });
+
+describe('basket regime (target weights)', () => {
+  // NAV 10,000: gold 3,000 (30%), ADA 2,000 (20%), USDCx 5,000 (50%).
+  const basket = (over: Partial<VaultSnapshot> = {}): VaultSnapshot =>
+    snap({
+      navUsd: 10_000,
+      stableUsd: 5_000,
+      assetUsd: 5_000,
+      lotUsd: 0.01,
+      assets: [
+        { key: 'gold', label: 'gold', usd: 3_000, price: 3600, lotUsd: 116, priceFeed: 'pyth:346' },
+        { key: 'ada', label: 'ADA', usd: 2_000, price: 0.5, lotUsd: 0.0000005, minUsd: 2.5, priceFeed: 'pyth:16' },
+      ],
+      ...over,
+    });
+  const rule: MandateRule = {
+    id: 'basket',
+    type: 'regime',
+    windowHours: 168,
+    deadbandPct: 1,
+    tolerancePct: 5,
+    signals: [
+      { feed: 'pyth:1', label: 'BTC', direction: 1 },
+      { feed: 'pyth:346', label: 'XAU', direction: -1 },
+    ],
+    regimes: [
+      { name: 'risk-on', minScore: 1, targetAssetPct: 70, targetWeights: { gold: 20, ada: 50 } },
+      { name: 'risk-off', minScore: -2, targetAssetPct: 40, targetWeights: { gold: 35, ada: 5 } },
+    ],
+  };
+  const signals = (btc: number, xau: number): MarketView => ({
+    price: 0,
+    changePct: () => null,
+    feedChangePct: f => ({ 'pyth:1': btc, 'pyth:346': xau })[f] ?? null,
+  });
+  const limits = { ...DEFAULT_LIMITS, maxTradePct: 50, minStablePct: 10 };
+
+  it('validates weights', () => {
+    expect(validateRules([rule])).toBeNull();
+    const over = { ...rule, regimes: [rule.regimes[0], { ...rule.regimes[1], targetWeights: { gold: 80, ada: 30 } }] };
+    expect(validateRules([over as MandateRule])).toContain('over 100%');
+    const mixed = { ...rule, regimes: [rule.regimes[0], { ...rule.regimes[1], targetWeights: undefined }] };
+    expect(validateRules([mixed as MandateRule])).toContain('every regime');
+  });
+
+  it('risk-on buys the asset furthest below its target', () => {
+    const t = run([rule], basket(), signals(5, -2), {}, limits).triggers[0];
+    // ADA 20% -> 50% (gold 30% -> 20% is closer)
+    expect(t).toMatchObject({ side: 'buy', asset: 'ada', maxTradeUsd: 3_000 });
+  });
+
+  it('risk-off sells the asset furthest above its target, keeping its floor', () => {
+    const t = run([rule], basket(), signals(-5, 3), {}, limits).triggers[0];
+    // ADA 20% -> 5% (15 points) beats gold 30% -> 35% (5 points, inside tolerance)
+    expect(t).toMatchObject({ side: 'sell', asset: 'ada', maxTradeUsd: 1_500 });
+    expect(sizeCap('sell', basket(), limits, 'ada')).toBe(2_000 - 2.5);
+  });
+
+  it('stays quiet inside the tolerance and skips non-weight rules', () => {
+    const near = basket({
+      assets: [
+        { key: 'gold', label: 'gold', usd: 2_100, price: 3600, lotUsd: 116, priceFeed: 'pyth:346' },
+        { key: 'ada', label: 'ADA', usd: 4_800, price: 0.5, lotUsd: 0.0000005, priceFeed: 'pyth:16' },
+      ],
+    });
+    expect(run([rule], near, signals(5, -2), {}, limits).triggers).toHaveLength(0);
+    const e = run([band], basket(), signals(5, -2), {}, limits);
+    expect(e.triggers).toHaveLength(0);
+    expect(e.skipped[0].reason).toContain('target weights');
+  });
+});

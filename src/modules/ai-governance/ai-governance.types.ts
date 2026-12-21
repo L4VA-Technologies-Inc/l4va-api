@@ -54,6 +54,11 @@ export interface Regime {
   /** Applies when the score is >= minScore (highest matching threshold wins). */
   minScore: number;
   targetAssetPct: number;
+  /**
+   * Basket vaults: target share of NAV per asset key (snapshot.assets[].key), percent; the rest
+   * is the stable coin. When set, the rule trades the asset furthest from its target.
+   */
+  targetWeights?: Record<string, number>;
 }
 
 /**
@@ -90,6 +95,22 @@ export interface MandateLimits {
   maxFeeBps: number;
 }
 
+/** One asset of a basket vault, in USD terms. */
+export interface SnapshotAsset {
+  /** Stable key used by mandates (e.g. "gold", "ada"). */
+  key: string;
+  label: string;
+  usd: number;
+  /** Mid price, USD per feed unit. */
+  price: number;
+  /** USD value of the smallest tradable amount. */
+  lotUsd: number;
+  /** USD value the vault must keep of this asset (e.g. the ADA floor); a sale never goes below it. */
+  minUsd?: number;
+  /** Market-data key of the asset price, e.g. "pyth:346". */
+  priceFeed: string;
+}
+
 /** What the vault looks like right now, in USD terms the engine understands. */
 export interface VaultSnapshot {
   navUsd: number;
@@ -110,6 +131,8 @@ export interface VaultSnapshot {
   /** When the last trade executed, POSIX ms; null = never. */
   lastTradeAtMs: number | null;
   feeBps?: number;
+  /** Basket vaults: every asset (assetUsd / assetPrice / lotUsd then describe the basket as a whole). */
+  assets?: SnapshotAsset[];
   /** Adapter-specific facts shown to the AI and stored with the decision. */
   extra?: Record<string, unknown>;
 }
@@ -126,6 +149,8 @@ export interface Trigger {
   ruleId: string;
   type: MandateRuleType;
   side: RuleSide;
+  /** Basket vaults: key of the asset to trade (snapshot.assets[].key). */
+  asset?: string;
   /** Plain-language reason, shown to holders. */
   reason: string;
   /** Largest trade the limits allow for this trigger, USD. */
@@ -151,6 +176,8 @@ export interface ActionSpec {
 export interface AiAction {
   type: string;
   side?: RuleSide;
+  /** Basket vaults: asset key, always taken from the trigger (never chosen by the model). */
+  asset?: string;
   amountUsd?: number;
   feeBps?: number;
   hours?: number;

@@ -2,6 +2,9 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 
+import { BASKETS, BASKET_TEMPLATE, BasketPreset, basketAssetPresets } from '../basket/basket-templates';
+import { BasketVaultService } from '../basket/basket-vault.service';
+import type { BasketState } from '../basket/basket.codec';
 import { PilotConfigService } from '../pilot-config.service';
 import { PilotVaultService } from '../vault/pilot-vault.service';
 import {
@@ -19,8 +22,11 @@ import { PilotVaultRef, toRef } from './pilot-vault.ref';
 export interface RegisterVaultInput {
   slug: string;
   name: string;
-  assetId: string;
-  template?: VaultTemplateId;
+  /** RWA_ASSETS id (single-asset vaults). */
+  assetId?: string;
+  /** BASKETS id (basket vaults, template BASKET_V6). */
+  basketId?: string;
+  template?: VaultTemplateId | typeof BASKET_TEMPLATE;
   strategy?: VaultStrategyId;
   scriptHash: string;
   scriptAddress: string;
@@ -40,7 +46,11 @@ export function registrationProblem(input: RegisterVaultInput): string | null {
   // Static client routes under /pilot/.
   if (RESERVED_SLUGS.has(input.slug)) return `slug "${input.slug}" is reserved`;
   if (!input.name?.trim()) return 'name is required';
-  if (!RWA_ASSETS[input.assetId]) return `unknown asset ${input.assetId}`;
+  if (!HASH.test(input.scriptHash ?? '')) return 'scriptHash: 56 hex chars';
+  if (!OUT_REF.test(input.refScript ?? '')) return 'refScript: "<txHash>#<index>"';
+  if (!input.scriptAddress?.startsWith('addr')) return 'scriptAddress: bech32 address';
+  if (input.template === BASKET_TEMPLATE || input.basketId) return basketRegistrationProblem(input);
+  if (!input.assetId || !RWA_ASSETS[input.assetId]) return `unknown asset ${input.assetId}`;
   const template = input.template ?? RWA_ASSETS[input.assetId].template;
   if (!VAULT_TEMPLATES[template]) return `unknown template ${template}`;
   // The template decides which validator code (and tx shapes) the vault uses.
@@ -51,9 +61,64 @@ export function registrationProblem(input: RegisterVaultInput): string | null {
   if (!RWA_ASSETS[input.assetId].strategies.includes(strategy)) {
     return `strategy ${strategy} is not allowed for ${input.assetId}`;
   }
-  if (!HASH.test(input.scriptHash ?? '')) return 'scriptHash: 56 hex chars';
-  if (!OUT_REF.test(input.refScript ?? '')) return 'refScript: "<txHash>#<index>"';
-  if (!input.scriptAddress?.startsWith('addr')) return 'scriptAddress: bech32 address';
+  return null;
+}
+
+const BASKET_SCRIPT_KEYS = ['mint', 'treasury', 'trade', 'rebalance', 'admin'] as const;
+
+/** Basket vault definition: curated basket, its strategy, and every script hash + reference UTxO. */
+function basketRegistrationProblem(input: RegisterVaultInput): string | null {
+  if (input.template && input.template !== BASKET_TEMPLATE) return `baskets use template ${BASKET_TEMPLATE}`;
+  const b = input.basketId ? BASKETS[input.basketId] : undefined;
+  if (!b) return `unknown basket ${input.basketId}`;
+  const strategy = input.strategy ?? b.strategies[0];
+  if (!(b.strategies as string[]).includes(strategy)) return `strategy ${strategy} is not allowed for ${b.id}`;
+  const m = (input.manifest ?? {}) as { scripts?: Record<string, string>; refs?: Record<string, string> };
+  for (const k of BASKET_SCRIPT_KEYS) {
+    if (!HASH.test(m.scripts?.[k] ?? '')) return `manifest.scripts.${k}: 56 hex chars`;
+    if (!OUT_REF.test(m.refs?.[k] ?? '')) return `manifest.refs.${k}: "<txHash>#<index>"`;
+  }
+  if (m.scripts!.mint !== input.scriptHash.toLowerCase()) return 'scriptHash must be the basket mint policy';
+  if (m.refs!.mint !== input.refScript.toLowerCase()) return 'refScript must be the mint reference script';
+  return null;
+}
+
+/**
+ * On-chain basket datum against the curated basket: same assets in the same order, the registry's
+ * feeds and units (a wrong one misprices every trade), weight caps no looser than the preset, and
+ * the logic scripts the treasury trusts are the ones we build txs with.
+ */
+export function basketDatumProblem(
+  b: BasketPreset,
+  state: BasketState,
+  network: 'mainnet' | 'preprod',
+  scripts: { trade: string; rebalance: string; admin: string }
+): string | null {
+  const presets = basketAssetPresets(b);
+  const assets = state.config.assets;
+  if (assets.length !== presets.length) return `datum holds ${assets.length} assets, ${b.id} has ${presets.length}`;
+  for (let i = 0; i < presets.length; i++) {
+    const p = presets[i];
+    const a = assets[i];
+    const isAda = p.mainnet?.policyId === '';
+    if (Number(a.feed) !== p.feedId) return `asset ${i}: feed ${a.feed} is not the ${p.label} feed ${p.feedId}`;
+    if (a.unitNum * p.unitDen !== p.unitNum * a.unitDen) return `asset ${i}: unit conversion differs from ${p.label}`;
+    if (a.rejectClosedMarket !== p.rejectClosedMarket) return `asset ${i}: closed-market rule differs from ${p.label}`;
+    if (isAda !== (a.policy === '')) return `asset ${i}: must ${isAda ? '' : 'not '}be ADA`;
+    if (network === 'mainnet' && !isAda) {
+      if (p.dueDiligence !== 'done' || !p.mainnet) return `${p.label} is not cleared for mainnet`;
+      if (a.policy !== p.mainnet.policyId || !p.mainnet.assetNames.includes(a.name)) {
+        return `asset ${i}: not the registered ${p.label} token`;
+      }
+    }
+    if (state.maxWeights[i] === undefined || state.maxWeights[i] > b.maxWeightsBps[i]) {
+      return `asset ${i}: weight cap above the preset's ${Number(b.maxWeightsBps[i]) / 100}%`;
+    }
+  }
+  const c = state.config;
+  if (c.trade !== scripts.trade || c.rebalance !== scripts.rebalance || c.adminLogic !== scripts.admin) {
+    return 'datum logic scripts differ from the deploy manifest';
+  }
   return null;
 }
 
@@ -97,7 +162,8 @@ export class PilotVaultRegistryService {
   constructor(
     private readonly cfg: PilotConfigService,
     private readonly vault: PilotVaultService,
-    @InjectRepository(PilotVault) private readonly vaults: Repository<PilotVault>
+    @InjectRepository(PilotVault) private readonly vaults: Repository<PilotVault>,
+    private readonly baskets: BasketVaultService
   ) {}
 
   /** Listed vaults (active), or every vault for admins. */
@@ -158,7 +224,8 @@ export class PilotVaultRegistryService {
     if (await this.vaults.exist({ where: [{ slug: input.slug }, { script_hash: scriptHash }] })) {
       throw new BadRequestException('a vault with this slug or script hash already exists');
     }
-    const asset = rwaAsset(input.assetId);
+    if (input.basketId) return this.registerBasket(input, scriptHash);
+    const asset = rwaAsset(input.assetId!);
     const draft = this.vaults.create({
       slug: input.slug,
       name: input.name.trim(),
@@ -176,6 +243,34 @@ export class PilotVaultRegistryService {
       throw new BadRequestException(`treasury not readable: ${err instanceof Error ? err.message : String(err)}`);
     });
     const bad = datumProblem(asset, state, this.cfg.network);
+    if (bad) throw new BadRequestException(bad);
+    return toRef(await this.vaults.save(draft));
+  }
+
+  private async registerBasket(input: RegisterVaultInput, scriptHash: string): Promise<PilotVaultRef> {
+    const b = BASKETS[input.basketId!];
+    const m = input.manifest as { scripts: Record<string, string> };
+    const draft = this.vaults.create({
+      slug: input.slug,
+      name: input.name.trim(),
+      asset_id: b.id,
+      template: BASKET_TEMPLATE,
+      strategy: input.strategy ?? b.strategies[0],
+      script_hash: scriptHash,
+      script_address: input.scriptAddress,
+      ref_script: input.refScript.toLowerCase(),
+      status: 'active',
+      sort: input.sort ?? 100,
+      manifest: input.manifest ?? null,
+    });
+    const state = await this.baskets.readState(toRef(draft)).catch(err => {
+      throw new BadRequestException(`treasury not readable: ${err instanceof Error ? err.message : String(err)}`);
+    });
+    const bad = basketDatumProblem(b, state, this.cfg.network, {
+      trade: m.scripts.trade,
+      rebalance: m.scripts.rebalance,
+      admin: m.scripts.admin,
+    });
     if (bad) throw new BadRequestException(bad);
     return toRef(await this.vaults.save(draft));
   }

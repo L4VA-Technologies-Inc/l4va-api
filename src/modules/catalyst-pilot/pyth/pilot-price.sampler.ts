@@ -49,7 +49,7 @@ export class PilotPriceSampler {
       const feeds = new Set<number>([PYTH_FEED.ADA_USD]);
       const signals = new Set<number>();
       for (const v of await this.registry.live()) {
-        feeds.add(v.asset.feedId);
+        for (const a of v.assets) feeds.add(a.feedId);
         for (const f of STRATEGY_SIGNAL_FEEDS[v.strategy] ?? []) signals.add(f);
       }
       let n = await this.store([...feeds].sort((a, b) => a - b));

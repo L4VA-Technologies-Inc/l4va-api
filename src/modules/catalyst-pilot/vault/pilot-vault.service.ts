@@ -8,6 +8,8 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 
+import { BasketVaultService, BasketView, VaultCore } from '../basket/basket-vault.service';
+import type { BasketRebalanceQuote } from '../basket/basket.math';
 import { PilotErrorTracker } from '../monitor/pilot-error-tracker';
 import { PilotConfigService } from '../pilot-config.service';
 import { PythPriceService } from '../pyth/pyth-price.service';
@@ -26,7 +28,6 @@ import {
   fromCborHex,
   toCborHex,
 } from './liquid-vault.codec';
-import { ADA_VAULT_MIN_LOVELACE, holdsAda } from './vault-templates';
 import {
   BuyQuote,
   Frac,
@@ -40,6 +41,7 @@ import {
   quoteRebalance,
   quoteRedeem,
 } from './liquid-vault.math';
+import { ADA_VAULT_MIN_LOVELACE, holdsAda } from './vault-templates';
 
 // Evolution is ESM-only; the attribute lets this CommonJS file import its types.
 // prettier-ignore
@@ -90,11 +92,13 @@ export interface RebalanceParams {
   adminAddress: string;
   /** Counterparty spread over mid, bps (<= the datum's slippage). */
   spreadBps: bigint;
+  /** Basket vaults: position of the traded asset in the basket. */
+  asset?: number;
 }
 
 export interface BuiltRebalance {
   txCbor: string;
-  quote: RebalanceQuote;
+  quote: RebalanceQuote | BasketRebalanceQuote;
   priceTimestampMs: number;
   validToMs: number;
 }
@@ -130,8 +134,26 @@ export class PilotVaultService {
   constructor(
     private readonly cfg: PilotConfigService,
     private readonly pyth: PythPriceService,
-    @Optional() private readonly errors?: PilotErrorTracker
+    @Optional() private readonly errors?: PilotErrorTracker,
+    @Optional() private readonly baskets?: BasketVaultService
   ) {}
+
+  /** Basket vaults (V6) are served by BasketVaultService; single-asset vaults stay here. */
+  private basket(v: Pick<PilotVaultRef, 'kind' | 'slug'>): BasketVaultService | null {
+    if (v.kind !== 'basket') return null;
+    if (!this.baskets) throw new ServiceUnavailableException(`basket vaults are not enabled (${v.slug})`);
+    return this.baskets;
+  }
+
+  /** View of any vault kind (single: VaultView, basket: BasketView). */
+  async viewAny(v: PilotVaultRef): Promise<VaultView | BasketView> {
+    return this.basket(v)?.view(v) ?? this.view(v);
+  }
+
+  /** State fields every vault kind has (governance, holders, monitor). */
+  async readCore(v: PilotVaultRef): Promise<VaultCore> {
+    return this.basket(v)?.readCore(v) ?? this.readState(v);
+  }
 
   /** Runs a user-flow step and records its failure for the monitor (then rethrows). */
   private async tracked<T>(v: PilotVaultRef, kind: 'build' | 'submit', fn: () => Promise<T>): Promise<T> {
@@ -168,6 +190,8 @@ export class PilotVaultService {
   }
 
   buildBuy(v: PilotVaultRef, userAddress: string, depositUnits: bigint): Promise<BuiltTx<BuyQuote>> {
+    const b = this.basket(v);
+    if (b) return this.tracked(v, 'build', () => b.buildBuy(v, userAddress, depositUnits));
     return this.tracked(v, 'build', () => this.buildBuyInner(v, userAddress, depositUnits));
   }
 
@@ -190,6 +214,8 @@ export class PilotVaultService {
   }
 
   buildRedeem(v: PilotVaultRef, userAddress: string, vtIn: bigint): Promise<BuiltTx<RedeemQuote>> {
+    const b = this.basket(v);
+    if (b) return this.tracked(v, 'build', () => b.buildRedeem(v, userAddress, vtIn));
     return this.tracked(v, 'build', () => this.buildRedeemInner(v, userAddress, vtIn));
   }
 
@@ -360,6 +386,11 @@ export class PilotVaultService {
    * Every limit the contract checks is checked here first.
    */
   async buildRebalance(v: PilotVaultRef, p: RebalanceParams): Promise<BuiltRebalance> {
+    const b = this.basket(v);
+    if (b) {
+      if (p.asset === undefined) throw new BadRequestException('basket rebalance needs the asset position');
+      return b.buildRebalance(v, { ...p, index: p.asset });
+    }
     const s = await this.tradableSnapshot(v);
     const { ev, state } = s;
     const rules = state.rebalance;
@@ -455,8 +486,14 @@ export class PilotVaultService {
     v: PilotVaultRef,
     side: RebalanceSide,
     units: bigint,
-    spreadBps = 0n
-  ): Promise<RebalanceQuote> {
+    spreadBps = 0n,
+    asset?: number
+  ): Promise<RebalanceQuote | BasketRebalanceQuote> {
+    const b = this.basket(v);
+    if (b) {
+      if (asset === undefined) throw new BadRequestException('basket rebalance needs the asset position');
+      return b.previewRebalance(v, asset, side, units, spreadBps);
+    }
     const s = await this.snapshot(v);
     const r = s.state.rebalance;
     if (BigInt(Date.now()) < s.state.lastRebalanceMs + r.minGapMs) {

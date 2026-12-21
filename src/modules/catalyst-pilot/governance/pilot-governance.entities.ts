@@ -11,7 +11,16 @@ export type PilotMarketAction =
   | { type: 'pause'; hours?: number }
   | { type: 'unpause' }
   | { type: 'set_fee'; feeBps: number }
-  | { type: 'rebalance'; side: 'buy' | 'sell'; units: string; ruleId?: string; estimatedUsd?: number };
+  | {
+      type: 'rebalance';
+      side: 'buy' | 'sell';
+      units: string;
+      ruleId?: string;
+      estimatedUsd?: number;
+      /** Basket vaults: position of the traded asset in the basket and its key (e.g. "gold"). */
+      asset?: number;
+      assetKey?: string;
+    };
 
 /** Governance action: holders approve a new mandate (the envelope the AI works in). Off chain. */
 export type PilotMandateAction = { type: 'mandate'; mandate: MandateInput };

@@ -3,10 +3,11 @@ import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, LessThanOrEqual, Repository } from 'typeorm';
 
+import type { VaultCore } from '../basket/basket-vault.service';
 import { PilotVaultRegistryService } from '../registry/pilot-vault-registry.service';
 import type { PilotVaultRef } from '../registry/pilot-vault.ref';
-import { VaultState } from '../vault/liquid-vault.codec';
 import { PilotVaultService } from '../vault/pilot-vault.service';
+import { defaultBasketMandate } from '../basket/basket-templates';
 import { defaultMandate } from '../vault/vault-templates';
 
 import { MAX_FEE_BPS, MIN_FEE_BPS, PilotAdminTxService } from './pilot-admin-tx.service';
@@ -69,7 +70,7 @@ export function tally(
 }
 
 /** Mandate limits must stay inside what the contract datum allows (else proposals fail on chain). */
-export function contractLimitProblem(l: MandateLimits, state: VaultState | null): string | null {
+export function contractLimitProblem(l: MandateLimits, state: Pick<VaultCore, 'rebalance'> | null): string | null {
   if (l.minFeeBps < MIN_FEE_BPS || l.maxFeeBps > MAX_FEE_BPS) {
     return `fee limits must be within ${MIN_FEE_BPS}-${MAX_FEE_BPS} bps (contract)`;
   }
@@ -131,7 +132,7 @@ export class PilotGovernanceService {
     userId: string | null,
     rationale?: string
   ): Promise<{ mandate?: MandateView; proposal?: PilotProposal }> {
-    const state = await this.vault.readState(v).catch(() => null);
+    const state = await this.vault.readCore(v).catch(() => null);
     const current = await this.getMandate(v);
     // Validate now, so a broken mandate never reaches a vote.
     await this.ai.checkMandate(PILOT_KIND, v.scriptHash, input, PILOT_ACTIONS, l => contractLimitProblem(l, state));
@@ -143,7 +144,7 @@ export class PilotGovernanceService {
   }
 
   private applyMandate(v: PilotVaultRef, input: MandateInput, by: string | null): Promise<MandateView> {
-    return this.vault.readState(v).then(
+    return this.vault.readCore(v).then(
       state =>
         this.ai.saveMandate(PILOT_KIND, v.scriptHash, input, by, PILOT_ACTIONS, l => contractLimitProblem(l, state)),
       () => this.ai.saveMandate(PILOT_KIND, v.scriptHash, input, by, PILOT_ACTIONS, l => contractLimitProblem(l, null))
@@ -153,7 +154,8 @@ export class PilotGovernanceService {
   /** Saves the strategy's starting mandate (AI off) when the vault has none yet. */
   async ensureDefaultMandate(v: PilotVaultRef): Promise<MandateView | null> {
     if (await this.getMandate(v)) return null;
-    return this.applyMandate(v, defaultMandate(v.strategy, v.asset), 'factory');
+    const start = v.kind === 'basket' && v.basket ? defaultBasketMandate(v.basket) : defaultMandate(v.strategy, v.asset);
+    return this.applyMandate(v, start, 'factory');
   }
 
   // --- proposals -----------------------------------------------------------
@@ -174,7 +176,7 @@ export class PilotGovernanceService {
       throw new BadRequestException('action not permitted by the mandate');
     }
     if (action.type === 'rebalance') {
-      await this.vault.previewRebalance(v, action.side, BigInt(action.units)).catch(err => {
+      await this.vault.previewRebalance(v, action.side, BigInt(action.units), 0n, action.asset).catch(err => {
         throw new BadRequestException(err instanceof Error ? err.message : String(err));
       });
     }
@@ -334,7 +336,11 @@ export class PilotGovernanceService {
       // Off chain: the approved mandate becomes the new version.
       try {
         const m = await this.applyMandate(v, p.action.mandate, `vote:${p.id}`);
-        await this.proposals.update(p.id, { status: 'executed', executed_at: new Date(), error: `mandate v${m.version}` });
+        await this.proposals.update(p.id, {
+          status: 'executed',
+          executed_at: new Date(),
+          error: `mandate v${m.version}`,
+        });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         await this.proposals.update(p.id, { status: 'failed', error: message.slice(0, 2000) });
@@ -384,7 +390,7 @@ export class PilotGovernanceService {
         });
         if (reason) return `condition no longer holds: ${reason}`;
       }
-      await this.vault.previewRebalance(v, action.side, BigInt(action.units));
+      await this.vault.previewRebalance(v, action.side, BigInt(action.units), 0n, action.asset);
       return null;
     } catch (err) {
       return err instanceof Error ? err.message : String(err);
@@ -402,7 +408,7 @@ export class PilotGovernanceService {
   ): Promise<PilotProposal> {
     if (v.status === 'retired') throw new BadRequestException('this vault is retired');
     if (await this.hasOpen(v)) throw new BadRequestException('a proposal is already open');
-    const state = await this.vault.readState(v);
+    const state = await this.vault.readCore(v);
     const own = await this.holders.ownVt(v, state.vtName);
     const outside = state.vtSupply - own;
     // Mandate changes always need a holder vote; actions inside an `auto` mandate only a veto window.
@@ -435,7 +441,7 @@ export class PilotGovernanceService {
     try {
       return (await this.snapshots.snapshot(v)).snapshot as unknown as Record<string, unknown>;
     } catch {
-      const st = await this.vault.readState(v);
+      const st = await this.vault.readCore(v);
       return { feeBps: Number(st.feeBps), pausedUntil: st.pausedUntil.toString(), note: 'no price available' };
     }
   }
@@ -466,7 +472,7 @@ export class PilotGovernanceService {
   }
 
   private async vtBalance(v: PilotVaultRef, stakeAddress: string): Promise<bigint> {
-    const state = await this.vault.readState(v);
+    const state = await this.vault.readCore(v);
     return this.holders.vtBalance(v, [stakeAddress], state.vtName);
   }
 }

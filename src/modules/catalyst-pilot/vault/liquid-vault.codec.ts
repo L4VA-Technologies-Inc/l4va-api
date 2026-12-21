@@ -65,16 +65,16 @@ export interface VaultState {
 export type SpendAction = 'Buy' | 'Redeem' | 'Admin' | 'Rebalance';
 export type MintAction = { type: 'Init'; initialVt: bigint } | { type: 'Trade' };
 
-const constr = (i: number, fields: PD[] = []): PD => ({ constructor: i, fields });
-const int = (n: bigint): PD => ({ int: n });
-const bytes = (hex: string): PD => ({ bytes: hex.toLowerCase() });
-const bool = (b: boolean): PD => constr(b ? 1 : 0);
+export const constr = (i: number, fields: PD[] = []): PD => ({ constructor: i, fields });
+export const int = (n: bigint): PD => ({ int: n });
+export const bytes = (hex: string): PD => ({ bytes: hex.toLowerCase() });
+export const bool = (b: boolean): PD => constr(b ? 1 : 0);
 
 function credential(c: Credential): PD {
   return constr(c.type === 'key' ? 0 : 1, [bytes(c.hash)]);
 }
 
-function address(a: PlutusAddress): PD {
+export function address(a: PlutusAddress): PD {
   // Option<StakeCredential>: Some = 0, None = 1; Inline(credential) = 0.
   const stake = a.stake ? constr(0, [constr(0, [credential(a.stake)])]) : constr(1);
   return constr(0, [credential(a.payment), stake]);
@@ -145,7 +145,7 @@ export function fromCborHex(hex: string): PD {
 
 // --- decoding -------------------------------------------------------------
 
-function asConstr(pd: PD, expectedFields?: number): { constructor: number; fields: PD[] } {
+export function asConstr(pd: PD, expectedFields?: number): { constructor: number; fields: PD[] } {
   // `'constructor' in x` is true for every object, so test `fields`.
   if (!('fields' in pd)) throw new Error('expected constr');
   if (expectedFields !== undefined && pd.fields.length !== expectedFields) {
@@ -154,17 +154,17 @@ function asConstr(pd: PD, expectedFields?: number): { constructor: number; field
   return pd;
 }
 
-function asInt(pd: PD): bigint {
+export function asInt(pd: PD): bigint {
   if (!('int' in pd)) throw new Error('expected int');
   return BigInt(pd.int);
 }
 
-function asBytes(pd: PD): string {
+export function asBytes(pd: PD): string {
   if (!('bytes' in pd)) throw new Error('expected bytes');
   return pd.bytes;
 }
 
-function asBool(pd: PD): boolean {
+export function asBool(pd: PD): boolean {
   return asConstr(pd, 0).constructor === 1;
 }
 
@@ -173,7 +173,7 @@ function asCredential(pd: PD): Credential {
   return { type: c.constructor === 0 ? 'key' : 'script', hash: asBytes(c.fields[0]) };
 }
 
-function asAddress(pd: PD): PlutusAddress {
+export function asAddress(pd: PD): PlutusAddress {
   const [pay, stakeOpt] = asConstr(pd, 2).fields;
   const opt = asConstr(stakeOpt);
   if (opt.constructor === 1) return { payment: asCredential(pay) };
@@ -216,7 +216,7 @@ export function decodeVaultState(pd: PD): VaultState {
   };
 }
 
-function asList(pd: PD): PD[] {
+export function asList(pd: PD): PD[] {
   if (!('list' in pd)) throw new Error('expected list');
   return pd.list;
 }

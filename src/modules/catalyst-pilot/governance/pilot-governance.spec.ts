@@ -148,7 +148,12 @@ describe('vote weight (holder snapshot at open)', () => {
 });
 
 describe('veto mode (auto mandate)', () => {
-  const p = (yes: string, no: string) => ({ yes_weight: yes, no_weight: no, supply_at_open: '1000', mode: 'veto' as const });
+  const p = (yes: string, no: string) => ({
+    yes_weight: yes,
+    no_weight: no,
+    supply_at_open: '1000',
+    mode: 'veto' as const,
+  });
   it('passes with no votes at all', () => {
     expect(tally(p('0', '0'), 10, 10).passed).toBe(true);
   });

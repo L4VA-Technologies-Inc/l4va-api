@@ -85,6 +85,7 @@ export const STRATEGY_SIGNAL_FEEDS: Record<string, readonly number[]> = {
   rotation: [],
   macro_rotation: MACRO_FEEDS,
   risk_rotation: RISK_FEEDS,
+  basket_regime: RISK_FEEDS,
 };
 
 /** Pyth Pro history (TradingView-style OHLC), for backfilling stored samples. At most 500 candles a call. */

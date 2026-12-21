@@ -50,17 +50,26 @@ export function toPilotAction(a: AiAction, mandate: MandateView, s: VaultSnapsho
       if (a.side !== 'buy' && a.side !== 'sell') throw new Error('rebalance needs a side');
       const usd = Number(a.amountUsd);
       if (!(usd > 0)) throw new Error('rebalance needs a positive size');
-      if (!(s.lotUsd > 0)) throw new Error('no price for the vault asset');
-      // The RWA moves in whole units: round down so the size never exceeds what the AI chose.
-      const units = Math.floor(usd / s.lotUsd + 1e-9);
+      // Basket vaults: the asset comes from the trigger (set by the core, never by the model).
+      let index: number | undefined;
+      let lotUsd = s.lotUsd;
+      if (s.assets) {
+        index = s.assets.findIndex(x => x.key === a.asset);
+        if (index < 0) throw new Error(`basket rebalance names no basket asset (${a.asset ?? 'none'})`);
+        lotUsd = s.assets[index].lotUsd;
+      }
+      if (!(lotUsd > 0)) throw new Error('no price for the vault asset');
+      // Assets move in whole base units: round down so the size never exceeds what the AI chose.
+      const units = Math.floor(usd / lotUsd + 1e-9);
       if (units < 1)
-        throw new Error(`size ${usd.toFixed(2)} USD is below one vault asset unit (${s.lotUsd.toFixed(2)} USD)`);
+        throw new Error(`size ${usd.toFixed(2)} USD is below one vault asset unit (${lotUsd.toFixed(2)} USD)`);
       return {
         type: 'rebalance',
         side: a.side,
         units: String(units),
         ruleId: a.ruleId,
-        estimatedUsd: Math.round(units * s.lotUsd * 100) / 100,
+        estimatedUsd: Math.round(units * lotUsd * 100) / 100,
+        ...(index === undefined ? {} : { asset: index, assetKey: a.asset }),
       };
     }
     default:
@@ -87,15 +96,29 @@ export class PilotAiAdapter implements VaultAdapter<PilotAction>, OnModuleInit {
 
   /** Asset label per vault, remembered by snapshot(): the core asks for it before the catalog. */
   private readonly labels = new Map<string, string>();
+  /** Basket vaults seen by snapshot(). */
+  private readonly baskets = new Set<string>();
 
   async snapshot(ref: string): Promise<VaultSnapshot> {
     const v = await this.registry.byScriptHash(ref);
-    this.labels.set(ref, v.asset.label);
+    this.labels.set(ref, v.label);
+    if (v.kind === 'basket') this.baskets.add(ref);
     return (await this.snapshots.snapshot(v)).snapshot;
   }
 
   actionCatalog(ref: string): ActionSpec[] {
     const a = this.labels.get(ref) ?? 'the vault asset';
+    if (this.baskets.has(ref)) {
+      return [
+        {
+          type: 'rebalance',
+          description:
+            `Swap one asset of the ${a} basket and USDCx with the counterparty at the Pyth mid price. The asset is ` +
+            'the one named by the trigger. side "buy" = the vault buys it with USDCx, "sell" = sells it for USDCx. ' +
+            'amount_usd = trade size, at most the trigger maxTradeUsd.',
+        },
+      ];
+    }
     return [
       {
         type: 'rebalance',
@@ -117,7 +140,13 @@ export class PilotAiAdapter implements VaultAdapter<PilotAction>, OnModuleInit {
     const action = toPilotAction(a, mandate, s);
     if (action.type === 'rebalance') {
       // Exactly what the contract will check, on the live treasury.
-      await this.vault.previewRebalance(await this.registry.byScriptHash(ref), action.side, BigInt(action.units));
+      await this.vault.previewRebalance(
+        await this.registry.byScriptHash(ref),
+        action.side,
+        BigInt(action.units),
+        0n,
+        action.asset
+      );
     }
     return action;
   }

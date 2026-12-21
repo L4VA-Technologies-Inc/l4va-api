@@ -33,7 +33,8 @@ export const LOVELACE_PER_ADA = 1_000_000n;
 
 export type VaultTemplateId = keyof typeof VAULT_TEMPLATES;
 
-export type VaultStrategyId = 'rotation' | 'macro_rotation' | 'risk_rotation';
+/** basket_regime: basket vaults only (basket-templates.ts). */
+export type VaultStrategyId = 'rotation' | 'macro_rotation' | 'risk_rotation' | 'basket_regime';
 
 export interface RwaAssetPreset {
   id: string;

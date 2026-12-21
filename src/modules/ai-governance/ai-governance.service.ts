@@ -257,6 +257,8 @@ export class AiGovernanceService {
     if (trigger && (answer.action.amountUsd ?? 0) > trigger.maxTradeUsd) {
       answer.action.amountUsd = trigger.maxTradeUsd;
     }
+    // Basket vaults: the asset comes from the rule, never from the model.
+    if (trigger) answer.action.asset = trigger.asset;
 
     let concrete: unknown;
     try {

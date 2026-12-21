@@ -95,13 +95,19 @@ export class PilotMonitorService {
     }
   }
 
+  /** Oldest "last sample" among the vault's asset feeds: the stalest feed is the one to alert on. */
+  private async oldestLastSample(v: PilotVaultRef): Promise<number | null> {
+    const at = await Promise.all(v.assets.map(a => this.market.lastSampleAt(pythFeedKey(a.feedId))));
+    return at.some(x => x === null) ? null : Math.min(...(at as number[]));
+  }
+
   private async gather(v: PilotVaultRef, adminLovelace: number | undefined): Promise<VaultHealthInput> {
     const now = Date.now();
     const input: VaultHealthInput = {
       nowMs: now,
       pythFailuresInARow: 0,
       minReservePct: 10,
-      lastSampleAtMs: await this.market.lastSampleAt(pythFeedKey(v.asset.feedId)),
+      lastSampleAtMs: await this.oldestLastSample(v),
       proposals: [],
       failuresLastHour: { build: 0, submit: 0, stale: 0 },
       adminLovelace,
@@ -109,7 +115,7 @@ export class PilotMonitorService {
 
     // Treasury (no price needed).
     try {
-      const st = await this.vault.readState(v);
+      const st = await this.vault.readCore(v);
       input.pausedUntilMs = Number(st.pausedUntil);
       input.minReservePct = Number(st.rebalance.minReserveBps) / 100;
     } catch (err) {
@@ -120,10 +126,10 @@ export class PilotMonitorService {
     if (!input.treasuryError) {
       const f = this.pythFailures.get(v.slug) ?? { count: 0 };
       try {
-        const view = await this.vault.view(v);
+        const view = await this.vault.viewAny(v);
         input.navUsd = view.navUsd;
         input.stableUsd = Number(view.usdcxHeld) / 10 ** USDCX_DECIMALS;
-        input.marketOpen = (view.marketSession ?? '').toLowerCase() === 'regular';
+        input.marketOpen = 'kind' in view ? view.marketOpen : (view.marketSession ?? '').toLowerCase() === 'regular';
         this.pythFailures.set(v.slug, { count: 0 });
       } catch (err) {
         const error = err instanceof Error ? err.message : String(err);

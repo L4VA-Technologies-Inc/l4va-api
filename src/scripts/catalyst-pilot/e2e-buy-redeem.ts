@@ -43,13 +43,17 @@ const config = {
 const cfg = new PilotConfigService(config);
 const vault = new PilotVaultService(cfg, new PythPriceService(cfg));
 // No DB here: the vault comes straight from the deploy manifest.
+const e2eAsset = rwaAsset(m.rwaAsset ?? process.env.RWA_ASSET ?? 'silver');
 const ref: PilotVaultRef = {
   id: 'manifest',
   slug: process.env.VAULT_SLUG ?? 'e2e',
   name: 'e2e',
-  assetId: m.rwaAsset ?? process.env.RWA_ASSET ?? 'silver',
-  asset: rwaAsset(m.rwaAsset ?? process.env.RWA_ASSET ?? 'silver'),
-  template: 'SINGLE_RWA_V5',
+  kind: 'single',
+  assetId: e2eAsset.id,
+  asset: e2eAsset,
+  assets: [e2eAsset],
+  label: e2eAsset.label,
+  template: e2eAsset.template,
   strategy: 'rotation',
   scriptHash: m.scriptHash,
   scriptAddress: m.scriptAddress,

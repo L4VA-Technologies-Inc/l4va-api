@@ -185,7 +185,9 @@ export function quoteRebalance(i: RebalanceInput): RebalanceQuote {
   const rwaAfter = i.rwaUnits - i.units;
   const keep = i.minRwaAfter ?? 1n;
   if (rwaAfter < keep) {
-    throw new Error(keep === 1n ? 'the vault must keep at least 1 RWA unit' : `the vault must keep at least ${keep} units`);
+    throw new Error(
+      keep === 1n ? 'the vault must keep at least 1 RWA unit' : `the vault must keep at least ${keep} units`
+    );
   }
   return { usdcx, valueUsd, navBeforeUsd, limitUsdcx, rwaAfter, usdcxAfter: i.usdcxHeld + usdcx };
 }
