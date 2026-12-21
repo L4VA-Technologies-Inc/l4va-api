@@ -4,6 +4,14 @@ import { ConfigService } from '@nestjs/config';
 import { CardanoNetwork, NetworkAssets, PILOT_NETWORKS } from './pilot.constants';
 
 /** Env-driven pilot settings. All lists are comma separated. */
+/** Registered message tag of the L4VA project in the Catalyst Pilot 2026 (prefix + project id). */
+export const CATALYST_TAG_VALUE = 'catalyst-pilot-2026:l4va';
+
+/** CIP-20 lines can be at most 64 bytes; the tag always comes first and whole. */
+export function tagMessage(tag: string, ...notes: string[]): string[] {
+  return [tag, ...notes.filter(Boolean).map(n => n.slice(0, 64))];
+}
+
 @Injectable()
 export class PilotConfigService {
   constructor(private readonly config: ConfigService) {}
@@ -77,12 +85,21 @@ export class PilotConfigService {
     return { url: `https://cardano-${mainnet ? 'mainnet' : 'preprod'}.blockfrost.io/api/v0`, key };
   }
 
-  /** Metadata label + project name for the Catalyst message tag (spec pending). */
+  /**
+   * Catalyst program message tag (Standard §4.1): CIP-20 label 674 whose `msg` list holds
+   * "catalyst-pilot-2026:l4va" as one whole element. The counting tool
+   * (cardano-foundation/catalyst-tx-verifier) matches it exactly, never as a substring.
+   */
   get messageTag(): { label: number; value: string } {
     return {
       label: Number(this.config.get<string>('CATALYST_TAG_LABEL') ?? 674),
-      value: this.config.get<string>('CATALYST_TAG_VALUE') ?? 'catalyst-pilot:l4va',
+      value: this.config.get<string>('CATALYST_TAG_VALUE') ?? CATALYST_TAG_VALUE,
     };
+  }
+
+  /** `msg` list of a pilot tx: the tag as its own element, then any notes (never joined into one string). */
+  tagMessage(...notes: string[]): string[] {
+    return tagMessage(this.messageTag.value, ...notes);
   }
 
   private list(key: string): string[] {

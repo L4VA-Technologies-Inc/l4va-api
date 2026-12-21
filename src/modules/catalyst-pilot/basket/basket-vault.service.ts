@@ -304,7 +304,7 @@ export class BasketVaultService {
       .setValidity({ from: from as never, to: to as never })
       .attachMetadata({
         label: BigInt(tag.label) as never,
-        metadata: new Map([['msg', [`${tag.value} rebalance ${p.side} #${p.index}`]]]) as never,
+        metadata: new Map([['msg', this.cfg.tagMessage(`rebalance ${p.side} #${p.index}`)]]) as never,
       })
       .build();
     const unsigned = await built.toTransaction();
@@ -391,7 +391,7 @@ export class BasketVaultService {
       .setValidity({ from: from as never, to: to as never })
       .attachMetadata({
         label: BigInt(tag.label) as never,
-        metadata: new Map([['msg', [tag.value]]]) as never,
+        metadata: new Map([['msg', this.cfg.tagMessage()]]) as never,
       });
     if (p.fee > 0n) {
       tx = tx.payToAddress({

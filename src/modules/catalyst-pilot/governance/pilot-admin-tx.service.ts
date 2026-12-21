@@ -119,7 +119,7 @@ export class PilotAdminTxService {
       .addSigner(admin)
       .validFrom(Number(from))
       .validTo(Number(to))
-      .attachMetadata(tag.label, { msg: [`${tag.value} ${v.slug} governance ${action.type}`] })
+      .attachMetadata(tag.label, { msg: this.cfg.tagMessage(`${v.slug} governance ${action.type}`) })
       .complete();
     const submitted = await (await tx.sign.withPrivateKey(sKey).complete()).submit();
     this.logger.log(`Pilot ${v.slug} admin action ${action.type} submitted ${submitted}`);
