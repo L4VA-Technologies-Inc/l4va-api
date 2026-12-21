@@ -1,4 +1,4 @@
-import { RwaAssetPreset, VaultStrategyId, rwaAsset } from '../vault/vault-templates';
+import { RwaAssetPreset, VAULT_TEMPLATES, VaultStrategyId, rwaAsset } from '../vault/vault-templates';
 
 import { PilotVault, PilotVaultStatus } from './pilot-vault.entity';
 
@@ -45,6 +45,8 @@ export function publicRef(v: PilotVaultRef): Record<string, unknown> {
     feedUnit: v.asset.feedUnit,
     strategy: v.strategy,
     template: v.template,
+    /** ADA vault (ada_vault.ak): asset amounts (rwaUnits, rebalance units) are lovelace. */
+    holdsAda: VAULT_TEMPLATES[v.asset.template].holdsAda,
     scriptHash: v.scriptHash,
     scriptAddress: v.scriptAddress,
     status: v.status,

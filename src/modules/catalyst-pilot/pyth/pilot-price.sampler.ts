@@ -3,7 +3,7 @@ import { Cron } from '@nestjs/schedule';
 
 import { pythFeedKey } from '../governance/pilot-snapshot.service';
 import { PilotConfigService } from '../pilot-config.service';
-import { MACRO_FEEDS, PYTH_FEED } from '../pilot.constants';
+import { PYTH_FEED, STRATEGY_SIGNAL_FEEDS } from '../pilot.constants';
 import { PilotVaultRegistryService } from '../registry/pilot-vault-registry.service';
 
 import { PythPriceService } from './pyth-price.service';
@@ -47,13 +47,18 @@ export class PilotPriceSampler {
     try {
       // Every feed a live vault is priced by (rule windows read this history), plus ADA/USD.
       const feeds = new Set<number>([PYTH_FEED.ADA_USD]);
-      for (const v of await this.registry.live()) feeds.add(v.asset.feedId);
+      const signals = new Set<number>();
+      for (const v of await this.registry.live()) {
+        feeds.add(v.asset.feedId);
+        for (const f of STRATEGY_SIGNAL_FEEDS[v.strategy] ?? []) signals.add(f);
+      }
       let n = await this.store([...feeds].sort((a, b) => a - b));
       this.failures = 0;
-      // Macro signals in their own request: a feed the key is not entitled to (or that is
-      // closed) must not stop the vault prices. Missing macro history = regime rules do nothing.
-      if (await this.registry.anyStrategy('macro_rotation')) {
-        n += await this.store([...MACRO_FEEDS]).catch(err => {
+      // Strategy signals in their own request: a feed the key is not entitled to (or that is
+      // closed) must not stop the vault prices. Missing signal history = regime rules do nothing.
+      for (const f of feeds) signals.delete(f);
+      if (signals.size) {
+        n += await this.store([...signals].sort((a, b) => a - b)).catch(err => {
           if (this.macroFailures++ % 12 === 0) {
             this.logger.warn(`macro sample failed: ${err instanceof Error ? err.message : String(err)}`);
           }

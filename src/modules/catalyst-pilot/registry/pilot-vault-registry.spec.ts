@@ -50,4 +50,38 @@ describe('vault factory registry', () => {
     expect(datumProblem(cleared, { ...ok, rwaNames: ['02'] }, 'mainnet')).toContain('asset name');
     expect(datumProblem(cleared, state, 'mainnet')).toContain('unit conversion');
   });
+
+  describe('ADA vaults (template ADA_USDCX_V1)', () => {
+    const adaInput: RegisterVaultInput = { ...input, slug: 'ada-risk', assetId: 'ada', strategy: 'risk_rotation' };
+    const adaState = { rwaPolicy: '', rwaNames: [''], priceFeed: 16n, unitNum: 1n, unitDen: 1_000_000n };
+
+    it('registers with the ADA template by default', () => {
+      expect(registrationProblem(adaInput)).toBeNull();
+      expect(registrationProblem({ ...adaInput, template: 'ADA_USDCX_V1' })).toBeNull();
+    });
+
+    it('template must match the asset', () => {
+      expect(registrationProblem({ ...adaInput, template: 'SINGLE_RWA_V5' })).toContain('ADA_USDCX_V1');
+      expect(registrationProblem({ ...input, template: 'ADA_USDCX_V1' })).toContain('SINGLE_RWA_V5');
+    });
+
+    it('risk rotation is for ADA only', () => {
+      expect(registrationProblem({ ...input, strategy: 'risk_rotation' })).toContain('not allowed');
+      expect(registrationProblem({ ...adaInput, strategy: 'macro_rotation' })).toContain('not allowed');
+    });
+
+    it('datum must describe ADA exactly, on every network', () => {
+      const ada = rwaAsset('ada');
+      for (const net of ['preprod', 'mainnet'] as const) {
+        expect(datumProblem(ada, adaState, net)).toBeNull();
+        expect(datumProblem(ada, { ...adaState, rwaPolicy: 'aa'.repeat(28) }, net)).toContain('ADA vault');
+        expect(datumProblem(ada, { ...adaState, rwaNames: ['01'] }, net)).toContain('empty name');
+        expect(datumProblem(ada, { ...adaState, unitDen: 1n }, net)).toContain('1/1000000');
+      }
+    });
+
+    it('a token asset rejects an ADA datum', () => {
+      expect(datumProblem(rwaAsset('gold'), { ...adaState, priceFeed: 346n }, 'preprod')).toContain('ADA vault');
+    });
+  });
 });

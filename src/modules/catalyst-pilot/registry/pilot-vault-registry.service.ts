@@ -41,8 +41,12 @@ export function registrationProblem(input: RegisterVaultInput): string | null {
   if (RESERVED_SLUGS.has(input.slug)) return `slug "${input.slug}" is reserved`;
   if (!input.name?.trim()) return 'name is required';
   if (!RWA_ASSETS[input.assetId]) return `unknown asset ${input.assetId}`;
-  const template = input.template ?? 'SINGLE_RWA_V5';
+  const template = input.template ?? RWA_ASSETS[input.assetId].template;
   if (!VAULT_TEMPLATES[template]) return `unknown template ${template}`;
+  // The template decides which validator code (and tx shapes) the vault uses.
+  if (template !== RWA_ASSETS[input.assetId].template) {
+    return `${input.assetId} vaults use template ${RWA_ASSETS[input.assetId].template}, not ${template}`;
+  }
   const strategy = input.strategy ?? 'rotation';
   if (!RWA_ASSETS[input.assetId].strategies.includes(strategy)) {
     return `strategy ${strategy} is not allowed for ${input.assetId}`;
@@ -61,6 +65,18 @@ export function datumProblem(
 ): string | null {
   if (Number(state.priceFeed) !== asset.feedId) {
     return `datum feed ${state.priceFeed} is not the ${asset.label} feed ${asset.feedId}`;
+  }
+  // ADA vaults on every network: the datum must describe ADA exactly (the validator checks it at Init).
+  if (VAULT_TEMPLATES[asset.template].holdsAda !== (state.rwaPolicy === '')) {
+    return VAULT_TEMPLATES[asset.template].holdsAda
+      ? 'datum does not describe an ADA vault'
+      : 'datum describes an ADA vault, not a token vault';
+  }
+  if (state.rwaPolicy === '') {
+    if (state.rwaNames.length !== 1 || state.rwaNames[0] !== '') return 'ADA vault datum must list one empty name';
+    if (state.unitNum !== asset.unitNum || state.unitDen !== asset.unitDen) {
+      return 'ADA vault datum unit must be 1/1000000 ADA per lovelace';
+    }
   }
   if (network === 'mainnet') {
     if (asset.dueDiligence !== 'done' || !asset.mainnet) return `${asset.label} is not cleared for mainnet`;
@@ -147,7 +163,7 @@ export class PilotVaultRegistryService {
       slug: input.slug,
       name: input.name.trim(),
       asset_id: input.assetId,
-      template: input.template ?? 'SINGLE_RWA_V5',
+      template: input.template ?? asset.template,
       strategy: input.strategy ?? 'rotation',
       script_hash: scriptHash,
       script_address: input.scriptAddress,

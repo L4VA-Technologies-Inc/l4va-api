@@ -198,3 +198,53 @@ describe('factory registry and stale-treasury detection', () => {
     expect(isStaleInputError('ValueNotConservedUTxO')).toBe(false);
   });
 });
+
+describe('ADA vault (mirrors ada_vault.ak tests)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { ADA_VAULT_MIN_LOVELACE, assertDeployable, defaultMandate, holdsAda, rwaAsset } = require('./vault-templates');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { validateRules } = require('../../ai-governance/trigger-engine');
+
+  // 1 v5 unit = 1 ADA at the same stand-in price: same limits as the v5 tests.
+  const ada = 1_000_000n;
+  const base = {
+    rwaUnits: 10n * ada,
+    usdcxHeld: 400_000_000_000n,
+    unitNum: 1n,
+    unitDen: ada,
+    mid: pythPrice(6_950_870_030_930n, -8),
+    maxTradeBps: 2500n,
+    maxSlippageBps: 100n,
+    minReserveBps: 1000n,
+    minRwaAfter: ADA_VAULT_MIN_LOVELACE as bigint,
+  };
+
+  it('prices lovelace like the contract', () => {
+    expect(quoteRebalance({ ...base, side: 'buy', units: 2n * ada }).limitUsdcx).toBe(140_407_574_624n);
+    expect(quoteRebalance({ ...base, side: 'sell', units: 2n * ada }).limitUsdcx).toBe(137_627_226_613n);
+  });
+
+  it('keeps the 5 ADA treasury floor', () => {
+    const big = { ...base, usdcxHeld: 2_000_000_000_000n };
+    expect(quoteRebalance({ ...big, side: 'sell', units: 5n * ada }).limitUsdcx).toBe(344_068_066_532n);
+    expect(() => quoteRebalance({ ...big, side: 'sell', units: 6n * ada })).toThrow('5000000');
+  });
+
+  it('preset, template and datum flag agree', () => {
+    const a = rwaAsset('ada');
+    expect(a.feedId).toBe(16);
+    expect(a.unitDen).toBe(ada);
+    expect(holdsAda({ rwaPolicy: '' })).toBe(true);
+    expect(holdsAda({ rwaPolicy: 'aa' })).toBe(false);
+    const ok = { network: 'mainnet', template: 'ADA_USDCX_V1', feeBps: 100n, assetNames: [''] };
+    expect(() => assertDeployable(a, ok)).not.toThrow();
+    expect(() => assertDeployable(a, { ...ok, template: 'SINGLE_RWA_V5' })).toThrow('ADA_USDCX_V1');
+    expect(() => assertDeployable(a, { ...ok, assetNames: ['01'] })).toThrow('registry');
+  });
+
+  it('risk rotation mandate is a valid regime rule on BTC, S&P 500 and gold', () => {
+    const m = defaultMandate('risk_rotation', rwaAsset('ada'));
+    expect(validateRules(m.rules)).toBeNull();
+    expect(m.rules[0].signals.map((s: { feed: string }) => s.feed)).toEqual(['pyth:1', 'pyth:1213', 'pyth:346']);
+  });
+});

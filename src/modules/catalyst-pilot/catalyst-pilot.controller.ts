@@ -98,6 +98,7 @@ export class CatalystPilotController {
         feedId: a.feedId,
         feedUnit: a.feedUnit,
         strategies: a.strategies,
+        template: a.template,
         mainnetReady: a.dueDiligence === 'done' && !!a.mainnet,
       })),
       templates: Object.keys(VAULT_TEMPLATES),

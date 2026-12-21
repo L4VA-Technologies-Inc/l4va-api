@@ -32,6 +32,10 @@ export const USDCX_DECIMALS = 6;
 /** Pyth Pro feed ids (pyth_lazer_id). */
 export const PYTH_FEED = {
   ADA_USD: 16,
+  /** Risk signals of the ADA risk rotation (off chain only). */
+  BTC_USD: 1,
+  /** iShares Core S&P 500 ETF: S&P 500 proxy (Pyth has no index feed). */
+  SP500_IVV: 1213,
   XAG_USD: 345,
   XAU_USD: 346,
   /** Macro signals for the Macro Intelligence regime rule (off chain only, never priced in a tx). */
@@ -73,12 +77,24 @@ export const PILOT_TARGETS: Record<'oracle' | 'stablecoin', IntegrationTarget> =
 /** Feeds sampled for macro regime rules (stored history; see MarketDataService). */
 export const MACRO_FEEDS = [PYTH_FEED.USD_INDEX, PYTH_FEED.US_10Y_YIELD, PYTH_FEED.VXX] as const;
 
+/** Signals of the ADA risk rotation: BTC and the S&P 500 up = risk-on, gold up = risk-off. */
+export const RISK_FEEDS = [PYTH_FEED.BTC_USD, PYTH_FEED.SP500_IVV, PYTH_FEED.XAU_USD] as const;
+
+/** Signal feeds (sampled history, never priced in a tx) each strategy's rules read. */
+export const STRATEGY_SIGNAL_FEEDS: Record<string, readonly number[]> = {
+  rotation: [],
+  macro_rotation: MACRO_FEEDS,
+  risk_rotation: RISK_FEEDS,
+};
+
 /** Pyth Pro history (TradingView-style OHLC), for backfilling stored samples. At most 500 candles a call. */
 export const PYTH_PRO_HISTORY_URL = 'https://pyth.dourolabs.app/v1';
 
 /** Pyth Pro symbols of the feeds we sample, for the history API (it takes symbols, not ids). */
 export const PYTH_SYMBOL: Record<number, string> = {
   [PYTH_FEED.ADA_USD]: 'Crypto.ADA/USD',
+  [PYTH_FEED.BTC_USD]: 'Crypto.BTC/USD',
+  [PYTH_FEED.SP500_IVV]: 'Equity.US.IVV/USD',
   [PYTH_FEED.XAG_USD]: 'Metal.XAG/USD',
   [PYTH_FEED.XAU_USD]: 'Metal.XAU/USD',
   [PYTH_FEED.USD_INDEX]: 'FX.USDXY',

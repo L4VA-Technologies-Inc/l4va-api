@@ -45,7 +45,7 @@ import { CatalystPilotModule } from '../../modules/catalyst-pilot/catalyst-pilot
 import { PilotProposal } from '../../modules/catalyst-pilot/governance/pilot-governance.entities';
 import { PilotGovernanceService } from '../../modules/catalyst-pilot/governance/pilot-governance.service';
 import { PilotMonitorService } from '../../modules/catalyst-pilot/monitor/pilot-monitor.service';
-import { MACRO_FEEDS } from '../../modules/catalyst-pilot/pilot.constants';
+import { MACRO_FEEDS, STRATEGY_SIGNAL_FEEDS } from '../../modules/catalyst-pilot/pilot.constants';
 import { PilotHistoryBackfill } from '../../modules/catalyst-pilot/pyth/pilot-history.backfill';
 import { PilotVaultRegistryService } from '../../modules/catalyst-pilot/registry/pilot-vault-registry.service';
 import type { PilotVaultRef } from '../../modules/catalyst-pilot/registry/pilot-vault.ref';
@@ -213,15 +213,22 @@ async function main(): Promise<void> {
   const app = await NestFactory.createApplicationContext(CycleModule, { logger: ['error', 'warn', 'log'] });
   try {
     if (process.env.STEP === 'macro-backfill') {
-      // Stored history for the macro regime rule (+ vault feeds); DAYS default 35.
+      // Stored history for the regime rules (macro signals, each live vault's strategy signals
+      // and vault feeds); DAYS default 35.
+      const live = await app.get(PilotVaultRegistryService).live();
       const feeds: number[] = [...MACRO_FEEDS];
-      for (const v of await app.get(PilotVaultRegistryService).live()) feeds.push(v.asset.feedId);
+      for (const v of live) feeds.push(v.asset.feedId, ...(STRATEGY_SIGNAL_FEEDS[v.strategy] ?? []));
       const r = await app.get(PilotHistoryBackfill).backfill([...new Set(feeds)], Number(process.env.DAYS ?? 35));
       console.log(JSON.stringify(r, null, 2));
-      // What the default macro rule would decide today on this history.
-      const rule = defaultMandate('macro_rotation', rwaAsset('gold')).rules![0] as RegimeRule;
-      const view = await app.get(MarketDataService).view('pyth:346', 0, [], Date.now(), macroInputs([rule]));
-      console.log('macro regime today:', JSON.stringify(regimeOf(rule, view)));
+      // What each regime strategy's default rule would decide today on this history.
+      const regimes: [string, RegimeRule, string][] = [
+        ['macro', defaultMandate('macro_rotation', rwaAsset('gold')).rules![0] as RegimeRule, 'pyth:346'],
+        ['risk', defaultMandate('risk_rotation', rwaAsset('ada')).rules![0] as RegimeRule, 'pyth:16'],
+      ];
+      for (const [label, rule, feed] of regimes) {
+        const view = await app.get(MarketDataService).view(feed, 0, [], Date.now(), macroInputs([rule]));
+        console.log(`${label} regime today:`, JSON.stringify(regimeOf(rule, view)));
+      }
       return;
     }
     if (process.env.STEP === 'health') {
@@ -266,7 +273,9 @@ async function main(): Promise<void> {
       const gov = app.get(PilotGovernanceService);
       const proposals = app.get<Repository<PilotProposal>>(getRepositoryToken(PilotProposal));
       const p = await gov.adminPropose(ref, JSON.parse(env('ACTION_JSON')), 'E2E admin action');
-      console.log(`proposal ${p.id}: ${JSON.stringify(p.action)} mode=${p.mode} ends ${p.voting_ends_at.toISOString()}`);
+      console.log(
+        `proposal ${p.id}: ${JSON.stringify(p.action)} mode=${p.mode} ends ${p.voting_ends_at.toISOString()}`
+      );
       await proposals.update(p.id, { voting_ends_at: new Date(Date.now() - 1000) }); // TEST SHORTCUT
       await settle(gov, proposals, p.id);
       await show('end');

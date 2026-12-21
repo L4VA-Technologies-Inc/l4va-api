@@ -131,6 +131,8 @@ export interface RebalanceInput {
   minReserveBps: bigint;
   /** Counterparty spread asked on top of mid, bps (<= maxSlippageBps). */
   spreadBps?: bigint;
+  /** Asset units the treasury must keep after a sale: 1 (liquid_vault.ak) or the ADA floor (ada_vault.ak). */
+  minRwaAfter?: bigint;
 }
 
 export interface RebalanceQuote {
@@ -181,6 +183,9 @@ export function quoteRebalance(i: RebalanceInput): RebalanceQuote {
   const usdcx = ceil(unitsOf(bps(valueUsd, 10_000n - spread)));
   const limitUsdcx = ceil(unitsOf(bps(valueUsd, 10_000n - i.maxSlippageBps)));
   const rwaAfter = i.rwaUnits - i.units;
-  if (rwaAfter < 1n) throw new Error('the vault must keep at least 1 RWA unit');
+  const keep = i.minRwaAfter ?? 1n;
+  if (rwaAfter < keep) {
+    throw new Error(keep === 1n ? 'the vault must keep at least 1 RWA unit' : `the vault must keep at least ${keep} units`);
+  }
   return { usdcx, valueUsd, navBeforeUsd, limitUsdcx, rwaAfter, usdcxAfter: i.usdcxHeld + usdcx };
 }

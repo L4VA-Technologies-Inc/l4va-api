@@ -7,7 +7,7 @@ import { In, MoreThan, Repository } from 'typeorm';
 import { PilotProposal } from '../governance/pilot-governance.entities';
 import { pythFeedKey } from '../governance/pilot-snapshot.service';
 import { PilotConfigService } from '../pilot-config.service';
-import { MACRO_FEEDS, PYTH_FEED, USDCX_DECIMALS } from '../pilot.constants';
+import { PYTH_FEED, STRATEGY_SIGNAL_FEEDS, USDCX_DECIMALS } from '../pilot.constants';
 import { PilotVaultRegistryService } from '../registry/pilot-vault-registry.service';
 import type { PilotVaultRef } from '../registry/pilot-vault.ref';
 import { PilotVaultService } from '../vault/pilot-vault.service';
@@ -30,6 +30,9 @@ const MACRO_LABELS: Record<number, string> = {
   [PYTH_FEED.USD_INDEX]: 'DXY',
   [PYTH_FEED.US_10Y_YIELD]: 'US10Y',
   [PYTH_FEED.VXX]: 'VXX',
+  [PYTH_FEED.BTC_USD]: 'BTC',
+  [PYTH_FEED.SP500_IVV]: 'S&P500',
+  [PYTH_FEED.XAU_USD]: 'XAU',
 };
 
 /**
@@ -130,9 +133,10 @@ export class PilotMonitorService {
       }
     }
 
-    if (v.strategy === 'macro_rotation') {
+    const signals = STRATEGY_SIGNAL_FEEDS[v.strategy] ?? [];
+    if (signals.length) {
       input.macroLastSampleAtMs = {};
-      for (const feed of MACRO_FEEDS) {
+      for (const feed of signals) {
         input.macroLastSampleAtMs[MACRO_LABELS[feed] ?? String(feed)] = await this.market.lastSampleAt(
           pythFeedKey(feed)
         );

@@ -26,6 +26,7 @@ import {
   fromCborHex,
   toCborHex,
 } from './liquid-vault.codec';
+import { ADA_VAULT_MIN_LOVELACE, holdsAda } from './vault-templates';
 import {
   BuyQuote,
   Frac,
@@ -375,6 +376,7 @@ export class PilotVaultService {
         maxSlippageBps: rules.maxSlippageBps,
         minReserveBps: rules.minReserveBps,
         spreadBps: p.spreadBps,
+        minRwaAfter: minAssetAfter(state),
       })
     );
 
@@ -390,17 +392,25 @@ export class PilotVaultService {
       );
     }
 
-    // The RWA moves as concrete asset names: from the counterparty's wallet (buy)
-    // or out of the treasury (sell).
     const client = this.readClient(ev);
-    const source =
-      p.side === 'buy' ? await client.getUtxos(ev.Address.fromBech32(p.counterpartyAddress)) : [s.treasury];
-    const rwaDelta = pickRwa(ev, source, state.rwaPolicy, state.rwaNames, p.units);
     const sign = p.side === 'buy' ? 1n : -1n;
     const usdcxUnit = state.usdcxPolicy + state.usdcxName;
     const deltaRecord: Record<string, bigint> = { [usdcxUnit]: p.side === 'buy' ? -quote.usdcx : quote.usdcx };
-    for (const [unit, q] of rwaDelta) deltaRecord[unit] = sign * q;
-    const treasuryAssets = ev.Assets.merge(s.treasury.assets, ev.Assets.fromRecord(deltaRecord));
+    let treasuryAssets = ev.Assets.merge(s.treasury.assets, ev.Assets.fromRecord(deltaRecord));
+    if (holdsAda(state)) {
+      // ADA vault: the asset is the treasury's lovelace. The counterparty's wallet pays (buy) or
+      // receives (sell) it through ordinary coin selection and change.
+      treasuryAssets = ev.Assets.addLovelace(treasuryAssets, sign * p.units);
+    } else {
+      // The RWA moves as concrete asset names: from the counterparty's wallet (buy)
+      // or out of the treasury (sell).
+      const source =
+        p.side === 'buy' ? await client.getUtxos(ev.Address.fromBech32(p.counterpartyAddress)) : [s.treasury];
+      const rwaDelta = pickRwa(ev, source, state.rwaPolicy, state.rwaNames, p.units);
+      const record: Record<string, bigint> = {};
+      for (const [unit, q] of rwaDelta) record[unit] = sign * q;
+      treasuryAssets = ev.Assets.merge(treasuryAssets, ev.Assets.fromRecord(record));
+    }
 
     const data = (pd: PD): ReturnType<Evolution['Data']['fromCBORHex']> => ev.Data.fromCBORHex(toCborHex(pd));
     const refScript = await this.refScriptUtxo(ev, v);
@@ -466,6 +476,7 @@ export class PilotVaultService {
       maxSlippageBps: r.maxSlippageBps,
       minReserveBps: r.minReserveBps,
       spreadBps,
+      minRwaAfter: minAssetAfter(s.state),
     });
   }
 
@@ -563,14 +574,7 @@ export class PilotVaultService {
     if (!feed?.price || feed.exponent === undefined)
       throw new ServiceUnavailableException('No price from Pyth for the vault feed');
 
-    const units = ev.Assets.getUnits(treasury.assets);
-    // Only the listed names count (the validator ignores other names of the policy).
-    const rwaUnits = state.rwaNames.reduce(
-      (acc, name) =>
-        acc +
-        (units.includes(state.rwaPolicy + name) ? ev.Assets.getByUnit(treasury.assets, state.rwaPolicy + name) : 0n),
-      0n
-    );
+    const rwaUnits = treasuryAssetUnits(ev, treasury.assets, state);
     const usdcxHeld = ev.Assets.getByUnit(treasury.assets, state.usdcxPolicy + state.usdcxName);
     const raw = BigInt(feed.price);
     const conf = feed.confidence === undefined ? undefined : BigInt(feed.confidence);
@@ -638,6 +642,23 @@ export class PilotVaultService {
     this.evolution ??= import('@evolution-sdk/evolution');
     return this.evolution;
   }
+}
+
+/** Units of the vault asset after a sale that the contract requires to stay in the treasury. */
+const minAssetAfter = (state: VaultState): bigint => (holdsAda(state) ? ADA_VAULT_MIN_LOVELACE : 1n);
+
+/**
+ * Vault asset held by the treasury, as the validator counts it: all lovelace for an ADA vault
+ * (ada_vault.ak), else only the listed names of the RWA policy (liquid_vault.ak ignores other names).
+ */
+function treasuryAssetUnits(ev: Evolution, assets: UTxO['assets'], state: VaultState): bigint {
+  if (holdsAda(state)) return ev.Assets.lovelaceOf(assets);
+  const units = ev.Assets.getUnits(assets);
+  return state.rwaNames.reduce(
+    (acc, name) =>
+      acc + (units.includes(state.rwaPolicy + name) ? ev.Assets.getByUnit(assets, state.rwaPolicy + name) : 0n),
+    0n
+  );
 }
 
 const min = (a: bigint, b: bigint): bigint => (a < b ? a : b);

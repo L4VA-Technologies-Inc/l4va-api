@@ -1,5 +1,6 @@
 /**
- * Deploys the Catalyst pilot liquid vault (vault-contract/pilot/validators/liquid_vault.ak).
+ * Deploys a Catalyst pilot vault: liquid_vault.ak (one RWA token + USDCx) or, with RWA_ASSET=ada,
+ * ada_vault.ak (ADA + USDCx). The asset's registry preset picks the template / validator.
  *
  *   NETWORK=Preprod ADMIN_ADDRESS=... BLOCKFROST_PROJECT_ID=... [ADMIN_S_KEY=...] \
  *   npx ts-node -r tsconfig-paths/register src/scripts/catalyst-pilot/deploy-pilot-vault.ts
@@ -14,6 +15,11 @@
  * unit conversion and closed-market rule. RWA_ASSET_NAMES (hex, comma separated, 1..8) are the exact asset
  * names the vault may hold (preprod default: the mock token; mainnet: required, must be in the registry).
  * Mainnet is blocked until the asset's due diligence is recorded in the registry.
+ *
+ * RWA_ASSET=ada: the treasury starts with ADA_UNITS ADA (default 50) and the datum describes ADA
+ * (policy "", name "", 1/1e6). Preprod uses the admin's mock USDCx policy (same "any sig admin" script
+ * as the token vaults, so the same policy id); nothing is minted at deploy. COUNTERPARTY_ADA (default
+ * 200) is what the rebalance test counterparty receives with its mock USDCx.
  *
  * Optional env: PILOT_BLUEPRINT (default ../vault-contract/pilot/plutus.json), SILVER_UNITS (28),
  * INITIAL_VT (SILVER_UNITS x 1e6), FEE_BPS (100), VT_NAME ("TSLVRL"), MANIFEST_NAME
@@ -55,10 +61,15 @@ import {
   encodeVaultState,
   toCborHex,
 } from '../../modules/catalyst-pilot/vault/liquid-vault.codec';
-import { assertDeployable, rwaAsset } from '../../modules/catalyst-pilot/vault/vault-templates';
+import {
+  ADA_VAULT_MIN_LOVELACE,
+  LOVELACE_PER_ADA,
+  VAULT_TEMPLATES,
+  assertDeployable,
+  rwaAsset,
+} from '../../modules/catalyst-pilot/vault/vault-templates';
 import { blockfrostUrl, parseNetwork, promptSecret, requireEnv, type CardanoNetwork } from '../cardano/l4va-policy';
 
-const VALIDATOR_TITLE = 'liquid_vault.liquid_vault.spend';
 const STATE_NAME = fromText('state');
 const TREASURY_LOVELACE = 5_000_000n;
 const MOCK_USDCX_SUPPLY = 1_000_000n * 1_000_000n; // 1M mock USDCx
@@ -67,6 +78,8 @@ interface Manifest {
   network: CardanoNetwork;
   admin: string;
   mockPolicy?: { policyId: string; script: string };
+  /** Preprod ADA vaults: native script of the admin's mock USDCx (to fund the counterparty). */
+  mockUsdcxScript?: string;
   rwaPolicy?: string;
   rwaAsset?: string;
   usdcxPolicy?: string;
@@ -97,11 +110,11 @@ async function waitFor(lucid: LucidEvolution, txHash: string): Promise<void> {
   process.stdout.write('confirmed\n');
 }
 
-function loadValidator(seed: { txHash: string; outputIndex: number }): Script {
+function loadValidator(seed: { txHash: string; outputIndex: number }, title: string): Script {
   const file = process.env.PILOT_BLUEPRINT ?? path.resolve(process.cwd(), '../vault-contract/pilot/plutus.json');
   const blueprint = JSON.parse(fs.readFileSync(file, 'utf8'));
-  const v = blueprint.validators.find((x: { title: string }) => x.title === VALIDATOR_TITLE);
-  if (!v) throw new Error(`${VALIDATOR_TITLE} not found in ${file} (run aiken build)`);
+  const v = blueprint.validators.find((x: { title: string }) => x.title === title);
+  if (!v) throw new Error(`${title} not found in ${file} (run aiken build)`);
   // OutputReference { transaction_id, output_index } = Constr 0 [bytes, int]
   const param = toCborHex({
     list: [{ constructor: 0, fields: [{ bytes: seed.txHash }, { int: BigInt(seed.outputIndex) }] }],
@@ -114,24 +127,34 @@ async function main(): Promise<void> {
   const network = parseNetwork(requireEnv('NETWORK'));
   const admin = requireEnv('ADMIN_ADDRESS');
   const adminSKey = process.env.ADMIN_S_KEY?.trim() || (await promptSecret('ADMIN_S_KEY: '));
-  const rwaUnits = BigInt(process.env.SILVER_UNITS ?? '28');
-  const initialVt = BigInt(process.env.INITIAL_VT ?? (rwaUnits * 1_000_000n).toString());
-  const feeBps = BigInt(process.env.FEE_BPS ?? '100');
-  const vtName = fromText(process.env.VT_NAME ?? 'TSLVRL');
   const assets = PILOT_NETWORKS[network === 'Mainnet' ? 'mainnet' : 'preprod'];
   const preset = rwaAsset(process.env.RWA_ASSET ?? 'silver');
+  const template = preset.template;
+  const isAda = VAULT_TEMPLATES[template].holdsAda;
+  // Token vault: whole RWA units. ADA vault: lovelace (ADA_UNITS ADA).
+  const rwaUnits = isAda
+    ? BigInt(process.env.ADA_UNITS ?? '50') * LOVELACE_PER_ADA
+    : BigInt(process.env.SILVER_UNITS ?? '28');
+  if (isAda && rwaUnits < ADA_VAULT_MIN_LOVELACE) throw new Error('ADA_UNITS below the 5 ADA treasury floor');
+  const initialVt = BigInt(process.env.INITIAL_VT ?? (isAda ? rwaUnits : rwaUnits * 1_000_000n).toString());
+  const feeBps = BigInt(process.env.FEE_BPS ?? '100');
+  const vtName = fromText(process.env.VT_NAME ?? (isAda ? 'TADARR' : 'TSLVRL'));
   const mockName = fromText(process.env.MOCK_RWA_NAME ?? 'PilotSilver');
-  const rwaNames = (process.env.RWA_ASSET_NAMES ?? (network === 'Mainnet' ? '' : mockName))
-    .split(',')
-    .map(n => n.trim().toLowerCase())
-    .filter(Boolean);
+  const rwaNames = isAda
+    ? ['']
+    : (process.env.RWA_ASSET_NAMES ?? (network === 'Mainnet' ? '' : mockName))
+        .split(',')
+        .map(n => n.trim().toLowerCase())
+        .filter(Boolean);
   assertDeployable(preset, {
     network: network === 'Mainnet' ? 'mainnet' : 'preprod',
-    template: 'SINGLE_RWA_V5',
+    template,
     feeBps,
     assetNames: rwaNames,
   });
-  console.log(`Vault asset ${preset.label}, feed ${preset.feedId}, names ${rwaNames.join(',')}`);
+  console.log(
+    `Vault asset ${preset.label}, template ${template}, feed ${preset.feedId}, names ${isAda ? '(ADA)' : rwaNames.join(',')}`
+  );
 
   const lucid = await Lucid(new Blockfrost(blockfrostUrl(network), requireEnv('BLOCKFROST_PROJECT_ID')), network);
   const adminKeyHash = getAddressDetails(admin).paymentCredential!.hash;
@@ -156,7 +179,19 @@ async function main(): Promise<void> {
 
   // 1. Mock silver + mock USDCx (preprod only), under two DIFFERENT admin native
   //    policies: the validator counts every unit of silver_policy as silver.
-  if (network !== 'Mainnet' && !m.mockPolicy) {
+  if (network !== 'Mainnet' && isAda && !m.usdcxPolicy) {
+    // Same script as below: the admin's existing mock USDCx policy, nothing to mint.
+    const usdcxPolicy = scriptFromNative({ type: 'any', scripts: [{ type: 'sig', keyHash: adminKeyHash }] });
+    Object.assign(m, {
+      rwaPolicy: '',
+      usdcxPolicy: mintingPolicyToId(usdcxPolicy),
+      usdcxName: fromText('USDCx'),
+      mockUsdcxScript: usdcxPolicy.script,
+    });
+    save(m);
+    console.log(`1. ADA vault: mock USDCx ${m.usdcxPolicy} (admin policy, no mint)`);
+  }
+  if (network !== 'Mainnet' && !isAda && !m.mockPolicy) {
     const rwaPolicy = scriptFromNative({ type: 'all', scripts: [{ type: 'sig', keyHash: adminKeyHash }] });
     const usdcxPolicy = scriptFromNative({ type: 'any', scripts: [{ type: 'sig', keyHash: adminKeyHash }] });
     const silverId = mintingPolicyToId(rwaPolicy);
@@ -195,7 +230,7 @@ async function main(): Promise<void> {
     if (!seed) throw new Error('No pure-ADA UTxO >= 5 ADA at admin for the seed');
     m.seed = { txHash: seed.txHash, outputIndex: seed.outputIndex };
   }
-  const validator = loadValidator(m.seed);
+  const validator = loadValidator(m.seed, VAULT_TEMPLATES[template].validator);
   m.scriptHash = mintingPolicyToId(validator);
   m.scriptAddress = validatorToAddress(network, validator);
   m.vtName = vtName;
@@ -225,10 +260,15 @@ async function main(): Promise<void> {
       { txHash: m.refScript.split('#')[0], outputIndex: Number(m.refScript.split('#')[1]) },
     ]);
     const rwaUnit = m.rwaPolicy! + rwaNames[0];
+    // ADA vault: the asset is the treasury's lovelace itself.
+    const treasuryValue: Record<string, bigint> = isAda
+      ? { lovelace: rwaUnits, [m.scriptHash + STATE_NAME]: 1n }
+      : { lovelace: TREASURY_LOVELACE, [m.scriptHash + STATE_NAME]: 1n, [rwaUnit]: rwaUnits };
     const feeAddr = getAddressDetails(process.env.FEE_ADDRESS ?? admin);
     if (feeAddr.paymentCredential?.type !== 'Key') throw new Error('FEE_ADDRESS must be a key address');
-    const unitNum = BigInt(process.env.OZ_NUM ?? preset.unitNum.toString());
-    const unitDen = BigInt(process.env.OZ_DEN ?? preset.unitDen.toString());
+    // ADA: fixed by the validator (1/1e6); env overrides only apply to token vaults.
+    const unitNum = isAda ? preset.unitNum : BigInt(process.env.OZ_NUM ?? preset.unitNum.toString());
+    const unitDen = isAda ? preset.unitDen : BigInt(process.env.OZ_DEN ?? preset.unitDen.toString());
     const rebalance = {
       maxTradeBps: BigInt(process.env.RB_MAX_TRADE_BPS ?? '2500'),
       maxSlippageBps: BigInt(process.env.RB_MAX_SLIPPAGE_BPS ?? '100'),
@@ -287,7 +327,7 @@ async function main(): Promise<void> {
       .pay.ToContract(
         m.scriptAddress,
         { kind: 'inline', value: toCborHex(encodeVaultState(state)) },
-        { lovelace: TREASURY_LOVELACE, [m.scriptHash + STATE_NAME]: 1n, [rwaUnit]: rwaUnits }
+        treasuryValue
       )
       .pay.ToAddress(process.env.INITIAL_VT_TO ?? admin, { [m.scriptHash + vtName]: initialVt })
       .complete();
@@ -323,13 +363,33 @@ async function main(): Promise<void> {
     await waitFor(lucid, hash);
   }
 
+  // 5b. Preprod ADA vault: fund the rebalance counterparty with mock USDCx and ADA.
+  if (network !== 'Mainnet' && counterparty && !m.counterpartyTx && isAda && m.mockUsdcxScript) {
+    const usdcx = BigInt(process.env.COUNTERPARTY_USDCX ?? '10000') * 1_000_000n;
+    const ada = BigInt(process.env.COUNTERPARTY_ADA ?? '200') * LOVELACE_PER_ADA;
+    const usdcxUnit = m.usdcxPolicy! + m.usdcxName!;
+    await useAdmin();
+    const tx = await lucid
+      .newTx()
+      .mintAssets({ [usdcxUnit]: usdcx })
+      .attach.MintingPolicy({ type: 'Native', script: m.mockUsdcxScript })
+      .pay.ToAddress(counterparty, { lovelace: ada, [usdcxUnit]: usdcx })
+      .addSigner(admin)
+      .complete();
+    const hash = await sign(tx);
+    m.counterpartyTx = hash;
+    save(m);
+    console.log(`5. counterparty funded ${hash}`);
+    await waitFor(lucid, hash);
+  }
+
   // Factory: register the instance (admin API checks the datum against the asset registry).
   const register = {
     slug: process.env.VAULT_SLUG ?? `${preset.id}-${m.scriptHash.slice(0, 6)}`,
     name: process.env.VAULT_NAME ?? `${preset.label} vault`,
     assetId: preset.id,
-    template: 'SINGLE_RWA_V5',
-    strategy: process.env.VAULT_STRATEGY ?? 'rotation',
+    template,
+    strategy: process.env.VAULT_STRATEGY ?? (isAda ? 'risk_rotation' : 'rotation'),
     scriptHash: m.scriptHash,
     scriptAddress: m.scriptAddress,
     refScript: m.refScript,

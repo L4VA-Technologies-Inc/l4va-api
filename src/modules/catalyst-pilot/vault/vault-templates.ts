@@ -1,5 +1,6 @@
 /**
- * Curated factory registry for Cardano single-RWA vaults (liquid_vault.ak).
+ * Curated factory registry for Cardano single-asset vaults (liquid_vault.ak: one RWA token
+ * + USDCx; ada_vault.ak: ADA + USDCx).
  *
  * Every vault is an instance of one template (same validator code, own seed ->
  * own script hash, VT policy and treasury). What differs per vault is data:
@@ -17,12 +18,22 @@ import type { MandateInput } from '@/modules/ai-governance/ai-governance.service
 /** Validator code versions. A new contract version is a new template id; old ones stay for live vaults. */
 export const VAULT_TEMPLATES = {
   /** v5: exact RWA asset names (M-4), bounded admin window (M-1), fee floor 0.3% (M-2). */
-  SINGLE_RWA_V5: { validator: 'liquid_vault.liquid_vault.spend', minFeeBps: 30, maxRwaNames: 8 },
+  SINGLE_RWA_V5: { validator: 'liquid_vault.liquid_vault.spend', minFeeBps: 30, maxRwaNames: 8, holdsAda: false },
+  /**
+   * ada_vault.ak: v5 with ADA itself as the asset (datum rwaPolicy "", rwaNames [""], 1/1e6 ADA per
+   * lovelace, fixed at Init). The treasury keeps at least ADA_VAULT_MIN_LOVELACE after a rebalance.
+   */
+  ADA_USDCX_V1: { validator: 'ada_vault.ada_vault.spend', minFeeBps: 30, maxRwaNames: 1, holdsAda: true },
 } as const;
+
+/** ada_vault.ak min_treasury_lovelace: ADA a rebalance must leave in the treasury. */
+export const ADA_VAULT_MIN_LOVELACE = 5_000_000n;
+/** ada_vault.ak lovelace_per_ada. */
+export const LOVELACE_PER_ADA = 1_000_000n;
 
 export type VaultTemplateId = keyof typeof VAULT_TEMPLATES;
 
-export type VaultStrategyId = 'rotation' | 'macro_rotation';
+export type VaultStrategyId = 'rotation' | 'macro_rotation' | 'risk_rotation';
 
 export interface RwaAssetPreset {
   id: string;
@@ -42,7 +53,12 @@ export interface RwaAssetPreset {
   strategies: VaultStrategyId[];
   /** Mainnet use is blocked until issuer/backing/redemption due diligence is recorded. */
   dueDiligence: 'done' | 'pending';
+  /** Contract template vaults of this asset are deployed from. */
+  template: VaultTemplateId;
 }
+
+/** True for vaults whose asset is ADA itself (ada_vault.ak): the datum describes ADA as policy "" / name "". */
+export const holdsAda = (state: { rwaPolicy: string }): boolean => state.rwaPolicy === '';
 
 export const RWA_ASSETS: Record<string, RwaAssetPreset> = {
   silver: {
@@ -55,6 +71,7 @@ export const RWA_ASSETS: Record<string, RwaAssetPreset> = {
     rejectClosedMarket: true,
     strategies: ['rotation'],
     dueDiligence: 'pending',
+    template: 'SINGLE_RWA_V5',
   },
   gold: {
     id: 'gold',
@@ -67,6 +84,23 @@ export const RWA_ASSETS: Record<string, RwaAssetPreset> = {
     rejectClosedMarket: true,
     strategies: ['rotation', 'macro_rotation'],
     dueDiligence: 'pending',
+    template: 'SINGLE_RWA_V5',
+  },
+  ada: {
+    id: 'ada',
+    label: 'ADA',
+    feedId: PYTH_FEED.ADA_USD,
+    feedUnit: 'ADA',
+    // The vault's unit is the lovelace.
+    unitNum: 1n,
+    unitDen: LOVELACE_PER_ADA,
+    // ADA is native: nothing to mint on preprod, no issuer to review.
+    mainnet: { policyId: '', assetNames: [''] },
+    // Crypto trades around the clock.
+    rejectClosedMarket: false,
+    strategies: ['rotation', 'risk_rotation'],
+    dueDiligence: 'done',
+    template: 'ADA_USDCX_V1',
   },
 };
 
@@ -82,6 +116,9 @@ export function assertDeployable(
   opts: { network: 'mainnet' | 'preprod'; template: VaultTemplateId; feeBps: bigint; assetNames: string[] }
 ): void {
   const t = VAULT_TEMPLATES[opts.template];
+  if (opts.template !== asset.template) {
+    throw new Error(`${asset.label} vaults use template ${asset.template}, not ${opts.template}`);
+  }
   if (opts.feeBps < BigInt(t.minFeeBps) || opts.feeBps > 500n) {
     throw new Error(`fee ${opts.feeBps} bps outside ${t.minFeeBps}..500`);
   }
@@ -106,6 +143,41 @@ export function assertDeployable(
 export function defaultMandate(strategy: VaultStrategyId, asset: RwaAssetPreset): MandateInput {
   const permittedActions = ['rebalance', 'pause', 'unpause', 'set_fee'];
   const limits = { maxTradePct: 25, minGapHours: 24, minStablePct: 25, ruleCooldownHours: 72 };
+  if (strategy === 'risk_rotation') {
+    return {
+      objectives:
+        `Hold ${asset.label} and USDCx. A deterministic risk score picks the ${asset.label} share of NAV: ` +
+        'rising BTC and S&P 500 (risk-on) favour holding more, rising gold (flight to safety) favours less. ' +
+        'Risk-on 70%, neutral 50%, risk-off 30%. Missing or stale signal data means no action.',
+      rules: [
+        {
+          id: 'risk-regime',
+          type: 'regime',
+          windowHours: 24 * 7,
+          deadbandPct: 2,
+          tolerancePct: 7.5,
+          signals: [
+            { feed: `pyth:${PYTH_FEED.BTC_USD}`, label: 'BTC', direction: 1 },
+            { feed: `pyth:${PYTH_FEED.SP500_IVV}`, label: 'S&P500', direction: 1 },
+            { feed: `pyth:${PYTH_FEED.XAU_USD}`, label: 'XAU', direction: -1 },
+          ],
+          regimes: [
+            { name: 'risk-on', minScore: 2, targetAssetPct: 70 },
+            { name: 'neutral', minScore: -1, targetAssetPct: 50 },
+            { name: 'risk-off', minScore: -3, targetAssetPct: 30 },
+          ],
+        },
+      ],
+      limits,
+      permittedActions,
+      votingHours: 48,
+      quorumPct: 10,
+      aiEnabled: false,
+      execution: 'auto',
+      vetoHours: 2,
+      vetoPct: 10,
+    };
+  }
   if (strategy === 'macro_rotation') {
     return {
       objectives:
