@@ -50,6 +50,7 @@ export enum TransactionType {
   /** EVM: admin-signed `closePosition(ClosePositionParams)`. */
   evmClosePosition = 'evm-close-position',
   evmSellNft = 'evm-sell-nft',
+  evmListNft = 'evm-list-nft',
   /** EVM: admin-signed position-less `swap(SwapParams)` (index-vault basket trades). */
   evmSwap = 'evm-swap',
   evmReleaseNftRefundable = 'evm-release-nft-refundable',

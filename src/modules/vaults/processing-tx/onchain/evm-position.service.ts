@@ -330,6 +330,68 @@ export class EvmPositionService {
   }
 
   /**
+   * Admin call for the vault's NFT listing surface (`listNft`, `settleNftListing`,
+   * `cancelNftListing`). Same bookkeeping as {@link sellNft}: a transaction row, broadcast,
+   * confirmation and the decoded vault event.
+   */
+  async sendNftListingTx(
+    vaultId: string,
+    functionName: 'listNft' | 'settleNftListing' | 'cancelNftListing',
+    args: readonly unknown[],
+    eventName: 'NftListed' | 'NftListingSettled' | 'NftListingCancelled',
+    metadata: Record<string, unknown>
+  ): Promise<{ txHash: string; event: Record<string, unknown> | undefined }> {
+    const vault = await this._requireEvmVault(vaultId);
+    const vaultAddress = vault.contract_address as Address;
+
+    const adminTx = this.transactionsRepository.create({
+      type: TransactionType.evmListNft,
+      status: TransactionStatus.pending,
+      vault_id: vaultId,
+      chain_id: vault.chain_id,
+      from_address: this.adminSigner.address,
+      to_address: vaultAddress,
+      reconciliation_status: EvmReconciliationStatus.pending,
+      reconciliation_attempts: 0,
+      expected_events: [{ name: eventName, count: 1 }],
+      metadata: { action: functionName, ...metadata },
+    });
+    await this.transactionsRepository.save(adminTx);
+
+    let result: Awaited<ReturnType<EvmAdminSigner['sendAndConfirm']>>;
+    try {
+      result = await this.adminSigner.sendAndConfirm(
+        { address: vaultAddress, abi: VAULT_ABI, functionName, args } as any,
+        [eventName],
+        async hash => {
+          await this.transactionsRepository.update(
+            { id: adminTx.id },
+            { tx_hash: hash, status: TransactionStatus.submitted }
+          );
+        }
+      );
+    } catch (err) {
+      await this._handleBroadcastError(adminTx.id, err, functionName);
+      throw err;
+    }
+
+    const evt = result.decodedEvents.find(
+      e => e.eventName === eventName && e.address.toLowerCase() === vaultAddress.toLowerCase()
+    );
+    await this.transactionsRepository.update(
+      { id: adminTx.id },
+      {
+        status: TransactionStatus.confirmed,
+        reconciliation_status: EvmReconciliationStatus.success,
+        reconciled_at: new Date(),
+        reconciliation_last_error: null,
+      }
+    );
+    this.logger.log(`${functionName} confirmed vault=${vaultId} tx=${result.hash}`);
+    return { txHash: result.hash, event: evt?.args as Record<string, unknown> | undefined };
+  }
+
+  /**
    * Drop a contribution record's protective hold on its NFT slot.
    *
    * A record whose cycle is Locked can never be refunded, so its units no longer

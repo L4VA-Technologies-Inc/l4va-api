@@ -752,6 +752,17 @@ export class TaptoolsService {
         };
       }
 
+      // EVM NFTs on Robinhood mainnet: OpenSea collection price (the Cardano sources below
+      // know nothing about 0x contracts).
+      if (
+        isNFT &&
+        /^0x[0-9a-fA-F]{40}$/.test(policyId) &&
+        Number(this.configService.get<string>('EVM_CHAIN_ID')) === 4663
+      ) {
+        const priceAda = (await this.getOpenSeaNftPriceAda(policyId, adaPrice)) ?? 0;
+        return { priceAda, priceUsd: priceAda * adaPrice };
+      }
+
       // Priority 2: Check for hardcoded testnet prices
       if (!this.isMainnet) {
         // Check for asset-specific price first (policyId + assetName)
@@ -1119,6 +1130,10 @@ export class TaptoolsService {
 
       // Load custom prices for all relevant vaults
       const customPricesByVault = await this.getCustomPricesForVaults(vaultIds);
+      const [adaPriceUsd, ethPriceUsd] = await Promise.all([
+        this.priceService.getAdaPrice(),
+        this.priceService.getEthPrice(),
+      ]);
 
       let updatedCount = 0;
       const rejectedUpdates: Array<{
@@ -1160,6 +1175,11 @@ export class TaptoolsService {
               priceAda = vaultCustomPrices.get(asset.policy_id)!;
               priceSource = 'custom';
             }
+            // EVM (Robinhood) assets: EVM sources keyed by the EVM chain, not the Cardano network
+            else if (this.isEvmPolicy(asset.policy_id)) {
+              priceAda = await this.getEvmPriceAda(asset.policy_id, new Map(), new Map(), isNFT, adaPriceUsd);
+              priceSource = Number(this.configService.get<string>('EVM_CHAIN_ID')) === 4663 ? 'api' : 'testnet';
+            }
             // Priority 2: Use hardcoded testnet prices if available
             else if (!this.isMainnet) {
               priceAda = this.testnetPrices[asset.policy_id] || 5.0;
@@ -1193,7 +1213,11 @@ export class TaptoolsService {
             }
 
             if (priceAda !== null) {
-              const previousPrice = isNFT ? asset.floor_price : asset.dex_price;
+              const storedPrevious = isNFT ? asset.floor_price : asset.dex_price;
+              const previousPrice =
+                storedPrevious != null
+                  ? this.nativePriceToAda(asset.policy_id, Number(storedPrevious), adaPriceUsd, ethPriceUsd)
+                  : storedPrevious;
               const updateDecision = await this.shouldAcceptPriceUpdate({
                 policyId: asset.policy_id,
                 assetId: asset.asset_id,
@@ -1216,7 +1240,13 @@ export class TaptoolsService {
                   deleted: false,
                 },
                 {
-                  [isNFT ? 'floor_price' : 'dex_price']: priceAda,
+                  // Stored in the chain's native unit: ADA for Cardano, ETH for EVM
+                  [isNFT ? 'floor_price' : 'dex_price']: this.adaToNativePrice(
+                    asset.policy_id,
+                    priceAda,
+                    adaPriceUsd,
+                    ethPriceUsd
+                  ),
                   last_valuation: new Date(),
                 }
               );
@@ -1330,9 +1360,10 @@ export class TaptoolsService {
         if (customPriceMap && customPriceMap.has(asset.policy_id)) {
           cachedPrice = customPriceMap.get(asset.policy_id);
         } else {
-          // Use cached market price from database (dex_price for FTs, floor_price for NFTs)
-          cachedPrice = asset.type === AssetType.NFT ? asset.floor_price : asset.dex_price;
-          cachedPrice = cachedPrice ? Number(cachedPrice) : undefined;
+          // Use cached market price from database (dex_price for FTs, floor_price for NFTs).
+          // Stored in the chain's native unit (ETH for EVM); valuation below works in ADA.
+          const stored = asset.type === AssetType.NFT ? asset.floor_price : asset.dex_price;
+          cachedPrice = stored ? this.nativePriceToAda(asset.policy_id, Number(stored), adaPrice, ethPrice) : undefined;
         }
 
         assetMap.set(key, {
@@ -1404,7 +1435,7 @@ export class TaptoolsService {
         let valueUsd = 0;
 
         if (asset.cachedPrice !== undefined && asset.cachedPrice > 0) {
-          // dex_price is in ADA per whole token for all FT assets (Cardano and EVM alike)
+          // cachedPrice is already converted to ADA per whole token
           valueAda = asset.cachedPrice;
           valueUsd = valueAda * adaPrice;
 
@@ -1414,7 +1445,7 @@ export class TaptoolsService {
             void this.ensureRelicsCharacterCached(asset.policyId, asset.name, asset.id);
           }
         } else {
-          if (isEvmVault && !this.isMainnet) {
+          if (isEvmVault && Number(this.configService.get<string>('EVM_CHAIN_ID')) !== 4663) {
             // Testnet fallback: no market price available, show 0 rather than a misleading ETH-based estimate.
             valueAda = 0;
             valueUsd = 0;
@@ -1455,7 +1486,8 @@ export class TaptoolsService {
         assetsWithValues.map(asset => ({
           policyId: asset.policyId,
           assetId: asset.assetId,
-          valueAda: asset.valueAda / asset.quantity, // Get per-unit price
+          // Per-unit price, stored in the chain's native unit (ETH for EVM)
+          nativePrice: this.adaToNativePrice(asset.policyId, asset.valueAda / asset.quantity, adaPrice, ethPrice),
           isNft: asset.isNft,
         }))
       );
@@ -1643,9 +1675,11 @@ export class TaptoolsService {
             if (vaultCustomPrices && vaultCustomPrices.has(asset.policy_id)) {
               cachedPrice = vaultCustomPrices.get(asset.policy_id);
             } else {
-              // Use cached market price from database
+              // Use cached market price from database (native unit: ETH for EVM) as ADA
               const marketPrice = asset.type === AssetType.NFT ? asset.floor_price : asset.dex_price;
-              cachedPrice = marketPrice ? Number(marketPrice) : undefined;
+              cachedPrice = marketPrice
+                ? this.nativePriceToAda(asset.policy_id, Number(marketPrice), adaPrice, ethPrice)
+                : undefined;
             }
 
             assetMap.set(key, {
@@ -1927,6 +1961,7 @@ export class TaptoolsService {
         | 'initial_total_value_ada'
         | 'owner'
         | 'vault_archetype'
+        | 'chain_type'
         | 'total_assets_cost_ada'
         | 'total_assets_cost_eth'
       >[] = await this.vaultRepository.find({
@@ -1943,6 +1978,7 @@ export class TaptoolsService {
           'initial_total_value_ada',
           'owner',
           'vault_archetype',
+          'chain_type',
           'total_assets_cost_ada',
           'total_assets_cost_eth',
         ],
@@ -2010,6 +2046,11 @@ export class TaptoolsService {
         assetsByUserAndVault.get(userId).get(vaultId).push(asset);
       });
 
+      const [adaPriceUsdForTvl, ethPriceUsdForTvl] = await Promise.all([
+        this.priceService.getAdaPrice(),
+        this.priceService.getEthPrice(),
+      ]);
+
       // Calculate TVL and gains for each user
       const userUpdates: Array<{ id: string; tvl: number; gains: number; tvl_eth: number }> = [];
 
@@ -2075,9 +2116,14 @@ export class TaptoolsService {
             const userVaultAssets = assetsByUserAndVault.get(userId)?.get(vault.id);
             if (userVaultAssets) {
               for (const asset of userVaultAssets) {
-                userTvl.tvl += asset.valueAda;
-                // Robinhood contributions are ETH (quantity in wei).
-                if (asset.type === AssetType.ETH) userTvl.eth += Number(asset.quantity) / 1e18;
+                if (vault.chain_type === ChainType.robinhood) {
+                  // Robinhood: ETH quantity is wei; NFT/FT prices are stored in ETH.
+                  const valueEth = asset.type === AssetType.ETH ? Number(asset.quantity) / 1e18 : asset.valueAda; // native (ETH) value
+                  userTvl.eth += valueEth;
+                  userTvl.tvl += adaPriceUsdForTvl > 0 ? (valueEth * ethPriceUsdForTvl) / adaPriceUsdForTvl : 0;
+                } else {
+                  userTvl.tvl += asset.valueAda;
+                }
               }
             }
           }
@@ -2554,6 +2600,22 @@ export class TaptoolsService {
   // EVM (Robinhood chain) wallet asset fetching
   // ---------------------------------------------------------------------------
 
+  private isEvmPolicy(policyId: string | null | undefined): boolean {
+    return /^0x[0-9a-fA-F]{40}$/.test(String(policyId ?? ''));
+  }
+
+  /** Asset floor_price/dex_price are stored natively: ADA for Cardano, ETH for EVM. Returns ADA. */
+  private nativePriceToAda(policyId: string, price: number, adaPriceUsd: number, ethPriceUsd: number): number {
+    if (!this.isEvmPolicy(policyId)) return price;
+    return adaPriceUsd > 0 ? (price * ethPriceUsd) / adaPriceUsd : 0;
+  }
+
+  /** Inverse of nativePriceToAda: ADA → stored native unit (ETH for EVM). */
+  private adaToNativePrice(policyId: string, priceAda: number, adaPriceUsd: number, ethPriceUsd: number): number {
+    if (!this.isEvmPolicy(policyId)) return priceAda;
+    return ethPriceUsd > 0 ? (priceAda * adaPriceUsd) / ethPriceUsd : 0;
+  }
+
   /** Mainnet NFT unit price in ADA from OpenSea (floor/recent sales with haircut); null when unpriced. */
   private async getOpenSeaNftPriceAda(contractAddress: string, adaPriceUsd: number): Promise<number | null> {
     if (adaPriceUsd <= 0) return null;
@@ -2594,8 +2656,9 @@ export class TaptoolsService {
     const custom = customPriceMap.get(contractKey) ?? customPriceMap.get(contractAddress);
     if (custom !== undefined) return custom;
 
-    // 2. Testnet mock
-    if (!this.isMainnet) {
+    // 2. Testnet mock — by the EVM chain, not the Cardano network: a Robinhood mainnet
+    //    stack (4663) prices real assets even where Cardano runs on preprod (stage).
+    if (Number(this.configService.get<string>('EVM_CHAIN_ID')) !== 4663) {
       const envKey = isNft ? 'EVM_TESTNET_NFT_PRICE_ADA' : 'EVM_TESTNET_FT_PRICE_ADA';
       const envPrice = this.configService.get<number>(envKey);
       return envPrice ?? 1;

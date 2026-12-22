@@ -315,18 +315,16 @@ export class EvmVaultEventReconciler {
         relations: ['user'],
       });
       if (parent) {
-        await this.applyContributionLanded(
-          vault,
-          parent,
-          existing.asset_id ?? null,
-          kind,
-          amount,
-          log,
-          contributionId,
-          {
-            reward: false,
-          }
-        );
+        // The event can be indexed before /confirm creates the Asset row. Link it now, or the asset
+        // would stay PENDING forever while the vault already holds it.
+        let assetRowId = existing.asset_id ?? null;
+        if (!assetRowId) {
+          assetRowId = (await this.findAssetRowForContribution(parent.id, kind, asset, tokenId))?.id ?? null;
+          if (assetRowId) await this.contribsRepository.update({ id: existing.id }, { asset_id: assetRowId });
+        }
+        await this.applyContributionLanded(vault, parent, assetRowId, kind, amount, log, contributionId, {
+          reward: false,
+        });
       }
       return;
     }

@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import NodeCache from 'node-cache';
-import { parseEther, type Address } from 'viem';
+import { isAddress, parseEther, zeroAddress, type Address } from 'viem';
 
 import {
   OPENSEA_FEE_RECIPIENT,
@@ -86,6 +86,20 @@ export class OpenSeaPricingService {
 
   get isMock(): boolean {
     return this.testnetPriceWei !== null;
+  }
+
+  /** Image URL OpenSea shows for one token, or null when unknown (testnet, no key, API error). */
+  async getNftImageUrl(contract: string, tokenId: string): Promise<string | null> {
+    if (this.isMock || !this.apiKey) return null;
+    try {
+      const res = await this.get(`/chain/${this.chain}/contract/${contract}/nfts/${tokenId}`);
+      const nft = res?.nft;
+      const url = nft?.image_url || nft?.display_image_url || null;
+      return typeof url === 'string' && url.length > 0 ? url : null;
+    } catch (err) {
+      this.logger.debug(`OpenSea image lookup ${contract}#${tokenId} failed: ${(err as Error).message}`);
+      return null;
+    }
   }
 
   /** Market data for one token, for valuation and for comparing offers. */
@@ -210,6 +224,66 @@ export class OpenSeaPricingService {
     const fees = { marketplaceFeeBps: marketplace, royaltyBps: royalty };
     this.cache.set(key, fees, 3600);
     return fees;
+  }
+
+  /**
+   * What an OpenSea listing of this collection must carry: the OpenSea fee plus every required
+   * creator fee (`bps` of the price), and the zone that must approve each fill, if the collection
+   * needs one. Null when unknown (or on testnet).
+   */
+  async getListingTerms(
+    contract: string
+  ): Promise<{ fees: { recipient: string; bps: number }[]; zone: Address | null } | null> {
+    if (this.testnetPriceWei !== null) return null;
+    const slug = await this.getCollectionSlug(contract);
+    if (!slug) return null;
+    const res = await this.get(`/collections/${slug}`).catch(() => null);
+    if (!Array.isArray(res?.fees)) return null;
+    const items: { recipient: string; bps: number }[] = [];
+    for (const f of res.fees) {
+      const bps = Math.round(Number(f?.fee) * 100);
+      if (!Number.isFinite(bps) || bps <= 0 || !f?.recipient) continue;
+      const isOpenSea = String(f.recipient).toLowerCase() === OPENSEA_FEE_RECIPIENT.toLowerCase();
+      if (isOpenSea || f?.required !== false) items.push({ recipient: String(f.recipient), bps });
+    }
+    const zone = typeof res.required_zone === 'string' && isAddress(res.required_zone) ? res.required_zone : null;
+    return { fees: items, zone: zone === zeroAddress ? null : zone };
+  }
+
+  /**
+   * Posts a signed listing to OpenSea. The vault is a contract offerer (ERC-1271), so
+   * `signature` is a placeholder the vault's `isValidSignature` accepts for the order digest.
+   * Returns OpenSea's error text instead of throwing, so the caller can store it and retry.
+   */
+  async postListing(order: {
+    parameters: Record<string, unknown>;
+    signature: string;
+  }): Promise<{ ok: true; orderHash: string | null } | { ok: false; error: string }> {
+    if (!this.apiKey) return { ok: false, error: 'OPENSEA_API_KEY is not set' };
+    await this.throttle('POST');
+    try {
+      const res = await fetch(`${OPENSEA_API}/orders/${this.chain}/seaport/listings`, {
+        method: 'POST',
+        headers: { accept: 'application/json', 'content-type': 'application/json', 'x-api-key': this.apiKey },
+        body: JSON.stringify({
+          parameters: order.parameters,
+          signature: order.signature,
+          protocol_address: SEAPORT_1_6,
+        }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      const text = await res.text();
+      if (!res.ok) return { ok: false, error: `${res.status}: ${text.slice(0, 1000)}` };
+      let hash: string | null = null;
+      try {
+        hash = JSON.parse(text)?.order?.order_hash ?? null;
+      } catch {
+        /* body is informational */
+      }
+      return { ok: true, orderHash: hash };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
   }
 
   private applyHaircut(wei: bigint): bigint {

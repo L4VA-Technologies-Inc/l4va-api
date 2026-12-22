@@ -445,3 +445,37 @@ export const ERC20_MIN_ABI = [
     outputs: [{ type: 'uint256' }],
   },
 ] as const;
+
+// ---------------------------------------------------------------------------
+// Fixed-price listings by the vault (SeaportNftListingAdapter)
+// ---------------------------------------------------------------------------
+
+/** Conduit OpenSea listings on Robinhood use; it moves the NFT when the order is filled. */
+export const OPENSEA_LISTING_CONDUIT_KEY: Hex = '0x61159fefdfada89302ed55f8b9e89e2d67d8258712b3a3f89aa88525877f1d5e';
+
+const ORDER_COMPONENTS = {
+  name: 'order',
+  type: 'tuple',
+  components: [
+    { name: 'offerer', type: 'address' },
+    { name: 'zone', type: 'address' },
+    { name: 'offer', type: 'tuple[]', components: ITEM_COMPONENTS },
+    {
+      name: 'consideration',
+      type: 'tuple[]',
+      components: [...ITEM_COMPONENTS, { name: 'recipient', type: 'address' }],
+    },
+    { name: 'orderType', type: 'uint8' },
+    { name: 'startTime', type: 'uint256' },
+    { name: 'endTime', type: 'uint256' },
+    { name: 'zoneHash', type: 'bytes32' },
+    { name: 'salt', type: 'uint256' },
+    { name: 'conduitKey', type: 'bytes32' },
+    { name: 'counter', type: 'uint256' },
+  ],
+} as const;
+
+/** `protocolParams` of SeaportNftListingAdapter: `abi.encode(OrderComponents)`. */
+export function encodeListingParams(p: SeaportOrderParametersJson): Hex {
+  return encodeAbiParameters([ORDER_COMPONENTS], [orderComponentsMessage(p)]);
+}

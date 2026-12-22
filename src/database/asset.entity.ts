@@ -86,7 +86,7 @@ export class Asset {
   })
   quantity: number;
 
-  @Expose({ name: 'floorPrice' }) // ADA floor price from marketplaces
+  @Expose({ name: 'floorPrice' }) // Native-unit floor price: ADA for Cardano, ETH for Robinhood (EVM)
   @Column({
     name: 'floor_price',
     type: 'decimal',
@@ -97,7 +97,7 @@ export class Asset {
   })
   floor_price?: number;
 
-  @Expose({ name: 'dexPrice' }) // ADA price from DEXs
+  @Expose({ name: 'dexPrice' }) // Native-unit DEX price per whole token: ADA for Cardano, ETH for Robinhood (EVM)
   @Column({
     name: 'dex_price',
     type: 'decimal',
@@ -288,7 +288,7 @@ export class Asset {
    * NOTE: For ETH assets, this returns 0 if dex_price/floor_price are not set.
    * ETH assets require special handling with ethPriceInAda from the price service.
    *
-   * @returns Price in ADA per normalized token
+   * @returns Price per normalized token in the chain's native unit (ADA for Cardano, ETH for EVM)
    */
   get effectivePrice(): number {
     // ADA is always priced at 1 (1 ADA = 1 ADA)
@@ -310,7 +310,9 @@ export class Asset {
    * NOTE: For ETH assets, this will return 0 if effectivePrice is not set.
    * Use service layer calculations with ethPriceInAda for proper USD conversion.
    *
-   * @returns Total value in ADA
+   * NOTE: for EVM (Robinhood) assets prices are stored in ETH, so this returns the value in ETH.
+   *
+   * @returns Total value in the chain's native unit (ADA for Cardano)
    */
   get valueAda(): number {
     // ETH quantity is persisted in wei and must be converted to ETH for value.

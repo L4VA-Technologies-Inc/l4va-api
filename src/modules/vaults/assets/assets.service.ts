@@ -261,7 +261,9 @@ export class AssetsService {
       })
       .andWhere('asset.status IN (:...statuses)', {
         statuses: this.VAULT_ASSETS_STATUSES,
-      });
+      })
+      // An emptied ETH row (e.g. NFT sale proceeds fully spent on a buy) is not an asset.
+      .andWhere('NOT (asset.type = :emptyEthType AND asset.quantity <= 0)', { emptyEthType: AssetType.ETH });
 
     if (search) {
       queryBuilder.andWhere('(asset.name ILIKE :search OR user.address ILIKE :search)', {
@@ -288,12 +290,14 @@ export class AssetsService {
       .select(
         `SUM(
           CASE 
+            -- floor_price/dex_price are native: ADA on Cardano, ETH on EVM (0x policy) → convert to ADA
             WHEN asset.type = :ftType THEN 
               (asset.quantity / POWER(10, COALESCE(asset.decimals, 0))) * COALESCE(asset.dex_price, asset.floor_price, 0)
+                * (CASE WHEN asset.policy_id LIKE '0x%' THEN CAST(:ethPriceInAda AS numeric) ELSE 1.0 END)
             WHEN asset.type = :ethType THEN
               (asset.quantity / 1000000000000000000.0) * COALESCE(NULLIF(asset.dex_price, 0), NULLIF(asset.floor_price, 0), :ethPriceInAda, 0)
             ELSE 
-              asset.quantity * COALESCE(asset.floor_price, asset.dex_price, 0)
+              asset.quantity * COALESCE(asset.floor_price, asset.dex_price, 0) * (CASE WHEN asset.policy_id LIKE '0x%' THEN CAST(:ethPriceInAda AS numeric) ELSE 1.0 END)
           END
         )`,
         'totalValue'
@@ -334,20 +338,25 @@ export class AssetsService {
 
     const itemsSource = assets.map(asset => {
       const isNft = asset.type === AssetType.NFT;
-      // dex_price is in ADA per whole token for all FT assets (Cardano and EVM).
+      // floor_price/dex_price are stored natively: ADA on Cardano, ETH on EVM (0x policy).
       // For ETH assets, use ethPriceInAda if no dex_price/floor_price is set.
+      const isEvmAsset = String(asset.policy_id ?? '').startsWith('0x');
+      const nativeToAda = isEvmAsset ? ethPriceInAda : 1;
       const effectivePriceAda =
         asset.type === AssetType.ETH
           ? (asset.dex_price ?? asset.floor_price ?? ethPriceInAda)
-          : (asset.dex_price ?? asset.floor_price ?? 0);
+          : (asset.dex_price ?? asset.floor_price ?? 0) * nativeToAda;
       const effectiveValueAda = asset.normalizedQuantity * effectivePriceAda;
       const plain = instanceToPlain(asset) as Record<string, unknown>;
 
       plain.quantity = asset.normalizedQuantity;
       plain.valueAda = effectiveValueAda;
       plain.valueUsd = effectiveValueAda * adaPrice;
+      if (isEvmAsset) {
+        plain.valueEth = ethPrice > 0 ? (effectiveValueAda * adaPrice) / ethPrice : 0;
+      }
       if (isNft && asset.floor_price) {
-        plain.floorPriceUsd = asset.floor_price * adaPrice;
+        plain.floorPriceUsd = asset.floor_price * nativeToAda * adaPrice;
       }
 
       return plain;
@@ -512,9 +521,10 @@ export class AssetsService {
       .addSelect(
         `SUM(
           CASE
-            WHEN asset.type = :nftType THEN asset.quantity * COALESCE(asset.floor_price, asset.dex_price, 0)
+            WHEN asset.type = :nftType THEN asset.quantity * COALESCE(asset.floor_price, asset.dex_price, 0) * (CASE WHEN asset.policy_id LIKE '0x%' THEN CAST(:ethPriceInAda AS numeric) ELSE 1.0 END)
             WHEN asset.type = :ftType THEN
               (asset.quantity / POWER(10, COALESCE(asset.decimals, 0))) * COALESCE(asset.dex_price, asset.floor_price, 0)
+                * (CASE WHEN asset.policy_id LIKE '0x%' THEN CAST(:ethPriceInAda AS numeric) ELSE 1.0 END)
             WHEN asset.type = :ethType THEN
               (asset.quantity / 1000000000000000000.0) * COALESCE(NULLIF(asset.dex_price, 0), NULLIF(asset.floor_price, 0), :ethPriceInAda, 0)
             -- Cardano acquires are stored in lovelace
@@ -567,7 +577,10 @@ export class AssetsService {
         const plain = instanceToPlain(asset) as Record<string, unknown>;
         // Acquired assets are always native (ADA or ETH) — use ethPriceInAda for ETH type.
         const effectivePriceAda =
-          asset.type === AssetType.ETH ? ethPriceInAda : (asset.dex_price ?? asset.floor_price ?? 0);
+          asset.type === AssetType.ETH
+            ? ethPriceInAda
+            : (asset.dex_price ?? asset.floor_price ?? 0) *
+              (String(asset.policy_id ?? '').startsWith('0x') ? ethPriceInAda : 1);
         // Cardano acquires are stored in lovelace (client sends raw lovelace since 2026-07)
         const quantity = asset.type === AssetType.ADA ? Number(asset.quantity) / 1_000_000 : asset.normalizedQuantity;
         const effectiveValueAda = asset.type === AssetType.ADA ? quantity : quantity * effectivePriceAda;
@@ -1060,7 +1073,8 @@ export class AssetsService {
       policyId: string;
       isNft: boolean;
       assetId: string;
-      valueAda: number;
+      /** Per-unit price in the chain's native unit: ADA for Cardano, ETH for EVM (Robinhood). */
+      nativePrice: number;
     }>
   ): Promise<void> {
     try {
@@ -1076,7 +1090,7 @@ export class AssetsService {
             deleted: false,
           },
           {
-            ...(asset.isNft ? { floor_price: asset.valueAda } : { dex_price: asset.valueAda }),
+            ...(asset.isNft ? { floor_price: asset.nativePrice } : { dex_price: asset.nativePrice }),
             last_valuation: new Date(),
           }
         );

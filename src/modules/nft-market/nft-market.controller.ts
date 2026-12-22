@@ -58,6 +58,13 @@ export class NftMarketController {
     return this.nftMarket.getTradeFees(vaultId, nftContract);
   }
 
+  @Get('vaults/:vaultId/nft-listings')
+  @ApiOperation({ summary: 'Fixed-price OpenSea listings of the vault NFTs (status: active | sold | cancelled)' })
+  listingsOf(@Param('vaultId', ParseUUIDPipe) vaultId: string, @Query('status') status?: string) {
+    const allowed = ['active', 'sold', 'cancelled'];
+    return this.nftMarket.listListings(vaultId, allowed.includes(status ?? '') ? (status as any) : undefined);
+  }
+
   @Get('vaults/:vaultId/bought-nfts')
   @ApiOperation({ summary: 'NFTs the vault bought through the marketplace and still holds' })
   bought(@Param('vaultId', ParseUUIDPipe) vaultId: string) {

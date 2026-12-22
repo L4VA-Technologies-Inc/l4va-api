@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, Logger, NotFoundException } from '@nes
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Brackets, EntityManager, Repository } from 'typeorm';
-import { decodeEventLog, formatEther, parseEther, type Address, type Hex } from 'viem';
+import { decodeEventLog, encodeAbiParameters, formatEther, parseAbi, parseEther, type Address, type Hex } from 'viem';
 
 import { TransactionsService } from '../offchain-tx/transactions.service';
 
@@ -21,6 +21,7 @@ import {
   VAULT_V13_ABI,
 } from './evm-v13';
 import { EvmVaultEventReconciler } from './evm-vault-event-reconciler.service';
+import { isContractTransferBlocked, vaultSupportsNftListing } from './nft-transfer-policy';
 import { EvmCycleStatus, VAULT_ABI } from './vault.abi';
 
 import { Asset } from '@/database/asset.entity';
@@ -87,7 +88,30 @@ export interface EvmContributionCall {
     | { required: true; standard: 'ERC20' | 'ERC721' | 'ERC1155'; token: Address; amountOrTokenId: string };
   /** Native ETH value that must be forwarded with the call (contributeNative only). */
   value: string;
+  /**
+   * ERC-721 push contribution (vaults with `supportsErc721PushContribution`): instead of
+   * approve + contributeERC721, the contributor calls
+   * `token.safeTransferFrom(contributor, vault, tokenId, data)`. Needed for ERC721-C
+   * collections whose transfer validator blocks the vault as an operator.
+   */
+  push?: { token: Address; tokenId: string; data: Hex };
 }
+
+const PUSH_PROBE_ABI = parseAbi(['function supportsErc721PushContribution() view returns (bool)']);
+
+const AUTHORIZATION_TUPLE = {
+  type: 'tuple',
+  components: [
+    { name: 'cycleId', type: 'uint256' },
+    { name: 'contributor', type: 'address' },
+    { name: 'kind', type: 'uint8' },
+    { name: 'asset', type: 'address' },
+    { name: 'tokenId', type: 'uint256' },
+    { name: 'amount', type: 'uint256' },
+    { name: 'nonce', type: 'uint256' },
+    { name: 'deadline', type: 'uint256' },
+  ],
+} as const;
 
 export interface EvmContributionPrepareResponse {
   txId: string;
@@ -283,6 +307,9 @@ export class EvmVaultContributionService {
 
     const vaultAddress = vault.contract_address as Address;
 
+    // Before the fee: a refused NFT must not cost the contributor anything.
+    await this.assertNftsCanLeaveVault(vaultAddress, rawAssets);
+
     // Protocol fee gate. Signatures are what let the user contribute at all,
     // so withholding them until the fee is verified is the enforcement point.
     const feePayment = await this.resolveFeePayment(transaction, rawAssets.length, contributor, feeTxHash);
@@ -308,6 +335,18 @@ export class EvmVaultContributionService {
     // Fetch the current on-chain cycle ID so expansion cycles (>1) work correctly
     const currentCycleId = await this.contractReader.currentCycleId(vaultAddress);
 
+    // Pushing a token to a vault without the push path would transfer it unrecorded,
+    // so the push is offered only when the vault reports support.
+    let pushSupported: boolean | null = null;
+    const vaultSupportsPush = async (): Promise<boolean> => {
+      if (pushSupported === null) {
+        pushSupported = (await this.contractReader.publicClient
+          .readContract({ address: vaultAddress, abi: PUSH_PROBE_ABI, functionName: 'supportsErc721PushContribution' })
+          .catch(() => false)) as boolean;
+      }
+      return pushSupported;
+    };
+
     const calls: EvmContributionCall[] = [];
     for (let i = 0; i < rawAssets.length; i++) {
       const asset = rawAssets[i];
@@ -332,6 +371,35 @@ export class EvmVaultContributionService {
       };
 
       const signature = await this.signAuthorization(vaultAddress, authorization);
+
+      if (kind === EvmAssetKind.ERC721 && (await vaultSupportsPush())) {
+        const data = encodeAbiParameters(
+          [AUTHORIZATION_TUPLE, { type: 'bytes' }],
+          [
+            {
+              cycleId: BigInt(authorization.cycleId),
+              contributor: authorization.contributor,
+              kind: authorization.kind,
+              asset: authorization.asset,
+              tokenId: BigInt(authorization.tokenId),
+              amount: BigInt(authorization.amount),
+              nonce: BigInt(authorization.nonce),
+              deadline: BigInt(authorization.deadline),
+            },
+            signature,
+          ]
+        );
+        calls.push({
+          assetIndex: i,
+          functionName: 'safeTransferFrom',
+          authorization,
+          signature,
+          approval: { required: false },
+          value: '0',
+          push: { token: assetAddress, tokenId: tokenId.toString(), data },
+        });
+        continue;
+      }
 
       calls.push({
         assetIndex: i,
@@ -400,6 +468,31 @@ export class EvmVaultContributionService {
    * lifecycle can close the window as soon as the last outstanding signature expires once the
    * maximum is reached (instead of waiting a fixed hour).
    */
+  /**
+   * Some collections (ERC721-C) refuse transfers made by a contract, so a vault can only sell such
+   * an NFT through a marketplace listing. A vault without listings would hold it forever.
+   */
+  private async assertNftsCanLeaveVault(vaultAddress: Address, rawAssets: any[]): Promise<void> {
+    const client = this.contractReader.publicClient;
+    const checked = new Set<string>();
+    for (const asset of rawAssets) {
+      const kind = this.resolveAssetKind(asset);
+      if (kind !== EvmAssetKind.ERC721) continue;
+      const nft = this.resolveAssetAddress(kind, asset);
+      if (checked.has(nft.toLowerCase())) continue;
+      checked.add(nft.toLowerCase());
+      if (!(await isContractTransferBlocked(client, nft, this.resolveTokenId(kind, asset), vaultAddress))) continue;
+      const canList =
+        !!this.configService.get<string>('EVM_NFT_LISTING_ADAPTER_ADDRESS') &&
+        (await vaultSupportsNftListing(client, vaultAddress));
+      if (!canList) {
+        throw new BadRequestException(
+          `Collection ${nft} does not allow contracts to transfer its NFTs, so this vault could never sell or return it`
+        );
+      }
+    }
+  }
+
   private async reserveAcquireExpansionSignature(
     vault: Pick<Vault, 'id' | 'evm_protocol_version' | 'ft_token_decimals'>,
     vaultAddress: Address,
