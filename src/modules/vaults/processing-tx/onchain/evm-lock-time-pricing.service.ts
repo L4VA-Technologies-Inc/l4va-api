@@ -12,6 +12,7 @@ import { AssetsWhitelistEntity } from '@/database/assetsWhitelist.entity';
 import { EvmContribution, EvmContributionRowStatus } from '@/database/evm-contribution.entity';
 import { EvmAssetPriceFeedEntity } from '@/database/evmAssetPriceFeed.entity';
 import { Vault } from '@/database/vault.entity';
+import { OpenSeaPricingService } from '@/modules/opensea/opensea-pricing.service';
 import { ChainType } from '@/types/vault.types';
 
 // ---------------------------------------------------------------------------
@@ -132,7 +133,8 @@ export class EvmLockTimePricingService {
     private readonly feedsRepository: Repository<EvmAssetPriceFeedEntity>,
     @InjectRepository(Asset) private readonly assetsRepository: Repository<Asset>,
     private readonly contractReader: EvmContractReader,
-    private readonly configService: ConfigService
+    private readonly configService: ConfigService,
+    private readonly openSeaPricing: OpenSeaPricingService
   ) {
     // Robinhood mainnet is chain 4663, independent of the Cardano network setting.
     this.isMainnet = Number(this.configService.get<string>('EVM_CHAIN_ID')) === 4663;
@@ -252,8 +254,18 @@ export class EvmLockTimePricingService {
         continue;
       }
 
-      // --- NFTs REQUIRE a manual override -----------------------------------
+      // --- NFTs: OpenSea conservative price, else a manual override is required ---
       if (c.kind === EvmAssetKindOnchain.ERC721 || c.kind === EvmAssetKindOnchain.ERC1155) {
+        // min(floor, median recent sales) × (1 − haircut); testnet uses EVM_TESTNET_NFT_PRICE_WEI.
+        const os = await this.openSeaPricing.getConservativePriceWei(c.asset, String(c.token_id ?? '0'));
+        if (os && os.wei > 0n) {
+          const valueNative = await this.applyUnitPrice(c, os.wei, erc20DecimalsCache, vault.chain_id);
+          contributionValues.set(c.id, { valueNative, unitPriceNative: os.wei.toString(), source: os.source });
+          priceSource[assetKey] = os.source;
+          rawPrices[assetKey] = { conservativePriceWei: os.wei.toString() };
+          normalizedPrices[assetKey] = os.wei.toString();
+          continue;
+        }
         throw new MissingPriceError(
           `NFT contribution ${c.id} (${EvmAssetKindOnchain[c.kind]} at ${assetKey}) has no ` +
             `assets_whitelist.custom_price_native_wei for vault ${vaultId}. NFT collections must have ` +

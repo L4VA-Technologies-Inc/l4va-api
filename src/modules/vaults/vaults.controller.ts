@@ -226,6 +226,18 @@ export class VaultsController {
   }
 
   @ApiDoc({
+    summary: 'Verified EVM collections',
+    description: 'Manually verified EVM contract addresses from the token verification list.',
+    status: 200,
+  })
+  @UseGuards(AuthGuard)
+  @Get('evm-verified-collections')
+  async getVerifiedEvmCollections(): Promise<CollectionNameItem[]> {
+    const rows = await this.vaultsService.getVerifiedEvmCollections();
+    return rows.map(tokenVerificationToCollectionNameItem);
+  }
+
+  @ApiDoc({
     summary: 'Get one vault',
     description: 'Returns vault if user is the owner. Uses draft service for draft vaults.',
     status: 200,

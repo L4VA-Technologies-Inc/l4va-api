@@ -194,6 +194,8 @@ export class ExpansionService {
       });
     } catch (error) {
       this.logger.error(`Error closing expansion for vault ${vaultId}: ${error.message}`, error.stack);
+      // Propagate: the caller must not report the expansion as closed, and the lifecycle cron retries it.
+      throw error;
     }
   }
 
@@ -363,6 +365,26 @@ export class ExpansionService {
     }
 
     try {
+      // Claims are saved before the on-chain close. If an earlier attempt failed after saving them
+      // (e.g. the close tx was rejected), they are still PENDING: drop them so this attempt does not
+      // create a second set for the same contributions. Anything past PENDING means distribution
+      // already started for this expansion, so never touch or duplicate those.
+      const leftoverClaims = await this.claimRepository.find({
+        where: { vault: { id: vault.id }, proposal_id: expansionProposal.id, type: ClaimType.EXPANSION },
+        select: ['id', 'status'],
+      });
+      if (leftoverClaims.some(c => c.status !== ClaimStatus.PENDING)) {
+        throw new Error(
+          `Expansion claims for proposal ${expansionProposal.id} are already being distributed; refusing to recreate them`
+        );
+      }
+      if (leftoverClaims.length > 0) {
+        await this.claimRepository.delete({ id: In(leftoverClaims.map(c => c.id)) });
+        this.logger.warn(
+          `Removed ${leftoverClaims.length} PENDING expansion claim(s) left by a previous failed close attempt for vault ${vault.id}`
+        );
+      }
+
       const expansionContributions = await this.transactionsRepository.find({
         where: {
           vault_id: vault.id,

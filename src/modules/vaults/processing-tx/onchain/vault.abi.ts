@@ -413,6 +413,97 @@ export const VAULT_ABI = [
     ],
     outputs: [{ name: 'positionId', type: 'uint256' }],
   },
+  // --- NFT listing (fixed-price, vault is the Seaport offerer via ERC-1271) ----
+  {
+    type: 'function',
+    stateMutability: 'nonpayable',
+    name: 'listNft',
+    inputs: [
+      { name: 'operationId', type: 'bytes32' },
+      { name: 'adapter', type: 'address' },
+      { name: 'nftContract', type: 'address' },
+      { name: 'tokenId', type: 'uint256' },
+      { name: 'minGrossProceeds', type: 'uint256' },
+      { name: 'deadline', type: 'uint256' },
+      { name: 'protocolParams', type: 'bytes' },
+    ],
+    outputs: [],
+  },
+  {
+    type: 'function',
+    stateMutability: 'nonpayable',
+    name: 'settleNftListing',
+    inputs: [
+      { name: 'nftContract', type: 'address' },
+      { name: 'tokenId', type: 'uint256' },
+    ],
+    outputs: [{ name: 'grossProceeds', type: 'uint256' }],
+  },
+  {
+    type: 'function',
+    stateMutability: 'nonpayable',
+    name: 'cancelNftListing',
+    inputs: [
+      { name: 'nftContract', type: 'address' },
+      { name: 'tokenId', type: 'uint256' },
+      { name: 'protocolParams', type: 'bytes' },
+    ],
+    outputs: [],
+  },
+  {
+    type: 'function',
+    stateMutability: 'view',
+    name: 'nftListing',
+    inputs: [
+      { name: 'nftContract', type: 'address' },
+      { name: 'tokenId', type: 'uint256' },
+    ],
+    outputs: [
+      {
+        type: 'tuple',
+        components: [
+          { name: 'adapter', type: 'address' },
+          { name: 'market', type: 'address' },
+          { name: 'digest', type: 'bytes32' },
+          { name: 'proceeds', type: 'uint256' },
+        ],
+      },
+    ],
+  },
+  {
+    type: 'event',
+    name: 'NftListed',
+    inputs: [
+      { name: 'operationId', type: 'bytes32', indexed: true },
+      { name: 'adapter', type: 'address', indexed: true },
+      { name: 'nftContract', type: 'address', indexed: true },
+      { name: 'tokenId', type: 'uint256', indexed: false },
+      { name: 'digest', type: 'bytes32', indexed: false },
+      { name: 'operator', type: 'address', indexed: false },
+      { name: 'minGrossProceeds', type: 'uint256', indexed: false },
+      { name: 'deadline', type: 'uint256', indexed: false },
+    ],
+  },
+  {
+    type: 'event',
+    name: 'NftListingSettled',
+    inputs: [
+      { name: 'adapter', type: 'address', indexed: true },
+      { name: 'nftContract', type: 'address', indexed: true },
+      { name: 'tokenId', type: 'uint256', indexed: true },
+      { name: 'grossProceeds', type: 'uint256', indexed: false },
+      { name: 'net', type: 'uint256', indexed: false },
+    ],
+  },
+  {
+    type: 'event',
+    name: 'NftListingCancelled',
+    inputs: [
+      { name: 'adapter', type: 'address', indexed: true },
+      { name: 'nftContract', type: 'address', indexed: true },
+      { name: 'tokenId', type: 'uint256', indexed: true },
+    ],
+  },
   // --- NFT sale (governance-approved disposal via a marketplace adapter) ----
   {
     type: 'function',

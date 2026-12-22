@@ -13,6 +13,8 @@ import {
   Matches,
   ArrayMinSize,
   ValidateIf,
+  IsUUID,
+  IsObject,
   IsInt,
   Min,
   Max,
@@ -114,7 +116,17 @@ export enum ExecType {
   UPDATE_LISTING = 'UPDATE_LISTING',
   /** EVM only — close an open adapter position by positionId. */
   CLOSE_POSITION = 'CLOSE_POSITION',
+  /** EVM only — sell a vault NFT by filling a buyer's offer (`offerId`) via SeaportNftAdapter. */
+  NFT_SELL_OFFER = 'NFT_SELL_OFFER',
+  /** EVM only — buy a listed NFT (OpenSea `listingOrderHash` or inline `listingOrder`) for ETH. */
+  NFT_BUY = 'NFT_BUY',
+  /** EVM only — list a vault NFT at a fixed ETH price on OpenSea (vault signs via ERC-1271). */
+  NFT_LIST = 'NFT_LIST',
+  /** EVM only — withdraw an active NFT_LIST listing. */
+  NFT_UNLIST = 'NFT_UNLIST',
 }
+
+const SEAPORT_NFT_EXECS: string[] = ['NFT_SELL_OFFER', 'NFT_BUY', 'NFT_LIST', 'NFT_UNLIST'];
 
 export enum SellType {
   MARKET = 'Market',
@@ -127,9 +139,45 @@ export enum MethodType {
 }
 
 export class MarketplaceActionDto {
-  @ApiProperty({ description: 'Asset ID in the system' })
+  @ApiProperty({ description: 'Asset ID in the system (not used by NFT_SELL_OFFER / NFT_BUY)' })
+  @ValidateIf(o => !SEAPORT_NFT_EXECS.includes(o.exec))
   @IsString()
   assetId: string;
+
+  // ===== Robinhood NFT marketplace (SeaportNftAdapter) =====
+
+  @ApiProperty({ description: 'NFT_SELL_OFFER: id of the offer (evm_nft_offers) being accepted', required: false })
+  @IsOptional()
+  @IsUUID()
+  offerId?: string;
+
+  @ApiProperty({ description: 'NFT_BUY: OpenSea order hash of the listing', required: false })
+  @IsOptional()
+  @Matches(/^0x[0-9a-fA-F]{64}$/, { message: 'listingOrderHash must be a bytes32 hex string' })
+  listingOrderHash?: string;
+
+  @ApiProperty({
+    description: 'NFT_BUY: signed Seaport listing { parameters, signature } (testnet / non-OpenSea)',
+    required: false,
+  })
+  @IsOptional()
+  @IsObject()
+  listingOrder?: Record<string, any>;
+
+  @ApiProperty({ description: 'NFT_BUY: most ETH (wei) the vault may pay, fees included', required: false })
+  @IsOptional()
+  @Matches(/^\d{1,78}$/, { message: 'maxPriceWei must be an integer amount of wei' })
+  maxPriceWei?: string;
+
+  @ApiProperty({ description: 'NFT_LIST: listing price in wei the buyer pays (fees included)', required: false })
+  @IsOptional()
+  @Matches(/^\d{1,78}$/, { message: 'priceWei must be an integer amount of wei' })
+  priceWei?: string;
+
+  @ApiProperty({ description: 'NFT_LIST: listing duration in seconds (1 hour to 180 days)', required: false })
+  @IsOptional()
+  @IsInt()
+  durationSec?: number;
 
   @ApiProperty({
     description: 'Action type: BUY, OFFER, CANCEL_OFFER, SELL, UNLIST, or UPDATE_LISTING',
@@ -218,9 +266,10 @@ export class MarketplaceActionDto {
 
   // ===== Common fields =====
   @ApiProperty({
-    description: 'Market platform',
+    description: 'Market platform (not used by NFT_SELL_OFFER / NFT_BUY: those always go through Seaport)',
     default: 'WayUp',
   })
+  @ValidateIf(o => !SEAPORT_NFT_EXECS.includes(o.exec))
   @IsString()
   market: string;
 

@@ -23,11 +23,19 @@ export class AssetItemDto {
   quantity: number;
 
   @Expose({ name: 'floorPrice' })
-  @ApiProperty({ description: 'Floor price in ADA (adjusted for decimals in FTs)', example: 100.5, required: false })
+  @ApiProperty({
+    description: 'Floor price in the chain native unit: ADA (Cardano) or ETH (Robinhood)',
+    example: 100.5,
+    required: false,
+  })
   floorPrice?: number;
 
   @Expose({ name: 'dexPrice' })
-  @ApiProperty({ description: 'DEX price in ADA (adjusted for decimals in FTs)', example: 0.5, required: false })
+  @ApiProperty({
+    description: 'DEX price per whole token in the chain native unit: ADA (Cardano) or ETH (Robinhood)',
+    example: 0.5,
+    required: false,
+  })
   dexPrice?: number;
 
   @Expose()
@@ -41,6 +49,10 @@ export class AssetItemDto {
   @Expose()
   @ApiProperty({ description: 'Total value in USD', example: 50.25 })
   valueUsd: number;
+
+  @Expose()
+  @ApiProperty({ description: 'Total value in ETH (Robinhood assets only)', example: 0.01, required: false })
+  valueEth?: number;
 
   @Expose()
   @ApiProperty({ description: 'Asset status', example: 'locked' })

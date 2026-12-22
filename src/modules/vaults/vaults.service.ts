@@ -14,16 +14,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { instanceToPlain, plainToInstance } from 'class-transformer';
 import * as csv from 'csv-parse';
 import { Brackets, FindOperator, In, Not, Raw, Repository } from 'typeorm';
-import {
-  keccak256,
-  encodePacked,
-  formatEther,
-  formatUnits,
-  parseEther,
-  createPublicClient,
-  parseAbi,
-  type Address,
-} from 'viem';
+import { keccak256, encodePacked, formatEther, formatUnits, parseEther, createPublicClient, type Address } from 'viem';
 
 import { DexHunterService } from '../dexhunter/dexhunter.service';
 import { GoogleCloudStorageService } from '../google_cloud/google_bucket/bucket.service';
@@ -122,6 +113,7 @@ import { pilotEnabled } from '@/modules/catalyst-pilot/pilot-enabled';
 import { AiVaultViewService } from '@/modules/catalyst-pilot/registry/ai-vault-view.service';
 import { DistributionCalculationService } from '@/modules/distribution/distribution-calculation.service';
 import { SystemSettingsService } from '@/modules/globals/system-settings';
+import { nftContractsOf, unverifiedEvmCollections } from '@/modules/nft-market/verified-collections';
 import { aiVaultResponse } from '@/modules/vaults/ai-vault.response';
 import { ClaimsService } from '@/modules/vaults/claims/claims.service';
 import { CollectionItemDto } from '@/modules/vaults/dto/get-collection-names.dto';
@@ -230,10 +222,6 @@ function normalizeMinAcquireThresholdForDb(
 // ---------------------------------------------------------------------------
 /** Recipients listed on an expansion card; the card shows the full count. */
 const EXPANSION_RECIPIENTS_LIMIT = 25;
-
-const ERC165_ABI = parseAbi(['function supportsInterface(bytes4 interfaceId) view returns (bool)']);
-const ERC721_INTERFACE_ID = '0x80ac58cd' as const;
-const ERC1155_INTERFACE_ID = '0xd9b67a26' as const;
 
 /** Admin txs of the EVM termination flow, nested under the termination card. */
 const EVM_TERMINATION_TX_TYPES = [
@@ -378,50 +366,30 @@ export class VaultsService {
   }
 
   /**
-   * Rejects EVM asset-whitelist entries that are NFT collections (ERC721/ERC1155)
-   * when evm_nft_assets_enabled is off. Detected via ERC-165 supportsInterface
-   * rather than a client-supplied type, since whitelist entries carry no NFT/FT
-   * marker of their own.
+   * Robinhood whitelist NFT gate. NFT collections (ERC-721/1155, detected via ERC-165 since
+   * whitelist entries carry no NFT/FT marker) need the `evm_nft_assets_enabled` flag and, off
+   * testnet, a verified `token_verifications` row: the admin-curated collection list.
    */
   private async assertNoNftWhitelistEntriesForEvm(contractAddresses: string[]): Promise<void> {
-    if (this.systemSettingsService.evmNftAssetsEnabled || contractAddresses.length === 0) {
+    if (contractAddresses.length === 0) {
       return;
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const client: any = this.getEvmPublicClient();
-    const nftAddresses: string[] = [];
-
-    await Promise.all(
-      contractAddresses.map(async address => {
-        const [isErc721, isErc1155] = await Promise.all([
-          client
-            .readContract({
-              address: address as Address,
-              abi: ERC165_ABI,
-              functionName: 'supportsInterface',
-              args: [ERC721_INTERFACE_ID],
-            })
-            .catch(() => false),
-          client
-            .readContract({
-              address: address as Address,
-              abi: ERC165_ABI,
-              functionName: 'supportsInterface',
-              args: [ERC1155_INTERFACE_ID],
-            })
-            .catch(() => false),
-        ]);
-
-        if (isErc721 || isErc1155) {
-          nftAddresses.push(address);
-        }
-      })
-    );
-
-    if (nftAddresses.length > 0) {
+    const nftAddresses = await nftContractsOf(this.getEvmPublicClient(), contractAddresses);
+    if (nftAddresses.length === 0) return;
+    if (!this.systemSettingsService.evmNftAssetsEnabled) {
       throw new BadRequestException(
         `NFT assets are temporarily disabled for this chain. Remove NFT contract(s) from the whitelist: ${nftAddresses.join(', ')}`
+      );
+    }
+    const unverified = await unverifiedEvmCollections(
+      this.tokenVerificationRepository,
+      Number(this.configService.get('EVM_CHAIN_ID')),
+      nftAddresses
+    );
+    if (unverified.length > 0) {
+      throw new BadRequestException(
+        `NFT collection(s) not on the verified list: ${unverified.join(', ')}. Only verified collections can be whitelisted.`
       );
     }
   }
@@ -3786,12 +3754,44 @@ export class VaultsService {
    * @param collections - Array of policy objects to look up
    * @returns Array of TokenVerification records (saved or unsaved) with verification data
    */
+  /** Manually verified EVM collections (0x addresses) from token_verifications. */
+  async getVerifiedEvmCollections(): Promise<TokenVerification[]> {
+    return this.tokenVerificationRepository
+      .createQueryBuilder('t')
+      .where('t.is_verified = true')
+      .andWhere("t.policy_id ILIKE '0x%'")
+      .orderBy('t.collection_name', 'ASC')
+      .getMany();
+  }
+
   async getCollections(collections: CollectionItemDto[]): Promise<TokenVerification[]> {
     return await Promise.all(collections.map(collection => this.getCollectionInfoByCollectionItem(collection)));
   }
 
   private async getCollectionInfoByCollectionItem(collection: CollectionItemDto): Promise<TokenVerification> {
     const { policyId, assetName } = collection;
+
+    // EVM contract addresses: only our manual whitelist applies. Cardano lookups
+    // (DexHunter / WayUp) know nothing about 0x addresses, so never call them.
+    if (/^0x[0-9a-fA-F]{40}$/.test(policyId)) {
+      const evmRow = await this.tokenVerificationRepository
+        .createQueryBuilder('t')
+        .where('LOWER(t.policy_id) = :addr', { addr: policyId.toLowerCase() })
+        .orderBy('t.is_verified', 'DESC')
+        .getOne();
+      return (
+        evmRow ??
+        Object.assign(new TokenVerification(), {
+          policy_id: policyId.toLowerCase(),
+          token_id: null,
+          collection_name: null,
+          is_verified: false,
+          platform: null,
+          is_lp_token: false,
+          lp_pool_onchain_id: null,
+        })
+      );
+    }
 
     // Always check database first for manually registered tokens (including LP tokens)
     const existing = await this.tokenVerificationRepository.findOne({

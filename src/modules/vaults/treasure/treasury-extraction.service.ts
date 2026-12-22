@@ -227,8 +227,10 @@ export class TreasuryExtractionService {
       // Get UTXO details from Blockfrost
       const txUtxos = await this.blockfrost.txsUtxos(txHash);
 
-      // Find the output with the contribution script address and the assets
-      const contributionOutput = txUtxos.outputs.find(output => {
+      // A single tx can place the selected assets in SEVERAL script outputs (e.g. one NFT per output).
+      // Take every unconsumed script output that holds any of them, not just the first one; otherwise
+      // the assets in the other outputs stay in the vault while still being marked EXTRACTED.
+      const contributionOutputs = txUtxos.outputs.filter(output => {
         const isAtScript = output.address === vault.contract_address;
         const hasAssets = output.amount.some(a =>
           groupAssets.some(asset => a.unit === `${asset.policy_id}${asset.asset_id}`)
@@ -238,7 +240,7 @@ export class TreasuryExtractionService {
         return isAtScript && hasAssets && notConsumed;
       });
 
-      if (!contributionOutput) {
+      if (contributionOutputs.length === 0) {
         this.logger.error(
           `UTXO not found for tx ${txHash}. Available outputs:`,
           txUtxos.outputs.map((o, idx) => ({
@@ -251,109 +253,130 @@ export class TreasuryExtractionService {
         throw new NotFoundException(`Contribution UTXO not found or already consumed in tx ${txHash}`);
       }
 
-      // Calculate total quantities we want to extract for each token type FROM OUR SELECTED ASSETS
-      const quantitiesToExtract = new Map<string, number>(); // tokenUnit -> total quantity to extract
+      // Assign each selected asset to the first output that actually holds its token unit.
+      const unassignedAssets = new Set(groupAssets);
 
-      for (const asset of groupAssets) {
-        const tokenUnit = `${asset.policy_id}${asset.asset_id}`;
-        const current = quantitiesToExtract.get(tokenUnit) || 0;
-        // IMPORTANT: Parse quantity as number - database stores as decimal/string
-        const assetQuantity = typeof asset.quantity === 'string' ? parseFloat(asset.quantity) : Number(asset.quantity);
-        quantitiesToExtract.set(tokenUnit, current + assetQuantity);
-      }
+      for (const contributionOutput of contributionOutputs) {
+        const outputAssets = groupAssets.filter(
+          asset =>
+            unassignedAssets.has(asset) &&
+            contributionOutput.amount.some((a: any) => a.unit === `${asset.policy_id}${asset.asset_id}`)
+        );
+        if (outputAssets.length === 0) continue;
+        outputAssets.forEach(asset => unassignedAssets.delete(asset));
 
-      // Log the aggregated quantities for debugging
-      for (const [tokenUnit, totalQty] of quantitiesToExtract) {
-        this.logger.log(`Token ${tokenUnit}: Aggregated quantity to extract = ${totalQty}`);
-      }
+        // Calculate total quantities we want to extract for each token type FROM OUR SELECTED ASSETS
+        const quantitiesToExtract = new Map<string, number>(); // tokenUnit -> total quantity to extract
 
-      // Extract only the assets and quantities we want (blockchain aggregates FTs by token unit)
-      const assetsToExtract = contributionOutput.amount
-        .filter((a: any) => {
-          if (a.unit === 'lovelace') return false;
-          if (a.unit.endsWith('72656365697074')) return false; // "receipt" in hex
-          // Only extract if this token unit is in our selection
-          return quantitiesToExtract.has(a.unit);
-        })
-        .map((a: any) => {
-          const quantityInUtxo = parseInt(a.quantity);
-          const quantityWeWant = quantitiesToExtract.get(a.unit) || 0;
+        for (const asset of outputAssets) {
+          const tokenUnit = `${asset.policy_id}${asset.asset_id}`;
+          const current = quantitiesToExtract.get(tokenUnit) || 0;
+          // IMPORTANT: Parse quantity as number - database stores as decimal/string
+          const assetQuantity =
+            typeof asset.quantity === 'string' ? parseFloat(asset.quantity) : Number(asset.quantity);
+          quantitiesToExtract.set(tokenUnit, current + assetQuantity);
+        }
 
-          // Extract the minimum of what's in UTXO and what we want
-          // (usually they should match, but this handles edge cases)
-          const quantityToExtract = Math.min(quantityInUtxo, quantityWeWant);
+        // Log the aggregated quantities for debugging
+        for (const [tokenUnit, totalQty] of quantitiesToExtract) {
+          this.logger.log(`Token ${tokenUnit}: Aggregated quantity to extract = ${totalQty}`);
+        }
 
-          this.logger.log(
-            `Token ${a.unit}: In UTXO ${quantityInUtxo}, We want ${quantityWeWant}, Extracting ${quantityToExtract}`
-          );
+        // Extract only the assets and quantities we want (blockchain aggregates FTs by token unit)
+        const assetsToExtract = contributionOutput.amount
+          .filter((a: any) => {
+            if (a.unit === 'lovelace') return false;
+            if (a.unit.endsWith('72656365697074')) return false; // "receipt" in hex
+            // Only extract if this token unit is in our selection
+            return quantitiesToExtract.has(a.unit);
+          })
+          .map((a: any) => {
+            const quantityInUtxo = parseInt(a.quantity);
+            const quantityWeWant = quantitiesToExtract.get(a.unit) || 0;
 
-          return {
+            // Extract the minimum of what's in UTXO and what we want
+            // (usually they should match, but this handles edge cases)
+            const quantityToExtract = Math.min(quantityInUtxo, quantityWeWant);
+
+            this.logger.log(
+              `Token ${a.unit}: In UTXO ${quantityInUtxo}, We want ${quantityWeWant}, Extracting ${quantityToExtract}`
+            );
+
+            return {
+              policyId: a.unit.slice(0, 56),
+              assetName: {
+                name: a.unit.slice(56),
+                format: 'hex' as const,
+              },
+              quantity: quantityToExtract,
+            };
+          });
+
+        const lovelace = contributionOutput.amount.find((a: any) => a.unit === 'lovelace')?.quantity || '0';
+
+        if (assetsToExtract.length === 0) {
+          this.logger.warn(`No extractable assets in UTXO ${txHash}#${contributionOutput.output_index}`);
+          continue;
+        }
+
+        // Spending the script UTXO takes ALL of its value. Whatever is not in the selection still
+        // has to be paid out explicitly, or it leaks into the admin change address.
+        const extractedByUnit = new Map<string, number>(
+          assetsToExtract.map(a => [`${a.policyId}${a.assetName.name}`, a.quantity])
+        );
+
+        const remainderAssets = contributionOutput.amount
+          .filter((a: any) => a.unit !== 'lovelace')
+          .map((a: any) => ({
+            unit: a.unit,
+            quantity: parseInt(a.quantity) - (extractedByUnit.get(a.unit) || 0),
+          }))
+          .filter(a => a.quantity > 0)
+          .map(a => ({
             policyId: a.unit.slice(0, 56),
             assetName: {
               name: a.unit.slice(56),
               format: 'hex' as const,
             },
-            quantity: quantityToExtract,
-          };
+            quantity: a.quantity,
+          }));
+
+        if (remainderAssets.length > 0) {
+          this.logger.warn(
+            `UTXO ${txHash}#${contributionOutput.output_index}: ${remainderAssets.length} token unit(s) were not part of the ` +
+              `selection but live in the same UTXO. Spending it takes them too, so they are sent to the treasury ` +
+              `instead of leaking into the admin change output: ${remainderAssets
+                .map(a => `${a.policyId}${a.assetName.name} x${a.quantity}`)
+                .join(', ')}`
+          );
+        }
+
+        utxoGroups.push({
+          txHash,
+          outputIndex: contributionOutput.output_index,
+          assets: outputAssets,
+          lovelace,
+          assetsToExtract,
+          remainderAssets,
         });
 
-      const lovelace = contributionOutput.amount.find((a: any) => a.unit === 'lovelace')?.quantity || '0';
-
-      if (assetsToExtract.length === 0) {
-        this.logger.warn(`No extractable assets in UTXO ${txHash}#${contributionOutput.output_index}`);
-        continue;
+        // Track only the assets whose output is actually spent by this extraction
+        outputAssets.forEach(asset => {
+          allExtractedAssets.push({
+            assetId: asset.id,
+            policyId: asset.policy_id,
+            assetName: asset.asset_id,
+            contributionTxHash: txHash,
+          });
+        });
       }
 
-      // Spending the script UTXO takes ALL of its value. Whatever is not in the selection still
-      // has to be paid out explicitly, or it leaks into the admin change address.
-      const extractedByUnit = new Map<string, number>(
-        assetsToExtract.map(a => [`${a.policyId}${a.assetName.name}`, a.quantity])
-      );
-
-      const remainderAssets = contributionOutput.amount
-        .filter((a: any) => a.unit !== 'lovelace')
-        .map((a: any) => ({
-          unit: a.unit,
-          quantity: parseInt(a.quantity) - (extractedByUnit.get(a.unit) || 0),
-        }))
-        .filter(a => a.quantity > 0)
-        .map(a => ({
-          policyId: a.unit.slice(0, 56),
-          assetName: {
-            name: a.unit.slice(56),
-            format: 'hex' as const,
-          },
-          quantity: a.quantity,
-        }));
-
-      if (remainderAssets.length > 0) {
-        this.logger.warn(
-          `UTXO ${txHash}#${contributionOutput.output_index}: ${remainderAssets.length} token unit(s) were not part of the ` +
-            `selection but live in the same UTXO. Spending it takes them too, so they are sent to the treasury ` +
-            `instead of leaking into the admin change output: ${remainderAssets
-              .map(a => `${a.policyId}${a.assetName.name} x${a.quantity}`)
-              .join(', ')}`
+      if (unassignedAssets.size > 0) {
+        this.logger.error(
+          `Tx ${txHash}: ${unassignedAssets.size} selected asset(s) not found in any unconsumed script output, ` +
+            `NOT extracted: ${[...unassignedAssets].map(a => a.id).join(', ')}`
         );
       }
-
-      utxoGroups.push({
-        txHash,
-        outputIndex: contributionOutput.output_index,
-        assets: groupAssets,
-        lovelace,
-        assetsToExtract,
-        remainderAssets,
-      });
-
-      // Track all extracted assets
-      groupAssets.forEach(asset => {
-        allExtractedAssets.push({
-          assetId: asset.id,
-          policyId: asset.policy_id,
-          assetName: asset.asset_id,
-          contributionTxHash: txHash,
-        });
-      });
     }
 
     if (utxoGroups.length === 0) {
