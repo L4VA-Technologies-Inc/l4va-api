@@ -55,8 +55,8 @@ const PYTH_STATE_NAME_HEX = Buffer.from('Pyth State').toString('hex');
 const VALIDITY_BACK_MS = 120_000n;
 const VALIDITY_FORWARD_MS = 60_000n;
 const SAFETY_MS = 5_000n;
-/** Indexer lag allowance before an unseen tx past its validity window is called expired. */
-const EXPIRY_MARGIN_MS = 60_000;
+/** Only without Blockfrost: Koios can lag over a minute, so wait well past the window before "expired". */
+const EXPIRY_MARGIN_MS = 240_000;
 const FEE_OUTPUT_LOVELACE = 1_500_000n;
 
 export interface VaultView {
@@ -301,11 +301,31 @@ export class PilotVaultService {
   }
 
   /**
-   * On-chain status of a submitted pilot tx. `expired` = not on chain and its validity
-   * window has passed (plus a margin for indexer lag), so it can never land: safe to rebuild.
+   * On-chain status of a submitted pilot tx. `expired` means it can never land, so the caller may
+   * rebuild and charge again: it is said only when an indexer that has already passed the end of
+   * the validity window does not know the tx. Wall-clock time alone is not enough, since an
+   * indexer can lag behind the chain and miss a tx that is already in a block.
    */
   async txStatus(txHash: string, validToMs: number): Promise<{ status: PilotTxStatus }> {
     if (!/^[0-9a-f]{64}$/.test(txHash)) throw new BadRequestException('bad tx hash');
+    const hasWindow = Number.isFinite(validToMs) && validToMs > 0;
+    const [koios, blockfrost] = await Promise.allSettled([
+      this.seenByKoios(txHash),
+      this.blockfrostView(txHash, hasWindow ? validToMs : null),
+    ]);
+    if (koios.status === 'fulfilled' && koios.value) return { status: 'confirmed' };
+    if (blockfrost.status === 'fulfilled' && blockfrost.value) {
+      if (blockfrost.value.seen) return { status: 'confirmed' };
+      return { status: blockfrost.value.pastWindow ? 'expired' : 'pending' };
+    }
+    if (koios.status === 'rejected') throw new ServiceUnavailableException('tx status lookup failed');
+    // Blockfrost is not configured (null): Koios only. Configured but failing: say nothing final.
+    const koiosOnly = blockfrost.status === 'fulfilled';
+    const expired = koiosOnly && hasWindow && Date.now() > validToMs + EXPIRY_MARGIN_MS;
+    return { status: expired ? 'expired' : 'pending' };
+  }
+
+  private async seenByKoios(txHash: string): Promise<boolean> {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (this.cfg.koiosToken) headers.Authorization = `Bearer ${this.cfg.koiosToken}`;
     const res = await fetch(`${this.cfg.koiosUrl}/tx_status`, {
@@ -313,11 +333,26 @@ export class PilotVaultService {
       headers,
       body: JSON.stringify({ _tx_hashes: [txHash] }),
     });
-    if (!res.ok) throw new ServiceUnavailableException(`tx status lookup failed: ${res.status}`);
+    if (!res.ok) throw new Error(`koios tx_status ${res.status}`);
     const [row] = (await res.json()) as { num_confirmations: number | null }[];
-    if (row?.num_confirmations && row.num_confirmations > 0) return { status: 'confirmed' };
-    const expired = Number.isFinite(validToMs) && validToMs > 0 && Date.now() > validToMs + EXPIRY_MARGIN_MS;
-    return { status: expired ? 'expired' : 'pending' };
+    return !!row?.num_confirmations && row.num_confirmations > 0;
+  }
+
+  /** The tip is read before the tx: a tx unknown at a tip past the window can not appear later. */
+  private async blockfrostView(
+    txHash: string,
+    validToMs: number | null
+  ): Promise<{ seen: boolean; pastWindow: boolean } | null> {
+    const bf = this.cfg.blockfrost;
+    if (!bf) return null;
+    const headers = { project_id: bf.key };
+    const tip = await fetch(`${bf.url}/blocks/latest`, { headers });
+    if (!tip.ok) throw new Error(`blockfrost tip ${tip.status}`);
+    const { time } = (await tip.json()) as { time: number };
+    const tx = await fetch(`${bf.url}/txs/${txHash}`, { headers });
+    if (tx.ok) return { seen: true, pastWindow: false };
+    if (tx.status !== 404) throw new Error(`blockfrost tx ${tx.status}`);
+    return { seen: false, pastWindow: validToMs !== null && time * 1000 > validToMs };
   }
 
   // -------------------------------------------------------------------------

@@ -123,7 +123,11 @@ export class PilotAdminTxService {
     const [txHash, index] = v.refScript.split('#');
     const [ref] = await lucid.utxosByOutRef([{ txHash, outputIndex: Number(index) }]);
 
-    lucid.selectWallet.fromAddress(admin, await lucid.utxosAt(admin));
+    // Never spend reference scripts: they are the live validators of the vaults.
+    lucid.selectWallet.fromAddress(
+      admin,
+      (await lucid.utxosAt(admin)).filter(u => !u.scriptRef)
+    );
     const tag = this.cfg.messageTag;
     const tx = await lucid
       .newTx()

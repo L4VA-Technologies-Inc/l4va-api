@@ -161,11 +161,12 @@ async function main(): Promise<void> {
   lucid.selectWallet.fromPrivateKey(adminSKey);
   const keyHash = getAddressDetails(await lucid.wallet().address()).paymentCredential!.hash;
   if (keyHash !== adminKeyHash) throw new Error('ADMIN_S_KEY does not match ADMIN_ADDRESS');
-  // Spend from the (base) admin address, sign with the key.
+  // Spend from the (base) admin address, sign with the key. Never spend reference scripts: they are
+  // the live validators of other vaults, and spending one breaks every buy, redeem and rebalance there.
   const useAdmin = async (exclude?: string, adaOnly = false): Promise<void> => {
     const utxos = (await lucid.utxosAt(admin)).filter(
       u =>
-        `${u.txHash}#${u.outputIndex}` !== exclude && (!adaOnly || (Object.keys(u.assets).length === 1 && !u.scriptRef))
+        !u.scriptRef && `${u.txHash}#${u.outputIndex}` !== exclude && (!adaOnly || Object.keys(u.assets).length === 1)
     );
     lucid.selectWallet.fromAddress(admin, utxos);
   };
@@ -324,11 +325,7 @@ async function main(): Promise<void> {
         { [m.scriptHash + STATE_NAME]: 1n, [m.scriptHash + vtName]: initialVt },
         toCborHex(encodeMintAction({ type: 'Init', initialVt }))
       )
-      .pay.ToContract(
-        m.scriptAddress,
-        { kind: 'inline', value: toCborHex(encodeVaultState(state)) },
-        treasuryValue
-      )
+      .pay.ToContract(m.scriptAddress, { kind: 'inline', value: toCborHex(encodeVaultState(state)) }, treasuryValue)
       .pay.ToAddress(process.env.INITIAL_VT_TO ?? admin, { [m.scriptHash + vtName]: initialVt })
       .complete();
     const hash = await sign(tx);

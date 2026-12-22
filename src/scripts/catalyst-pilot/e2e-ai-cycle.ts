@@ -127,7 +127,9 @@ async function setup(vault: PilotVaultService, ref: PilotVaultRef): Promise<void
   );
   const have = (await lucid.utxosAt(holder)).reduce((a, u) => a + (u.assets[usdcxUnit] ?? 0n), 0n);
   if (have < buy + buy / 50n) {
-    lucid.selectWallet.fromAddress(env('ADMIN_ADDRESS'), await lucid.utxosAt(env('ADMIN_ADDRESS')));
+    // Keep the vaults' reference scripts out of coin selection.
+    const adminUtxos = (await lucid.utxosAt(env('ADMIN_ADDRESS'))).filter(u => !u.scriptRef);
+    lucid.selectWallet.fromAddress(env('ADMIN_ADDRESS'), adminUtxos);
     const tx = await lucid
       .newTx()
       .pay.ToAddress(holder, { lovelace: 30_000_000n, [usdcxUnit]: buy * 2n })
