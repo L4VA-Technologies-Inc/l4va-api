@@ -3,11 +3,11 @@ import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, LessThanOrEqual, Repository } from 'typeorm';
 
+import { defaultBasketMandate } from '../basket/basket-templates';
 import type { VaultCore } from '../basket/basket-vault.service';
 import { PilotVaultRegistryService } from '../registry/pilot-vault-registry.service';
 import type { PilotVaultRef } from '../registry/pilot-vault.ref';
 import { PilotVaultService } from '../vault/pilot-vault.service';
-import { defaultBasketMandate } from '../basket/basket-templates';
 import { defaultMandate } from '../vault/vault-templates';
 
 import { MAX_FEE_BPS, MIN_FEE_BPS, PilotAdminTxService } from './pilot-admin-tx.service';
@@ -154,7 +154,8 @@ export class PilotGovernanceService {
   /** Saves the strategy's starting mandate (AI off) when the vault has none yet. */
   async ensureDefaultMandate(v: PilotVaultRef): Promise<MandateView | null> {
     if (await this.getMandate(v)) return null;
-    const start = v.kind === 'basket' && v.basket ? defaultBasketMandate(v.basket) : defaultMandate(v.strategy, v.asset);
+    const start =
+      v.kind === 'basket' && v.basket ? defaultBasketMandate(v.basket) : defaultMandate(v.strategy, v.asset);
     return this.applyMandate(v, start, 'factory');
   }
 

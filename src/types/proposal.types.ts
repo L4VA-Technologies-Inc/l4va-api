@@ -32,6 +32,15 @@ export enum ProposalType {
   STOP_RECURRING_EXPANSION = 'stop_recurring_expansion',
   /** Cardano: close the vault's running (plain) expansion early. */
   CANCEL_EXPANSION = 'cancel_expansion',
+  /**
+   * AI vaults (archetype ai_liquid). Until phase 2 they live in catalyst_pilot_proposal and
+   * reach clients through the governance facade; the values exist so they display and filter.
+   */
+  AI_REBALANCE = 'ai_rebalance',
+  MANDATE_CHANGE = 'mandate_change',
+  PAUSE = 'pause',
+  UNPAUSE = 'unpause',
+  SET_FEE = 'set_fee',
 }
 
 export enum MarketplaceAction {

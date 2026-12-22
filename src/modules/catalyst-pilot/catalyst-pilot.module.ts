@@ -5,6 +5,7 @@ import { AdoptionReportCron } from './adoption/adoption-report.cron';
 import { AdoptionService } from './adoption/adoption.service';
 import { BasketVaultService } from './basket/basket-vault.service';
 import { CatalystPilotController } from './catalyst-pilot.controller';
+import { AiVaultGovernanceFacade } from './governance/ai-vault-governance.facade';
 import { PilotAdminTxService } from './governance/pilot-admin-tx.service';
 import { PilotAiAdapter } from './governance/pilot-ai.adapter';
 import { PilotGovernanceController } from './governance/pilot-governance.controller';
@@ -18,16 +19,23 @@ import { PilotConfigService } from './pilot-config.service';
 import { PilotHistoryBackfill } from './pyth/pilot-history.backfill';
 import { PilotPriceSampler } from './pyth/pilot-price.sampler';
 import { PythPriceService } from './pyth/pyth-price.service';
+import { AiVaultSyncService } from './registry/ai-vault-sync.service';
+import { AiVaultViewService } from './registry/ai-vault-view.service';
 import { PilotVaultRegistryService } from './registry/pilot-vault-registry.service';
 import { PilotVault } from './registry/pilot-vault.entity';
 import { PilotVaultService } from './vault/pilot-vault.service';
 
 import { User } from '@/database/user.entity';
+import { Vault } from '@/database/vault.entity';
 import { AiGovernanceModule } from '@/modules/ai-governance/ai-governance.module';
 import { AlertsModule } from '@/modules/alerts/alerts.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([PilotProposal, PilotVote, PilotVault, User]), AlertsModule, AiGovernanceModule],
+  imports: [
+    TypeOrmModule.forFeature([PilotProposal, PilotVote, PilotVault, User, Vault]),
+    AlertsModule,
+    AiGovernanceModule,
+  ],
   controllers: [CatalystPilotController, PilotGovernanceController],
   providers: [
     PilotConfigService,
@@ -41,12 +49,15 @@ import { AlertsModule } from '@/modules/alerts/alerts.module';
     BasketVaultService,
     PilotMonitorService,
     PilotVaultRegistryService,
+    AiVaultSyncService,
+    AiVaultViewService,
+    AiVaultGovernanceFacade,
     PilotHoldersService,
     PilotSnapshotService,
     PilotAdminTxService,
     PilotGovernanceService,
     PilotAiAdapter,
   ],
-  exports: [PilotConfigService, PythPriceService],
+  exports: [PilotConfigService, PythPriceService, AiVaultViewService, AiVaultGovernanceFacade],
 })
 export class CatalystPilotModule {}

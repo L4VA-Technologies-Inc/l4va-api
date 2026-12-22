@@ -1,8 +1,16 @@
 import { FixedTransaction, PrivateKey } from '@emurgo/cardano-serialization-lib-nodejs';
-import { Blockfrost, Lucid, fromText, type LucidEvolution } from '@lucid-evolution/lucid';
+import {
+  Blockfrost,
+  Lucid,
+  credentialToRewardAddress,
+  fromText,
+  type LucidEvolution,
+  type UTxO,
+} from '@lucid-evolution/lucid';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+import { BasketState, VOID, decodeBasketState, encodeBasketState, encodeTreasuryAction } from '../basket/basket.codec';
 import { PilotConfigService } from '../pilot-config.service';
 import type { PilotVaultRef } from '../registry/pilot-vault.ref';
 import {
@@ -40,7 +48,12 @@ export const isPaused = (state: Pick<VaultState, 'pausedUntil'>, nowMs = Date.no
  * Applies a governance-approved action to the vault datum (pure). `nowMs` is the
  * lower bound of the tx validity window; `upperMs` its upper bound.
  */
-export function applyAction(state: VaultState, action: PilotAction, nowMs: bigint, upperMs: bigint): VaultState {
+export function applyAction<S extends Pick<VaultState, 'pausedUntil' | 'feeBps'>>(
+  state: S,
+  action: PilotAction,
+  nowMs: bigint,
+  upperMs: bigint
+): S {
   switch (action.type) {
     case 'pause': {
       if (isPaused(state, Number(nowMs))) throw new Error('already paused');
@@ -86,8 +99,9 @@ export class PilotAdminTxService {
   /** Sends the tx; it is only final once seen on chain before `validToMs`. */
   async execute(v: PilotVaultRef, action: PilotAction): Promise<SentTx> {
     if (action.type === 'rebalance') return this.executeRebalance(v, action);
-    // Basket vaults: pause / fee go through the admin logic script (not built yet).
-    if (v.kind === 'basket') throw new Error(`${action.type} is not available for basket vaults yet`);
+    if (v.kind === 'basket') {
+      return this.executeBasketAdmin(v, action.type, (s, from, to) => applyAction(s, action, from, to));
+    }
     // Dedicated key only: no fallback to the platform admin key.
     const sKey = this.config.get<string>('CATALYST_ADMIN_S_KEY');
     const admin = this.config.get<string>('CATALYST_ADMIN_ADDRESS');
@@ -123,6 +137,73 @@ export class PilotAdminTxService {
       .complete();
     const submitted = await (await tx.sign.withPrivateKey(sKey).complete()).submit();
     this.logger.log(`Pilot ${v.slug} admin action ${action.type} submitted ${submitted}`);
+    return { txHash: submitted, validToMs: Number(to) };
+  }
+
+  /**
+   * Basket weight caps (bps of NAV after a purchase, one per asset): configuration the
+   * admin sets directly, any value 0..100%, as the Safe does on the RH vaults.
+   */
+  async setBasketWeightCaps(v: PilotVaultRef, capsPct: number[]): Promise<SentTx> {
+    if (v.kind !== 'basket') throw new Error(`${v.slug} is not a basket vault`);
+    if (capsPct.length !== v.assets.length || capsPct.some(c => !Number.isFinite(c) || c < 0 || c > 100)) {
+      throw new Error(`one cap per asset (${v.assets.length}), each 0..100%`);
+    }
+    const caps = capsPct.map(c => BigInt(Math.round(c * 100)));
+    return this.executeBasketAdmin(v, 'set_weight_caps', s => ({ ...s, maxWeights: caps }));
+  }
+
+  /**
+   * Basket admin change: the treasury moves next to the admin logic script (zero withdrawal),
+   * with the same assets and an updated datum, signed by the vault admin key.
+   */
+  private async executeBasketAdmin(
+    v: PilotVaultRef,
+    label: string,
+    change: (s: BasketState, from: bigint, to: bigint) => BasketState
+  ): Promise<SentTx> {
+    const sKey = this.config.get<string>('CATALYST_ADMIN_S_KEY');
+    const admin = this.config.get<string>('CATALYST_ADMIN_ADDRESS');
+    if (!sKey || !admin) throw new Error('CATALYST_ADMIN_S_KEY / CATALYST_ADMIN_ADDRESS not configured');
+    if (!v.basketRefs || !v.basketScripts) throw new Error(`basket ${v.slug}: scripts missing from the registry`);
+
+    const lucid = await this.lucid();
+    const treasury = await lucid.utxoByUnit(v.scriptHash + fromText('state'));
+    if (!treasury.datum) throw new Error('Treasury has no inline datum');
+    const state = decodeBasketState(fromCborHex(treasury.datum));
+    // Whole seconds: the contract compares the recorded pause end with the slot time exactly.
+    const nowS = BigInt(Math.floor(Date.now() / 1000)) * 1000n;
+    const from = nowS - 60_000n;
+    const to = nowS + 180_000n;
+    const next = change(state, from, to);
+
+    const refs: UTxO[] = await lucid.utxosByOutRef(
+      (['treasury', 'admin'] as const).map(k => {
+        const [txHash, index] = v.basketRefs![k].split('#');
+        return { txHash, outputIndex: Number(index) };
+      })
+    );
+    const network = this.cfg.network === 'mainnet' ? 'Mainnet' : 'Preprod';
+    const adminScript = credentialToRewardAddress(network, { type: 'Script', hash: v.basketScripts.admin });
+
+    lucid.selectWallet.fromAddress(
+      admin,
+      (await lucid.utxosAt(admin)).filter(u => !u.scriptRef)
+    );
+    const tag = this.cfg.messageTag;
+    const tx = await lucid
+      .newTx()
+      .collectFrom([treasury], toCborHex(encodeTreasuryAction('UseAdmin')))
+      .readFrom(refs)
+      .withdraw(adminScript, 0n, toCborHex(VOID))
+      .pay.ToContract(treasury.address, { kind: 'inline', value: toCborHex(encodeBasketState(next)) }, treasury.assets)
+      .addSigner(admin)
+      .validFrom(Number(from))
+      .validTo(Number(to))
+      .attachMetadata(tag.label, { msg: this.cfg.tagMessage(`${v.slug} admin ${label}`) })
+      .complete();
+    const submitted = await (await tx.sign.withPrivateKey(sKey).complete()).submit();
+    this.logger.log(`Pilot ${v.slug} basket admin ${label} submitted ${submitted}`);
     return { txHash: submitted, validToMs: Number(to) };
   }
 

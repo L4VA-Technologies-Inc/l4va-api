@@ -16,6 +16,7 @@ import {
   rwaAsset,
 } from '../vault/vault-templates';
 
+import { AiVaultSyncService } from './ai-vault-sync.service';
 import { PilotVault, PilotVaultStatus } from './pilot-vault.entity';
 import { PilotVaultRef, toRef } from './pilot-vault.ref';
 
@@ -111,8 +112,9 @@ export function basketDatumProblem(
         return `asset ${i}: not the registered ${p.label} token`;
       }
     }
-    if (state.maxWeights[i] === undefined || state.maxWeights[i] > b.maxWeightsBps[i]) {
-      return `asset ${i}: weight cap above the preset's ${Number(b.maxWeightsBps[i]) / 100}%`;
+    // Weight caps are configuration (admin-editable on chain): only their range is checked.
+    if (state.maxWeights[i] === undefined || state.maxWeights[i] < 0n || state.maxWeights[i] > 10_000n) {
+      return `asset ${i}: weight cap outside 0..100%`;
     }
   }
   const c = state.config;
@@ -163,7 +165,8 @@ export class PilotVaultRegistryService {
     private readonly cfg: PilotConfigService,
     private readonly vault: PilotVaultService,
     @InjectRepository(PilotVault) private readonly vaults: Repository<PilotVault>,
-    private readonly baskets: BasketVaultService
+    private readonly baskets: BasketVaultService,
+    private readonly aiVaults: AiVaultSyncService
   ) {}
 
   /** Listed vaults (active), or every vault for admins. */
@@ -244,7 +247,7 @@ export class PilotVaultRegistryService {
     });
     const bad = datumProblem(asset, state, this.cfg.network);
     if (bad) throw new BadRequestException(bad);
-    return toRef(await this.vaults.save(draft));
+    return this.saveWithVaultRow(draft, state.vtName);
   }
 
   private async registerBasket(input: RegisterVaultInput, scriptHash: string): Promise<PilotVaultRef> {
@@ -272,7 +275,17 @@ export class PilotVaultRegistryService {
       admin: m.scripts.admin,
     });
     if (bad) throw new BadRequestException(bad);
-    return toRef(await this.vaults.save(draft));
+    return this.saveWithVaultRow(draft, state.config.vtName);
+  }
+
+  /** The pilot row and its vaults row (public identity) in one DB transaction. */
+  private async saveWithVaultRow(draft: PilotVault, vtNameHex: string): Promise<PilotVaultRef> {
+    const saved = await this.vaults.manager.transaction(async em => {
+      const row = await em.save(PilotVault, draft);
+      await this.aiVaults.ensureVaultRow(em, row, vtNameHex);
+      return row;
+    });
+    return toRef(saved);
   }
 
   async setStatus(key: string, status: PilotVaultStatus): Promise<PilotVaultRef> {

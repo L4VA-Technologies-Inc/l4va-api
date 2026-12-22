@@ -59,6 +59,7 @@ const ref: PilotVaultRef = {
   scriptAddress: m.scriptAddress,
   refScript: m.refScript,
   status: 'active',
+  vaultId: null,
 };
 
 const user = process.env.USER_ADDRESS ?? process.env.ADMIN_ADDRESS!;

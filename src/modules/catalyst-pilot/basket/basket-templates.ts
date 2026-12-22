@@ -42,7 +42,10 @@ export interface BasketPreset {
   label: string;
   /** RWA_ASSETS ids, in datum order. */
   assets: string[];
-  /** Starting cap per asset, bps of NAV after a purchase (admin can only lower them). */
+  /**
+   * Starting cap per asset, bps of NAV after a purchase. Configuration, as on the RH vaults:
+   * the admin changes them any time (0..10000); deploy can override them (MAX_WEIGHTS_PCT).
+   */
   maxWeightsBps: bigint[];
   strategies: BasketStrategyId[];
   /** Starting regimes of the basket mandate (holders can change them by vote). */
@@ -54,8 +57,11 @@ export const BASKETS: Record<string, BasketPreset> = {
     id: 'gold-ada',
     label: 'Gold + ADA',
     assets: ['gold', 'ada'],
-    maxWeightsBps: [7_000n, 7_000n],
+    // No cap until configured.
+    maxWeightsBps: [10_000n, 10_000n],
     strategies: ['basket_regime'],
+    // Starting target weights of the AI mandate: placeholders until agreed with Rob; they are
+    // mandate settings, changed after deploy like any mandate (admin, then holder vote).
     // Score from BTC, S&P 500 (risk-on +1) and gold (risk-off -1) over 7 days.
     regimes: [
       { name: 'risk-on', minScore: 2, weights: { gold: 20, ada: 50 } },
@@ -100,8 +106,7 @@ export function defaultBasketMandate(b: BasketPreset): MandateInput {
       },
     ],
     limits: { maxTradePct: 25, minGapHours: 24, minStablePct: 25, ruleCooldownHours: 72 },
-    // Pause / fee changes of baskets need the admin logic script tx (not built yet).
-    permittedActions: ['rebalance'],
+    permittedActions: ['rebalance', 'pause', 'unpause', 'set_fee'],
     votingHours: 48,
     quorumPct: 10,
     aiEnabled: false,

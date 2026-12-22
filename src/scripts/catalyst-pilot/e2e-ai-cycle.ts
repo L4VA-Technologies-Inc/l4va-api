@@ -42,6 +42,7 @@ import { RegimeRule } from '../../modules/ai-governance/ai-governance.types';
 import { MarketDataService } from '../../modules/ai-governance/market-data.service';
 import { regimeOf } from '../../modules/ai-governance/trigger-engine';
 import { CatalystPilotModule } from '../../modules/catalyst-pilot/catalyst-pilot.module';
+import { PilotAdminTxService } from '../../modules/catalyst-pilot/governance/pilot-admin-tx.service';
 import { PilotProposal } from '../../modules/catalyst-pilot/governance/pilot-governance.entities';
 import { PilotGovernanceService } from '../../modules/catalyst-pilot/governance/pilot-governance.service';
 import { PilotMonitorService } from '../../modules/catalyst-pilot/monitor/pilot-monitor.service';
@@ -248,11 +249,16 @@ async function main(): Promise<void> {
     // The vault must be registered (POST /catalyst-pilot/admin/vaults); VAULT = its slug.
     const ref = await app.get(PilotVaultRegistryService).get(env('VAULT'));
     const show = async (label: string): Promise<void> => {
-      const v = await vault.view(ref);
+      const v = await vault.viewAny(ref);
       const stable = Number(v.usdcxHeld) / 1e6;
+      const held =
+        'kind' in v
+          ? v.assets.map(a => `${a.id}=${a.units} (${a.weightPct.toFixed(1)}%)`).join(' ')
+          : `rwa=${v.rwaUnits}`;
+      const session = 'kind' in v ? (v.marketOpen ? 'open' : 'closed') : v.marketSession;
       console.log(
-        `${label}: rwa=${v.rwaUnits} usdcx=${stable.toFixed(2)} (${((stable / v.navUsd) * 100).toFixed(1)}% of NAV) ` +
-          `nav=$${v.navUsd.toFixed(2)} supply=${v.state.vtSupply} lastRebalance=${v.state.lastRebalanceMs} session=${v.marketSession}`
+        `${label}: ${held} usdcx=${stable.toFixed(2)} (${((stable / v.navUsd) * 100).toFixed(1)}% of NAV) ` +
+          `nav=$${v.navUsd.toFixed(2)} supply=${v.state.vtSupply} lastRebalance=${v.state.lastRebalanceMs} session=${session}`
       );
     };
     const step = process.env.STEP ?? 'all';
@@ -260,6 +266,32 @@ async function main(): Promise<void> {
     if (step === 'setup' || step === 'all') {
       await setup(vault, ref);
       await show('after setup');
+    }
+    if (step === 'caps') {
+      // Basket weight caps, CAPS_PCT="60,70" (admin config, any 0..100%).
+      const caps = env('CAPS_PCT').split(',').map(Number);
+      const sent = await app.get(PilotAdminTxService).setBasketWeightCaps(ref, caps);
+      console.log(`weight caps ${caps.join('/')}%: ${sent.txHash}`);
+      await waitTx(sent.txHash);
+      await show('after caps');
+    }
+    if (step === 'redeem') {
+      // The test holder burns REDEEM_VT (base units, default 10% of what it holds) for USDCx.
+      const holder = env('CATALYST_TEST_HOLDER_ADDRESS');
+      const lucid = await Lucid(
+        new Blockfrost('https://cardano-preprod.blockfrost.io/api/v0', env('BLOCKFROST_API_KEY')),
+        'Preprod'
+      );
+      const vtUnit = ref.scriptHash + (await vault.readCore(ref)).vtName;
+      const own = (await lucid.utxosAt(holder)).reduce((a, u) => a + (u.assets[vtUnit] ?? 0n), 0n);
+      const vt = process.env.REDEEM_VT ? BigInt(process.env.REDEEM_VT) : own / 10n;
+      if (vt <= 0n || vt > own) throw new Error(`holder has ${own} VT, cannot redeem ${vt}`);
+      const built = await vault.buildRedeem(ref, holder, vt);
+      const key = PrivateKey.from_bech32(env('CATALYST_TEST_HOLDER_S_KEY'));
+      const { txHash } = await vault.submit(ref, built.txCbor, witness(built.txCbor, key));
+      console.log(`holder redeem ${txHash}: ${vt} VT for ${built.quote.net} USDCx units (fee ${built.quote.fee})`);
+      await waitTx(txHash);
+      await show('after redeem');
     }
     if (step === 'settle') {
       const proposals = app.get<Repository<PilotProposal>>(getRepositoryToken(PilotProposal));

@@ -50,6 +50,10 @@ export class PilotVault {
   @Column({ type: 'int', default: 100 })
   sort: number;
 
+  /** The vaults row that is this vault's public identity (/vaults/:id, lists, governance). */
+  @Column({ type: 'uuid', nullable: true, unique: true })
+  vault_id: string | null;
+
   /** Deploy manifest as printed by deploy-pilot-vault.ts (seed, init tx, ...). */
   @Column({ type: 'jsonb', nullable: true })
   manifest: Record<string, unknown> | null;

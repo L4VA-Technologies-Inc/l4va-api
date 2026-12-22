@@ -4,6 +4,7 @@ import { Throttle } from '@nestjs/throttler';
 
 import { AdoptionReport, AdoptionService } from './adoption/adoption.service';
 import { BASKETS, BASKET_TEMPLATE } from './basket/basket-templates';
+import { PilotAdminTxService } from './governance/pilot-admin-tx.service';
 import { PilotGovernanceService } from './governance/pilot-governance.service';
 import { PilotMonitorService, VaultHealth } from './monitor/pilot-monitor.service';
 import { MACRO_FEEDS, PYTH_FEED } from './pilot.constants';
@@ -59,6 +60,11 @@ class StatusBody {
   status: PilotVaultStatus;
 }
 
+class WeightCapsBody {
+  /** Basket vaults: one cap per asset, percent of NAV after a purchase (0..100), in basket order. */
+  capsPct: number[];
+}
+
 /**
  * Cardano vault factory: every vault is one registered instance of a curated template.
  * Per-vault routes take the vault slug (or id): /catalyst-pilot/vaults/:vault/...
@@ -73,7 +79,8 @@ export class CatalystPilotController {
     private readonly registry: PilotVaultRegistryService,
     private readonly gov: PilotGovernanceService,
     private readonly monitor: PilotMonitorService,
-    private readonly history: PilotHistoryBackfill
+    private readonly history: PilotHistoryBackfill,
+    private readonly adminTx: PilotAdminTxService
   ) {}
 
   @Get('adoption')
@@ -164,6 +171,21 @@ export class CatalystPilotController {
   @ApiOperation({ summary: 'active (listed) / hidden (by link) / retired (read only) (admin)' })
   async setStatus(@Param('vault') key: string, @Body() body: StatusBody): Promise<Record<string, unknown>> {
     return publicRef(await this.registry.setStatus(key, body.status));
+  }
+
+  @Post('admin/vaults/:vault/weight-caps')
+  @UseGuards(AdminGuard)
+  @ApiOperation({ summary: 'Basket vaults: set the on-chain weight caps (admin config, any 0..100%) (admin)' })
+  async setWeightCaps(
+    @Param('vault') key: string,
+    @Body() body: WeightCapsBody
+  ): Promise<{ txHash: string; validToMs: number }> {
+    const v = await this.registry.get(key);
+    try {
+      return await this.adminTx.setBasketWeightCaps(v, body.capsPct ?? []);
+    } catch (err) {
+      throw new BadRequestException(err instanceof Error ? err.message : String(err));
+    }
   }
 
   @Get('vaults/:vault')

@@ -29,6 +29,8 @@ export interface PilotVaultRef {
   scriptAddress: string;
   /** Reference script UTxO of the validator (single) or of the mint policy (basket). */
   refScript: string;
+  /** The vaults row (public identity: /vaults/:id, lists, governance); null until synced. */
+  vaultId: string | null;
   /** Basket only: script hashes and reference script UTxOs, from the deploy manifest. */
   basketScripts?: Record<BasketScriptKey, string>;
   basketRefs?: Record<BasketScriptKey, string>;
@@ -47,6 +49,7 @@ export function toRef(row: PilotVault): PilotVaultRef {
     scriptAddress: row.script_address,
     refScript: row.ref_script,
     status: row.status,
+    vaultId: row.vault_id ?? null,
   };
   if (row.template === BASKET_TEMPLATE) {
     const basket = basketPreset(row.asset_id);
@@ -89,5 +92,7 @@ export function publicRef(v: PilotVaultRef): Record<string, unknown> {
     scriptHash: v.scriptHash,
     scriptAddress: v.scriptAddress,
     status: v.status,
+    /** The regular vault page is /vaults/:vaultId (null until the vaults row exists). */
+    vaultId: v.vaultId,
   };
 }

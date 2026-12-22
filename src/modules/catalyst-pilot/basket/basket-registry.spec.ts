@@ -73,7 +73,8 @@ describe('basket registration', () => {
     expect(basketDatumProblem(gold, withAssets([a, g]), 'preprod', s3)).toContain('feed');
     expect(basketDatumProblem(gold, withAssets([{ ...g, unitDen: 7n }, a]), 'preprod', s3)).toContain('unit');
     expect(basketDatumProblem(gold, withAssets([g]), 'preprod', s3)).toContain('1 assets');
-    expect(basketDatumProblem(gold, state({ maxWeights: [7001n, 7000n] }), 'preprod', s3)).toContain('weight cap');
+    expect(basketDatumProblem(gold, state({ maxWeights: [10_000n, 3_000n] }), 'preprod', s3)).toBeNull();
+    expect(basketDatumProblem(gold, state({ maxWeights: [10_001n, 7000n] }), 'preprod', s3)).toContain('weight cap');
     expect(basketDatumProblem(gold, state(), 'preprod', { ...s3, trade: h('9') })).toContain('logic scripts');
     // Mock gold is fine on preprod, never on mainnet.
     expect(basketDatumProblem(gold, state(), 'mainnet', s3)).toContain('not cleared');
@@ -81,10 +82,10 @@ describe('basket registration', () => {
 });
 
 describe('basket mandate and AI actions', () => {
-  it('default mandate is a valid weights regime, rebalance only', () => {
+  it('default mandate is a valid weights regime', () => {
     const m = defaultBasketMandate(BASKETS['gold-ada']);
     expect(validateRules(m.rules)).toBeNull();
-    expect(m.permittedActions).toEqual(['rebalance']);
+    expect(m.permittedActions).toEqual(['rebalance', 'pause', 'unpause', 'set_fee']);
   });
 
   const snap: VaultSnapshot = {

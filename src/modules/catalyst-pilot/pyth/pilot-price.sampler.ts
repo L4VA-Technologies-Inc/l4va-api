@@ -4,6 +4,7 @@ import { Cron } from '@nestjs/schedule';
 import { pythFeedKey } from '../governance/pilot-snapshot.service';
 import { PilotConfigService } from '../pilot-config.service';
 import { PYTH_FEED, STRATEGY_SIGNAL_FEEDS } from '../pilot.constants';
+import { AiVaultSyncService } from '../registry/ai-vault-sync.service';
 import { PilotVaultRegistryService } from '../registry/pilot-vault-registry.service';
 
 import { PythPriceService } from './pyth-price.service';
@@ -20,6 +21,9 @@ export class PilotPriceSampler {
   private failures = 0;
   private macroFailures = 0;
 
+  /** ADA/USD of the last vault-feed sample (always sampled). */
+  private adaUsd = 0;
+
   private async store(feedIds: number[]): Promise<number> {
     const latest = await this.pyth.getLatest(feedIds);
     const at = new Date(Number(latest.timestampUs / 1000n));
@@ -27,6 +31,7 @@ export class PilotPriceSampler {
     for (const f of latest.feeds) {
       if (f.price === undefined || f.exponent === undefined) continue;
       const scale = 10 ** f.exponent;
+      if (f.priceFeedId === PYTH_FEED.ADA_USD) this.adaUsd = Number(f.price) * scale;
       const conf = f.confidence === undefined ? undefined : Math.abs(Number(f.confidence)) * scale;
       await this.market.record(pythFeedKey(f.priceFeedId), Number(f.price) * scale, at, conf, f.marketSession);
       n++;
@@ -38,7 +43,8 @@ export class PilotPriceSampler {
     private readonly cfg: PilotConfigService,
     private readonly pyth: PythPriceService,
     private readonly market: MarketDataService,
-    private readonly registry: PilotVaultRegistryService
+    private readonly registry: PilotVaultRegistryService,
+    private readonly aiVaults: AiVaultSyncService
   ) {}
 
   @Cron('30 */5 * * * *', { name: 'catalyst-pilot-price-sampler' })
@@ -54,6 +60,12 @@ export class PilotPriceSampler {
       }
       let n = await this.store([...feeds].sort((a, b) => a - b));
       this.failures = 0;
+      // NAV and VT price of every live AI vault into its vaults row (lists, sorting, stats).
+      for (const v of await this.registry.live()) {
+        await this.aiVaults.syncMarket(v, this.adaUsd).catch(err => {
+          this.logger.warn(`AI vault ${v.slug} market sync failed: ${err instanceof Error ? err.message : err}`);
+        });
+      }
       // Strategy signals in their own request: a feed the key is not entitled to (or that is
       // closed) must not stop the vault prices. Missing signal history = regime rules do nothing.
       for (const f of feeds) signals.delete(f);

@@ -79,9 +79,10 @@ export const RWA_ASSETS: Record<string, RwaAssetPreset> = {
     label: 'gold (XAU)',
     feedId: PYTH_FEED.XAU_USD,
     feedUnit: 'troy ounce',
-    // Set from the token's terms (e.g. 1 token = 1 g -> 1 / 31.1034768 oz = 10000/311035).
-    unitNum: 1n,
-    unitDen: 1n,
+    // fGLD: 1 token = 1 g of gold = 1 / 31.1034768 troy oz (10000/311035). Single-asset vaults
+    // check the unit against the registry on mainnet only (the preprod v5 gold vault uses 1/1).
+    unitNum: 10_000n,
+    unitDen: 311_035n,
     rejectClosedMarket: true,
     strategies: ['rotation', 'macro_rotation'],
     dueDiligence: 'pending',

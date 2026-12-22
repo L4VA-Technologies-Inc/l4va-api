@@ -7,6 +7,9 @@ export type SpecNetwork = 'preprod' | 'mainnet';
 export type VaultFieldType = 'string' | 'number' | 'integer' | 'boolean' | 'enum' | 'enumArray';
 
 /** Machine-readable counterpart of `requiredWhen`, evaluated by the launch validator. */
+/** Archetypes the vault creation flow can make. AI vaults (ai_liquid) come from the pilot deploy script only. */
+export type CreatableArchetype = Exclude<VaultArchetype, VaultArchetype.ai_liquid>;
+
 export interface FieldCondition {
   field: string;
   equals: string | number | boolean;
@@ -81,7 +84,7 @@ export interface VaultCreationSpec {
   fields: Record<string, VaultFieldSpec>;
   networkOverrides: Record<SpecNetwork, Record<string, VaultFieldOverride>>;
   chainProfiles: Record<SpecChain, ChainProfile>;
-  archetypeProfiles: Record<VaultArchetype, ArchetypeProfile>;
+  archetypeProfiles: Record<CreatableArchetype, ArchetypeProfile>;
 }
 
 export interface ResolvedVaultCreationSpec {

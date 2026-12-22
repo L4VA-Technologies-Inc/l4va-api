@@ -21,6 +21,7 @@ import { ContributorWhitelistEntity } from '@/database/contributorWhitelist.enti
 import { FileEntity } from '@/database/file.entity';
 import { LinkEntity } from '@/database/link.entity';
 import { User } from '@/database/user.entity';
+import type { AiVaultBlock } from '@/modules/catalyst-pilot/registry/ai-vault-view.service';
 
 export class VaultStatsDto {
   @ApiProperty({ description: 'TVL in ADA', nullable: true, required: false })
@@ -216,6 +217,17 @@ export class VaultShortResponse {
 }
 
 export class VaultFullResponse extends VaultShortResponse {
+  @ApiProperty({
+    description: 'AI vault (archetype ai_liquid, Catalyst pilot): live composition, NAV, VT price, mandate',
+    required: false,
+    nullable: true,
+  })
+  @DtoRepresent({
+    transform: false,
+    expose: { name: 'aiVault' },
+  })
+  aiVault?: AiVaultBlock | null;
+
   @ApiProperty({ description: 'Target basket of an index-weighted vault', required: false, nullable: true })
   @DtoRepresent({
     transform: false,

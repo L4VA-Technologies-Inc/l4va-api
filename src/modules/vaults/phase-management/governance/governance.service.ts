@@ -7,6 +7,7 @@ import {
   InternalServerErrorException,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -53,6 +54,7 @@ import { User } from '@/database/user.entity';
 import { ExpansionScheduleStatus, VaultExpansionSchedule } from '@/database/vault-expansion-schedule.entity';
 import { Vault } from '@/database/vault.entity';
 import { Vote } from '@/database/vote.entity';
+import { AiVaultGovernanceFacade } from '@/modules/catalyst-pilot/governance/ai-vault-governance.facade';
 import { DexHunterPricingService } from '@/modules/dexhunter/dexhunter-pricing.service';
 import { DexHunterService } from '@/modules/dexhunter/dexhunter.service';
 import { SystemSettingsService } from '@/modules/globals/system-settings/system-settings.service';
@@ -219,7 +221,8 @@ export class GovernanceService {
     private readonly uniswapQuoteService: UniswapQuoteService,
     private readonly indexVaultService: IndexVaultService,
     private readonly evmLiquidityService: EvmLiquidityService,
-    private readonly evmContractReader: EvmContractReader
+    private readonly evmContractReader: EvmContractReader,
+    @Optional() private readonly aiVaultGovernance?: AiVaultGovernanceFacade
   ) {
     this.isMainnet = this.configService.get<string>('CARDANO_NETWORK') === 'mainnet';
     this.poolAddress = this.configService.get<string>('POOL_ADDRESS');
@@ -2704,6 +2707,10 @@ export class GovernanceService {
     limit: number = 10,
     userId?: string
   ): Promise<PaginatedResponseDto<GetProposalsResItem>> {
+    // AI vaults (Catalyst pilot): proposals live in the pilot engine until phase 2.
+    const aiVault = await this.aiVaultGovernance?.refByVaultId(vaultId);
+    if (aiVault) return this.aiVaultGovernance!.list(aiVault, page, limit, userId) as never;
+
     const vaultExists = await this.vaultRepository.exists({
       where: { id: vaultId },
     });
@@ -2956,6 +2963,9 @@ export class GovernanceService {
   }
 
   async getProposal(proposalId: string, userId: string): Promise<GetProposalDetailRes> {
+    const aiProposal = await this.aiVaultGovernance?.detail(proposalId, userId);
+    if (aiProposal) return aiProposal as never;
+
     const proposal = await this.proposalRepository.findOne({
       where: { id: proposalId },
       relations: ['vault', 'snapshot'],
@@ -3371,6 +3381,10 @@ export class GovernanceService {
   }
 
   async vote(proposalId: string, voteReq: VoteReq, userId: string): Promise<VoteRes> {
+    // AI vault proposals: no voting fee; weight = VT held at open (pilot rules).
+    const aiVote = await this.aiVaultGovernance?.vote(proposalId, voteReq.vote, userId);
+    if (aiVote) return aiVote as never;
+
     const proposal = await this.proposalRepository.findOne({
       where: { id: proposalId },
       relations: ['vault'],
@@ -4015,6 +4029,9 @@ export class GovernanceService {
     action?: 'vote' | 'create_proposal',
     snapshotId?: string
   ): Promise<string> {
+    const aiVault = await this.aiVaultGovernance?.refByVaultId(vaultId);
+    if (aiVault) return this.aiVaultGovernance!.votingPower(aiVault, userId);
+
     // Check if distribution is processed - don't use cache during distribution
     const vault = await this.vaultRepository.findOne({
       where: { id: vaultId },

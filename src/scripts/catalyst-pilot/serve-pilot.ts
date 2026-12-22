@@ -17,7 +17,10 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { SnakeNamingStrategy } from 'typeorm-naming-strategies';
 
+import { Vault } from '../../database/vault.entity';
 import { CatalystPilotModule } from '../../modules/catalyst-pilot/catalyst-pilot.module';
+
+import { AiVaultDevController } from './ai-vault-dev.controller';
 
 const env = (k: string): string => {
   const v = process.env[k];
@@ -43,7 +46,10 @@ const env = (k: string): string => {
       namingStrategy: new SnakeNamingStrategy(),
     }),
     CatalystPilotModule,
+    TypeOrmModule.forFeature([Vault]),
   ],
+  // The AI-vault parts of /vaults/:id and governance, for the regular vault page (dev only).
+  controllers: [AiVaultDevController],
 })
 class PilotServerModule {}
 

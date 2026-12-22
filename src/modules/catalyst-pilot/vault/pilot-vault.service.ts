@@ -172,7 +172,9 @@ export class PilotVaultService {
     }
   }
 
+  /** Single-asset vaults only; use viewAny for any vault kind. */
   async view(v: PilotVaultRef): Promise<VaultView> {
+    if (v.kind === 'basket') throw new Error(`${v.slug} is a basket vault: use viewAny`);
     const s = await this.snapshot(v);
     const supply = Number(s.state.vtSupply);
     const nav = toNumber(s.nav);

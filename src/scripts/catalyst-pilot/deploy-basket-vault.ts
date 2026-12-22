@@ -18,6 +18,8 @@
  * Starting treasury: <ASSET>_UNITS per asset id (e.g. GOLD_UNITS=10, ADA_UNITS=500 in whole ADA) and
  * USDCX_UNITS (whole USDCx, default 1000). Preprod mock token names: MOCK_<ASSET>_NAME (default
  * Pilot<Asset>, e.g. PilotGold, the mock used by the single-asset gold vault).
+ * MAX_WEIGHTS_PCT: weight cap per asset in basket order, e.g. "60,70" (default: the preset, 100% = no cap);
+ * the admin can change them after deploy.
  * Optional: FEE_BPS (100), VT_NAME ("TBSKT"), MAX_PRICE_AGE_MS (55000), FEE_ADDRESS, INITIAL_VT_TO,
  * RB_MAX_TRADE_BPS (2500), RB_MAX_SLIPPAGE_BPS (100), RB_MIN_GAP_HOURS (24), RB_MIN_RESERVE_BPS (1000),
  * MANIFEST_NAME (default basket-<basket>-<network>), PILOT_BLUEPRINT (../vault-contract/pilot/plutus.json).
@@ -153,6 +155,17 @@ async function pythMids(feeds: number[]): Promise<Map<number, { n: bigint; d: bi
     );
   }
   return out;
+}
+
+/** MAX_WEIGHTS_PCT ("60,70") -> bps, else the preset's caps. */
+function maxWeights(preset: bigint[]): bigint[] {
+  const raw = process.env.MAX_WEIGHTS_PCT;
+  if (!raw) return preset;
+  const caps = raw.split(',').map(x => BigInt(Math.round(Number(x.trim()) * 100)));
+  if (caps.length !== preset.length || caps.some(c => c < 0n || c > 10_000n)) {
+    throw new Error(`MAX_WEIGHTS_PCT needs ${preset.length} values within 0..100`);
+  }
+  return caps;
 }
 
 async function main(): Promise<void> {
@@ -367,7 +380,7 @@ async function main(): Promise<void> {
       maxAgeMs: BigInt(process.env.MAX_PRICE_AGE_MS ?? '55000'),
       maxValidityMs: 300_000n,
       rebalance,
-      maxWeights: basket.maxWeightsBps,
+      maxWeights: maxWeights(basket.maxWeightsBps),
       lastRebalanceMs: 0n,
     };
 

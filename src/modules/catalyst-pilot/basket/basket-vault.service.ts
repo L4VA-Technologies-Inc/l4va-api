@@ -68,6 +68,8 @@ export interface BasketAssetView {
   id: string;
   label: string;
   feedId: number;
+  /** What the Pyth price is quoted per, e.g. "troy ounce" (gold) or "ADA". */
+  feedUnit: string;
   /** Base units held (lovelace for ADA), as a string. */
   units: string;
   priceUsd: number;
@@ -159,6 +161,7 @@ export class BasketVaultService {
           id: v.assets[i]?.id ?? String(i),
           label: v.assets[i]?.label ?? assetUnit(a),
           feedId: Number(a.feed),
+          feedUnit: v.assets[i]?.feedUnit ?? '',
           units: s.held[i].toString(),
           priceUsd: toNumber(s.mids[i]),
           valueUsd: value,
