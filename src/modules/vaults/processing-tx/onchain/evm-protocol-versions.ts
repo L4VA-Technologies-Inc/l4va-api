@@ -261,8 +261,7 @@ export const EVM_PROTOCOL_VERSIONS: Record<number, EvmProtocolVersion[]> = {
       maxTerminationAssets: 56,
     },
     {
-      // LOCAL TEST ONLY (do not commit): ERC-721 push contribution stack,
-      // script/DeployLocalMainnetPushStack.s.sol, admin = guardian = 0x7d89…7044.
+      // ERC-721 push contribution + direct-to-vault NFT listing proceeds.
       version: 17,
       stack: 'stage',
       codeVersion: 13,

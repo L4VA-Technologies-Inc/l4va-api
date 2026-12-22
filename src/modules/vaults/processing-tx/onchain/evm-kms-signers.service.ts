@@ -90,7 +90,7 @@ export class EvmKmsSigners implements OnModuleInit {
       // Local testnet runs only: a plain key from the env. Refused on every other chain.
       const localKey = this.configService.get<string>(LOCAL_KEY[role]);
       const chainId = Number(this.configService.get<string>('EVM_CHAIN_ID'));
-      if (localKey && (chainId === TESTNET_CHAIN_ID || process.env.LOCAL_DEV_ALLOW_PLAIN_EVM_KEYS === 'true')) {
+      if (localKey && chainId === TESTNET_CHAIN_ID) {
         const account = privateKeyToAccount(localKey as `0x${string}`);
         if (getAddress(account.address) !== getAddress(expected)) {
           throw new Error(`${LOCAL_KEY[role]} does not belong to ${address} (${purpose}).`);
