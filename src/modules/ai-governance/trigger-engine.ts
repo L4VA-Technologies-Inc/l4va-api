@@ -4,6 +4,7 @@ import {
   MarketView,
   Regime,
   RegimeRule,
+  RegimeStatus,
   RuleSide,
   Trigger,
   VaultSnapshot,
@@ -184,6 +185,31 @@ export function regimeOf(
   const regime = [...rule.regimes].sort((a, b) => b.minScore - a.minScore).find(x => score >= x.minScore);
   if (!regime) return { missing: `no regime defined for score ${score}` };
   return { score, regime, votes };
+}
+
+/** Regime rule -> what the UI shows (pure). */
+export function regimeStatus(rule: RegimeRule, market: Pick<MarketView, 'feedChangePct'>): RegimeStatus {
+  const r = regimeOf(rule, market);
+  if ('missing' in r) {
+    return {
+      windowHours: rule.windowHours,
+      missing: r.missing,
+      name: null,
+      score: null,
+      targetAssetPct: null,
+      targetWeights: null,
+      signals: [],
+    };
+  }
+  return {
+    windowHours: rule.windowHours,
+    missing: null,
+    name: r.regime.name,
+    score: r.score,
+    targetAssetPct: r.regime.targetAssetPct,
+    targetWeights: r.regime.targetWeights ?? null,
+    signals: r.votes.map(v => ({ label: v.label, changePct: round2(v.change), vote: v.vote })),
+  };
 }
 
 function globalGuard(s: VaultSnapshot, l: MandateView['limits'], nowMs: number): string | undefined {

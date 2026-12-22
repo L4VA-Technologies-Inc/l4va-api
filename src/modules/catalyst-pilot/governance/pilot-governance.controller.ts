@@ -9,9 +9,15 @@ import { PilotGovernanceService } from './pilot-governance.service';
 import { PILOT_KIND, pythFeedKey } from './pilot-snapshot.service';
 
 import { AiDecisionLog } from '@/modules/ai-governance/ai-governance.entities';
-import { AiGovernanceService, MandateInput, RunResult } from '@/modules/ai-governance/ai-governance.service';
-import { MandateView } from '@/modules/ai-governance/ai-governance.types';
+import {
+  AiGovernanceService,
+  macroInputs,
+  MandateInput,
+  RunResult,
+} from '@/modules/ai-governance/ai-governance.service';
+import { MandateView, RegimeRule, RegimeStatus } from '@/modules/ai-governance/ai-governance.types';
 import { MarketDataService, PricePoint } from '@/modules/ai-governance/market-data.service';
+import { regimeStatus } from '@/modules/ai-governance/trigger-engine';
 import { AdminGuard } from '@/modules/auth/admin.guard';
 import { AuthGuard } from '@/modules/auth/auth.guard';
 
@@ -40,6 +46,16 @@ export class PilotGovernanceController {
   @ApiOperation({ summary: 'Vault mandate in force: objectives, rules, limits, permitted actions' })
   async getMandate(@Param('vault') key: string): Promise<MandateView | null> {
     return this.gov.getMandate(await this.registry.get(key));
+  }
+
+  @Get('regime')
+  @ApiOperation({ summary: 'Current regime, its signals and target weights; null when the mandate has no regime rule' })
+  async regime(@Param('vault') key: string): Promise<{ regime: RegimeStatus | null }> {
+    const mandate = await this.gov.getMandate(await this.registry.get(key));
+    const rule = mandate?.rules.find((r): r is RegimeRule => r.type === 'regime');
+    if (!rule) return { regime: null };
+    const view = await this.market.view('', 0, [], Date.now(), macroInputs([rule]));
+    return { regime: regimeStatus(rule, view) };
   }
 
   @Get('mandate/versions')

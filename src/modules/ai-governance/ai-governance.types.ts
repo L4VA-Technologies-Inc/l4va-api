@@ -201,6 +201,20 @@ export interface MandateView {
   vetoPct: number;
 }
 
+/** What a vault's regime rule says right now, for the UI (no trade is opened by reading it). */
+export interface RegimeStatus {
+  windowHours: number;
+  /** Set when a signal is missing or stale; the fields below are then null / empty. */
+  missing: string | null;
+  name: string | null;
+  score: number | null;
+  targetAssetPct: number | null;
+  /** Basket vaults: target percent of NAV per asset key. */
+  targetWeights: Record<string, number> | null;
+  /** vote: 1 pushes toward the highest regime, -1 toward the lowest, 0 = too small a move. */
+  signals: { label: string; changePct: number; vote: number }[];
+}
+
 export type MandateExecution = 'vote' | 'auto';
 
 export interface ProposeContext {

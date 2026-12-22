@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { DEFAULT_LIMITS, MandateRule, MarketView, VaultSnapshot } from './ai-governance.types';
-import { allDeclined, evaluate, sizeCap, validateRules } from './trigger-engine';
+import { DEFAULT_LIMITS, MandateRule, MarketView, RegimeRule, VaultSnapshot } from './ai-governance.types';
+import { allDeclined, evaluate, regimeStatus, sizeCap, validateRules } from './trigger-engine';
 
 const NOW = Date.UTC(2026, 11, 10, 12);
 const HOUR = 3_600_000;
@@ -258,5 +258,47 @@ describe('allDeclined', () => {
     expect(allDeclined([t], [{ ...t, asset: 'gold' }])).toBe(false);
     expect(allDeclined([t, { ruleId: 'dip', side: 'buy' }], [t])).toBe(false);
     expect(allDeclined([], [t])).toBe(false);
+  });
+});
+
+describe('regimeStatus', () => {
+  const rule: RegimeRule = {
+    id: 'r',
+    type: 'regime',
+    windowHours: 168,
+    deadbandPct: 2,
+    tolerancePct: 5,
+    signals: [
+      { feed: 'pyth:1', label: 'BTC', direction: 1 },
+      { feed: 'pyth:346', label: 'XAU', direction: -1 },
+    ],
+    regimes: [
+      { name: 'risk-on', minScore: 1, targetAssetPct: 70, targetWeights: { gold: 20, ada: 50 } },
+      { name: 'risk-off', minScore: -2, targetAssetPct: 60, targetWeights: { gold: 50, ada: 10 } },
+    ],
+  };
+  const changes = (c: Record<string, number | null>): Pick<MarketView, 'feedChangePct'> => ({
+    feedChangePct: f => c[f] ?? null,
+  });
+
+  it('names the regime, its targets and how each signal votes', () => {
+    expect(regimeStatus(rule, changes({ 'pyth:1': 0.623, 'pyth:346': -3 }))).toMatchObject({
+      missing: null,
+      name: 'risk-on',
+      score: 1,
+      targetWeights: { gold: 20, ada: 50 },
+      signals: [
+        { label: 'BTC', changePct: 0.62, vote: 0 },
+        { label: 'XAU', changePct: -3, vote: 1 },
+      ],
+    });
+  });
+
+  it('gives no targets when a signal is missing', () => {
+    expect(regimeStatus(rule, changes({ 'pyth:1': 5 }))).toMatchObject({
+      name: null,
+      targetWeights: null,
+      signals: [],
+    });
   });
 });
