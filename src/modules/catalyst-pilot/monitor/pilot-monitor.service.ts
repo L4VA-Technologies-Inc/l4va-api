@@ -7,6 +7,7 @@ import { In, MoreThan, Repository } from 'typeorm';
 import { PilotProposal } from '../governance/pilot-governance.entities';
 import { pythFeedKey } from '../governance/pilot-snapshot.service';
 import { PilotConfigService } from '../pilot-config.service';
+import { pilotEnabled } from '../pilot-enabled';
 import { PYTH_FEED, STRATEGY_SIGNAL_FEEDS, USDCX_DECIMALS } from '../pilot.constants';
 import { PilotVaultRegistryService } from '../registry/pilot-vault-registry.service';
 import type { PilotVaultRef } from '../registry/pilot-vault.ref';
@@ -67,7 +68,7 @@ export class PilotMonitorService {
 
   @Cron('15 */5 * * * *', { name: 'catalyst-pilot-monitor' })
   async check(): Promise<VaultHealth[]> {
-    if (this.running || process.env.CATALYST_MONITOR === 'off') return this.last;
+    if (!pilotEnabled() || this.running || process.env.CATALYST_MONITOR === 'off') return this.last;
     this.running = true;
     try {
       const vaults = await this.registry.live();

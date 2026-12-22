@@ -5,6 +5,7 @@ import { DataSource, LessThanOrEqual, Repository } from 'typeorm';
 
 import { defaultBasketMandate } from '../basket/basket-templates';
 import type { VaultCore } from '../basket/basket-vault.service';
+import { pilotEnabled } from '../pilot-enabled';
 import { PilotVaultRegistryService } from '../registry/pilot-vault-registry.service';
 import type { PilotVaultRef } from '../registry/pilot-vault.ref';
 import { PilotVaultService } from '../vault/pilot-vault.service';
@@ -253,7 +254,7 @@ export class PilotGovernanceService {
    */
   @Cron('0 */5 * * * *', { name: 'catalyst-pilot-governance' })
   async finalize(): Promise<void> {
-    if (this.finalizing) return;
+    if (!pilotEnabled() || this.finalizing) return;
     this.finalizing = true;
     // Several API replicas run this cron: a session advisory lock makes sure only one
     // of them confirms / sends at a time (else a passed proposal could be sent twice).

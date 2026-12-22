@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 
+import { pilotEnabled } from '../pilot-enabled';
 import { PilotVault } from '../registry/pilot-vault.entity';
 import { PilotVaultRef, toRef } from '../registry/pilot-vault.ref';
 import { PilotVaultService } from '../vault/pilot-vault.service';
@@ -119,6 +120,7 @@ export class AiVaultGovernanceFacade {
 
   /** Pilot vault behind a vaults row, or null for a regular vault. */
   async refByVaultId(vaultId: string): Promise<PilotVaultRef | null> {
+    if (!pilotEnabled()) return null;
     const row = await this.vaults.findOne({ where: { vault_id: vaultId } });
     return row ? toRef(row) : null;
   }
@@ -153,6 +155,7 @@ export class AiVaultGovernanceFacade {
 
   /** GET /governance/proposals/:id for a pilot proposal; null when the id is not one. */
   async detail(proposalId: string, userId?: string) {
+    if (!pilotEnabled()) return null;
     const p = await this.proposals.findOne({ where: { id: proposalId } });
     if (!p) return null;
     const row = await this.vaults.findOne({ where: { script_hash: p.vault_script_hash } });
@@ -197,6 +200,7 @@ export class AiVaultGovernanceFacade {
 
   /** POST /governance/proposals/:id/vote for a pilot proposal; null when the id is not one. */
   async vote(proposalId: string, vote: VoteType, userId: string) {
+    if (!pilotEnabled()) return null;
     if (!(await this.proposals.exist({ where: { id: proposalId } }))) return null;
     if (vote === VoteType.ABSTAIN) throw new BadRequestException('AI vault proposals take yes or no');
     const p = await this.governance.vote(userId, proposalId, vote === VoteType.YES);

@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query, Req, Use
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 
+import { PilotEnabledGuard } from '../pilot-enabled';
 import { PilotVaultRegistryService } from '../registry/pilot-vault-registry.service';
 
 import { PilotAction, PilotProposal } from './pilot-governance.entities';
@@ -34,6 +35,7 @@ const MAX_HISTORY_HOURS = 24 * 90;
 
 @ApiTags('Catalyst Pilot')
 @Controller('catalyst-pilot/vaults/:vault')
+@UseGuards(PilotEnabledGuard)
 export class PilotGovernanceController {
   constructor(
     private readonly gov: PilotGovernanceService,

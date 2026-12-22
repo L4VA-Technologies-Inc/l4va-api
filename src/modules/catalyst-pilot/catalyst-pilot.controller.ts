@@ -7,6 +7,7 @@ import { BASKETS, BASKET_TEMPLATE } from './basket/basket-templates';
 import { PilotAdminTxService } from './governance/pilot-admin-tx.service';
 import { PilotGovernanceService } from './governance/pilot-governance.service';
 import { PilotMonitorService, VaultHealth } from './monitor/pilot-monitor.service';
+import { PilotEnabledGuard } from './pilot-enabled';
 import { MACRO_FEEDS, PYTH_FEED } from './pilot.constants';
 import { BackfillResult, PilotHistoryBackfill } from './pyth/pilot-history.backfill';
 import { DisplayPrice, PythPriceService } from './pyth/pyth-price.service';
@@ -71,6 +72,7 @@ class WeightCapsBody {
  */
 @ApiTags('Catalyst Pilot')
 @Controller('catalyst-pilot')
+@UseGuards(PilotEnabledGuard)
 export class CatalystPilotController {
   constructor(
     private readonly adoption: AdoptionService,

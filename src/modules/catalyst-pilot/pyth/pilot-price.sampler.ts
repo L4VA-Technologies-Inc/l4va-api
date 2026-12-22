@@ -3,6 +3,7 @@ import { Cron } from '@nestjs/schedule';
 
 import { pythFeedKey } from '../governance/pilot-snapshot.service';
 import { PilotConfigService } from '../pilot-config.service';
+import { pilotEnabled } from '../pilot-enabled';
 import { PYTH_FEED, STRATEGY_SIGNAL_FEEDS } from '../pilot.constants';
 import { AiVaultSyncService } from '../registry/ai-vault-sync.service';
 import { PilotVaultRegistryService } from '../registry/pilot-vault-registry.service';
@@ -49,7 +50,7 @@ export class PilotPriceSampler {
 
   @Cron('30 */5 * * * *', { name: 'catalyst-pilot-price-sampler' })
   async sample(): Promise<number> {
-    if (!this.cfg.pythToken || process.env.CATALYST_PRICE_SAMPLER === 'off') return 0;
+    if (!pilotEnabled() || !this.cfg.pythToken || process.env.CATALYST_PRICE_SAMPLER === 'off') return 0;
     try {
       // Every feed a live vault is priced by (rule windows read this history), plus ADA/USD.
       const feeds = new Set<number>([PYTH_FEED.ADA_USD]);

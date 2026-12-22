@@ -59,6 +59,9 @@ const env = (k: string): string => {
   return v;
 };
 
+// This script is only about the pilot, so its release switch is on unless set explicitly.
+process.env.CATALYST_PILOT_ENABLED ??= 'true';
+
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }),

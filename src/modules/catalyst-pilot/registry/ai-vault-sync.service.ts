@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, IsNull, Repository } from 'typeorm';
 
 import { BASKET_TEMPLATE, basketPreset } from '../basket/basket-templates';
+import { pilotEnabled } from '../pilot-enabled';
 import { PilotVaultService } from '../vault/pilot-vault.service';
 import { rwaAsset } from '../vault/vault-templates';
 
@@ -85,7 +86,7 @@ export class AiVaultSyncService implements OnApplicationBootstrap {
 
   /** Pilot vaults registered before this existed get their vaults row. Idempotent. */
   async onApplicationBootstrap(): Promise<void> {
-    if (process.env.CATALYST_AI_VAULT_SYNC === 'off') return;
+    if (!pilotEnabled() || process.env.CATALYST_AI_VAULT_SYNC === 'off') return;
     const missing = await this.pilot.find({ where: { vault_id: IsNull() } }).catch(() => []);
     for (const row of missing) {
       try {

@@ -1,5 +1,6 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 
+import { pilotEnabled } from '../pilot-enabled';
 import { PilotVaultRegistryService } from '../registry/pilot-vault-registry.service';
 import { PilotVaultService } from '../vault/pilot-vault.service';
 
@@ -91,7 +92,8 @@ export class PilotAiAdapter implements VaultAdapter<PilotAction>, OnModuleInit {
   ) {}
 
   onModuleInit(): void {
-    this.ai.register(this);
+    // Not registered = the AI schedule skips every pilot mandate.
+    if (pilotEnabled()) this.ai.register(this);
   }
 
   /** Asset label per vault, remembered by snapshot(): the core asks for it before the catalog. */

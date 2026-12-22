@@ -118,6 +118,7 @@ import {
   isSpecFieldRequired,
   resolveVaultCreationSpecFromSettings,
 } from '@/modules/ai/spec/resolve-spec';
+import { pilotEnabled } from '@/modules/catalyst-pilot/pilot-enabled';
 import { AiVaultViewService } from '@/modules/catalyst-pilot/registry/ai-vault-view.service';
 import { DistributionCalculationService } from '@/modules/distribution/distribution-calculation.service';
 import { SystemSettingsService } from '@/modules/globals/system-settings';
@@ -1358,6 +1359,7 @@ export class VaultsService {
 
     // AI vaults (Catalyst pilot): no phases, contributions or LP; the engine has the live view.
     if (vault.vault_archetype === VaultArchetype.ai_liquid) {
+      if (!pilotEnabled()) throw new BadRequestException('Vault not found');
       return aiVaultResponse(vault, (await this.aiVaults?.block(vault.id)) ?? null);
     }
 
@@ -2429,10 +2431,13 @@ export class VaultsService {
 
     // AI vaults are listed only while their factory entry is `active` (`hidden` = by link only,
     // `retired` = read only); the vaults row itself has no listing flag.
+    // With the pilot switched off none of them are listed.
     queryBuilder.andWhere(
-      `(vault.vault_archetype <> :aiLiquid OR EXISTS (
+      pilotEnabled()
+        ? `(vault.vault_archetype <> :aiLiquid OR EXISTS (
         SELECT 1 FROM catalyst_pilot_vault pv WHERE pv.vault_id = vault.id AND pv.status = 'active'
-      ))`,
+      ))`
+        : 'vault.vault_archetype <> :aiLiquid',
       { aiLiquid: VaultArchetype.ai_liquid }
     );
 
