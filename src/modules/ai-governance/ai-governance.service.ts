@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Not, Repository } from 'typeorm';
+import { In, IsNull, MoreThan, Not, Repository } from 'typeorm';
 
 import { AiDeciderService } from './ai-decider.service';
 import { AiDecisionLog, AiMandate, DecisionOutcome } from './ai-governance.entities';
@@ -17,7 +17,10 @@ import {
   VaultSnapshot,
 } from './ai-governance.types';
 import { MarketDataService } from './market-data.service';
-import { evaluate, validateRules } from './trigger-engine';
+import { allDeclined, DeclinedTrigger, evaluate, validateRules } from './trigger-engine';
+
+/** After the AI turns a trigger down, scheduled runs do not ask about it again for this long. */
+const DECLINE_COOLDOWN_HOURS = 6;
 
 export interface MandateInput {
   objectives: string;
@@ -215,6 +218,15 @@ export class AiGovernanceService {
       // Quiet run: nothing to log (every 15 minutes would flood the audit trail).
       return { outcome: evaluation.blocked ? 'blocked' : 'none', reason: evaluation.blocked ?? 'no rule fired' };
     }
+    if (
+      source === 'schedule' &&
+      allDeclined(evaluation.triggers, await this.recentlyDeclined(kind, ref, mandate.version, now))
+    ) {
+      return {
+        outcome: 'blocked',
+        reason: `the AI turned this trigger down less than ${DECLINE_COOLDOWN_HOURS} h ago`,
+      };
+    }
     // Trade rules respect the global guards; a manual run may still propose pause/fee.
     const triggers = evaluation.blocked ? [] : evaluation.triggers;
 
@@ -336,6 +348,25 @@ export class AiGovernanceService {
     );
     if (e.blocked) return e.blocked;
     return e.triggers.length ? null : (e.skipped[0]?.reason ?? `rule ${ruleId} no longer fires`);
+  }
+
+  /** Triggers answered with "none" or an invalid action lately, under the same mandate version. */
+  private async recentlyDeclined(
+    kind: string,
+    ref: string,
+    mandateVersion: number,
+    nowMs: number
+  ): Promise<DeclinedTrigger[]> {
+    const rows = await this.decisions.find({
+      where: {
+        vault_kind: kind,
+        vault_ref: ref,
+        mandate_version: mandateVersion,
+        outcome: In(['none', 'rejected']),
+        created_at: MoreThan(new Date(nowMs - DECLINE_COOLDOWN_HOURS * 3_600_000)),
+      },
+    });
+    return rows.flatMap(r => (r.triggers as { triggers?: DeclinedTrigger[] } | null)?.triggers ?? []);
   }
 
   private async lastTriggers(kind: string, ref: string): Promise<Record<string, number>> {

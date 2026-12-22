@@ -1,8 +1,9 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 
 import { ActionSpec, AiAction, MandateView, MarketView, Trigger, VaultSnapshot } from './ai-governance.types';
 
-import { OpenAiClient } from '@/modules/ai/openai.client';
+import { OpenAiClient, ReasoningEffort } from '@/modules/ai/openai.client';
 
 export interface AiAnswer {
   action: AiAction | null;
@@ -16,7 +17,19 @@ export interface AiAnswer {
  */
 @Injectable()
 export class AiDeciderService {
-  constructor(private readonly openai: OpenAiClient) {}
+  private readonly model: string;
+  private readonly effort: ReasoningEffort;
+  private readonly maxOutputTokens: number;
+
+  constructor(
+    private readonly openai: OpenAiClient,
+    config: ConfigService
+  ) {
+    // Separate from the chat assistant's model (OPENAI_CHAT_MODEL).
+    this.model = config.get<string>('AI_GOVERNANCE_MODEL') || 'gpt-6.2-sol';
+    this.effort = config.get<ReasoningEffort>('AI_GOVERNANCE_REASONING_EFFORT') || 'medium';
+    this.maxOutputTokens = Number(config.get<string>('AI_GOVERNANCE_MAX_OUTPUT_TOKENS') || '16000');
+  }
 
   async decide(p: {
     mandate: MandateView;
@@ -44,6 +57,9 @@ export class AiDeciderService {
       },
     };
     const turn = await this.openai.createChatTurn({
+      model: this.model,
+      reasoningEffort: this.effort,
+      maxOutputTokens: this.maxOutputTokens,
       jsonSchema: schema,
       messages: [
         {

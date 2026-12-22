@@ -155,6 +155,17 @@ export function evaluate(
   return { triggers, skipped };
 }
 
+/** A trigger the AI already turned down: same rule, side and asset. */
+export type DeclinedTrigger = Pick<Trigger, 'ruleId' | 'side' | 'asset'>;
+
+/** True when every trigger was already turned down, so asking the AI again would add nothing yet. */
+export function allDeclined(triggers: DeclinedTrigger[], declined: DeclinedTrigger[]): boolean {
+  return (
+    triggers.length > 0 &&
+    triggers.every(t => declined.some(d => d.ruleId === t.ruleId && d.side === t.side && d.asset === t.asset))
+  );
+}
+
 /** Score and regime of a regime rule, or why it can not be evaluated (pure). */
 export function regimeOf(
   rule: RegimeRule,

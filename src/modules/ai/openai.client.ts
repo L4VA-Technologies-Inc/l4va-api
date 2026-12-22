@@ -18,7 +18,14 @@ export interface ChatTurn {
   toolCalls: ChatToolCall[];
 }
 
+export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
 export interface ChatTurnParams {
+  /** Overrides the chat model (OPENAI_CHAT_MODEL) for this turn; pass `reasoningEffort` with it. */
+  model?: string;
+  reasoningEffort?: ReasoningEffort;
+  /** Includes reasoning tokens, so reasoning models need more than the visible answer. */
+  maxOutputTokens?: number;
   messages: ChatMessage[];
   /** Constrains `content` to this schema via strict structured outputs. */
   jsonSchema?: { name: string; schema: Record<string, unknown> };
@@ -49,13 +56,19 @@ export class OpenAiClient {
   private readonly logger = new Logger(OpenAiClient.name);
   private readonly client: OpenAI | null;
   private readonly chatModel: string;
+  private readonly chatEffort: ReasoningEffort | undefined;
   private readonly imageModel: string;
   private readonly maxOutputTokens: number;
 
   constructor(configService: ConfigService) {
     const apiKey = configService.get<string>('OPENAI_API_KEY');
     this.client = apiKey ? new OpenAI({ apiKey }) : null;
-    this.chatModel = configService.get<string>('OPENAI_CHAT_MODEL') || 'gpt-4o-mini';
+    this.chatModel = configService.get<string>('OPENAI_CHAT_MODEL') || 'gpt-6-luna';
+    // gpt-6-luna allows tool calls in Chat Completions only with effort "none" (its default is
+    // "medium"); gpt-4* models do not take the parameter at all.
+    this.chatEffort =
+      configService.get<ReasoningEffort>('OPENAI_CHAT_REASONING_EFFORT') ||
+      (this.chatModel.startsWith('gpt-4') ? undefined : 'none');
     this.imageModel = configService.get<string>('OPENAI_IMAGE_MODEL') || 'gpt-image-1';
     this.maxOutputTokens = Number(configService.get<string>('OPENAI_MAX_OUTPUT_TOKENS') || '2000');
 
@@ -79,9 +92,12 @@ export class OpenAiClient {
   // non-streaming create() overloads, which no single named SDK type covers.
   // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
   private completionParams(params: ChatTurnParams) {
+    const effort = params.model ? params.reasoningEffort : (params.reasoningEffort ?? this.chatEffort);
     return {
-      model: this.chatModel,
-      max_completion_tokens: this.maxOutputTokens,
+      model: params.model ?? this.chatModel,
+      max_completion_tokens: params.maxOutputTokens ?? this.maxOutputTokens,
+      // The SDK's type predates "none", "xhigh" and "max"; the value is passed through as is.
+      ...(effort ? { reasoning_effort: effort as OpenAI.ReasoningEffort } : {}),
       messages: params.messages,
       ...(params.jsonSchema
         ? {

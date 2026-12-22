@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 
 import { DEFAULT_LIMITS, MandateRule, MarketView, VaultSnapshot } from './ai-governance.types';
-import { evaluate, sizeCap, validateRules } from './trigger-engine';
+import { allDeclined, evaluate, sizeCap, validateRules } from './trigger-engine';
 
 const NOW = Date.UTC(2026, 11, 10, 12);
 const HOUR = 3_600_000;
@@ -242,5 +242,21 @@ describe('basket regime (target weights)', () => {
     const e = run([band], basket(), signals(5, -2), {}, limits);
     expect(e.triggers).toHaveLength(0);
     expect(e.skipped[0].reason).toContain('target weights');
+  });
+});
+
+describe('allDeclined', () => {
+  const t = { ruleId: 'basket-regime', side: 'buy' as const, asset: 'ada' };
+
+  it('holds back a trigger the AI already turned down', () => {
+    expect(allDeclined([t], [t])).toBe(true);
+  });
+
+  it('asks again when the side, the asset or any trigger is new', () => {
+    expect(allDeclined([t], [])).toBe(false);
+    expect(allDeclined([t], [{ ...t, side: 'sell' }])).toBe(false);
+    expect(allDeclined([t], [{ ...t, asset: 'gold' }])).toBe(false);
+    expect(allDeclined([t, { ruleId: 'dip', side: 'buy' }], [t])).toBe(false);
+    expect(allDeclined([], [t])).toBe(false);
   });
 });
