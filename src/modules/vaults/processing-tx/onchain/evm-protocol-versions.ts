@@ -260,6 +260,24 @@ export const EVM_PROTOCOL_VERSIONS: Record<number, EvmProtocolVersion[]> = {
       lpShareRegistry: '0xc28498F9F0e4E5C27B5DF7FC0Fb7A7f987382391',
       maxTerminationAssets: 56,
     },
+    {
+      // LOCAL TEST ONLY (do not commit): ERC-721 push contribution stack,
+      // script/DeployLocalMainnetPushStack.s.sol, admin = guardian = 0x7d89…7044.
+      version: 17,
+      stack: 'stage',
+      codeVersion: 13,
+      factory: '0xce33963a2f280C20a0c2BF6a81835bF122643D1E',
+      deployBlock: 140237434n,
+      adapterRegistry: '0x8413252Fd13794Aa74F9781D386936c4abc1Ab72',
+      protocolFeeConfig: '0x1C9B6636c2e9518aBb37F516e6e31b78F3602757',
+      batchDeployer: '0xC02306476f732ef6fCFFA9B9B565068ea79e5321',
+      swapAdapter: null,
+      lpAdapter: null,
+      feeConverter: '0x6291a8b5E3dC056F78447ab365e9bA7fC4e4A438',
+      feeController: '0x57e53Ab912c4dd69cA8c3158325019AcaD36D88F',
+      guardian: '0x7d890dF6C6FC282273fa8105b00DBC6228317044',
+      maxTerminationAssets: 56,
+    },
   ],
   46630: [
     {

@@ -120,7 +120,13 @@ export enum ExecType {
   NFT_SELL_OFFER = 'NFT_SELL_OFFER',
   /** EVM only — buy a listed NFT (OpenSea `listingOrderHash` or inline `listingOrder`) for ETH. */
   NFT_BUY = 'NFT_BUY',
+  /** EVM only — list a vault NFT at a fixed ETH price on OpenSea (vault signs via ERC-1271). */
+  NFT_LIST = 'NFT_LIST',
+  /** EVM only — withdraw an active NFT_LIST listing. */
+  NFT_UNLIST = 'NFT_UNLIST',
 }
+
+const SEAPORT_NFT_EXECS: string[] = ['NFT_SELL_OFFER', 'NFT_BUY', 'NFT_LIST', 'NFT_UNLIST'];
 
 export enum SellType {
   MARKET = 'Market',
@@ -134,7 +140,7 @@ export enum MethodType {
 
 export class MarketplaceActionDto {
   @ApiProperty({ description: 'Asset ID in the system (not used by NFT_SELL_OFFER / NFT_BUY)' })
-  @ValidateIf(o => o.exec !== ExecType.NFT_SELL_OFFER && o.exec !== ExecType.NFT_BUY)
+  @ValidateIf(o => !SEAPORT_NFT_EXECS.includes(o.exec))
   @IsString()
   assetId: string;
 
@@ -162,6 +168,16 @@ export class MarketplaceActionDto {
   @IsOptional()
   @Matches(/^\d{1,78}$/, { message: 'maxPriceWei must be an integer amount of wei' })
   maxPriceWei?: string;
+
+  @ApiProperty({ description: 'NFT_LIST: listing price in wei the buyer pays (fees included)', required: false })
+  @IsOptional()
+  @Matches(/^\d{1,78}$/, { message: 'priceWei must be an integer amount of wei' })
+  priceWei?: string;
+
+  @ApiProperty({ description: 'NFT_LIST: listing duration in seconds (1 hour to 180 days)', required: false })
+  @IsOptional()
+  @IsInt()
+  durationSec?: number;
 
   @ApiProperty({
     description: 'Action type: BUY, OFFER, CANCEL_OFFER, SELL, UNLIST, or UPDATE_LISTING',
@@ -253,7 +269,7 @@ export class MarketplaceActionDto {
     description: 'Market platform (not used by NFT_SELL_OFFER / NFT_BUY: those always go through Seaport)',
     default: 'WayUp',
   })
-  @ValidateIf(o => o.exec !== 'NFT_SELL_OFFER' && o.exec !== 'NFT_BUY')
+  @ValidateIf(o => !SEAPORT_NFT_EXECS.includes(o.exec))
   @IsString()
   market: string;
 

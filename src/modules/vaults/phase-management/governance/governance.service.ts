@@ -114,9 +114,17 @@ import { VoteType } from '@/types/vote.types';
 
 /** `address(0)` — native asset sentinel on EVM vaults. */
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
+const HELD_NFTS_ABI = parseAbi([
+  'function heldNftCount() view returns (uint256)',
+  'function heldErc1155Units() view returns (uint256)',
+]);
 const EMPTY_VAULT_TERMINATION_REASON =
   'The vault holds nothing to distribute, so there is nothing to terminate. ' +
   'Holders can open an expansion to bring new assets in, if the vault allows it.';
+const NFTS_HELD_TERMINATION_REASON =
+  'The vault still holds NFTs, and termination can only distribute ETH and tokens. ' +
+  'Sell every NFT first: create a Market Actions proposal to list it on OpenSea or accept an offer. ' +
+  'An NFT that is listed but not sold yet also counts as held.';
 
 /**
  * How long an unpaid index re-weight keeps the vault's single re-weight slot.
@@ -1071,6 +1079,7 @@ export class GovernanceService {
         // (`beginTermination` needs at least one asset), so refuse at creation.
         if (vault.chain_type === ChainType.robinhood && vault.contract_address) {
           const free = await this.evmFreeTerminationAssets(vault.contract_address);
+          if (free.holdsNfts) throw new BadRequestException(NFTS_HELD_TERMINATION_REASON);
           if (free.native === 0n && free.erc20Count === 0) {
             throw new BadRequestException(EMPTY_VAULT_TERMINATION_REASON);
           }
@@ -4260,9 +4269,13 @@ export class GovernanceService {
           totalUnrecoverableAda: lpValidation.totalUnrecoverableAda,
         },
         validation: {
-          canCreateProposal: lpValidation.canTerminate && !emptyVault,
+          canCreateProposal: lpValidation.canTerminate && !emptyVault && !free?.holdsNfts,
           warnings: lpValidation.warning ? [lpValidation.warning] : [],
-          blockingReason: emptyVault ? EMPTY_VAULT_TERMINATION_REASON : lpValidation.blockingReason,
+          blockingReason: free?.holdsNfts
+            ? NFTS_HELD_TERMINATION_REASON
+            : emptyVault
+              ? EMPTY_VAULT_TERMINATION_REASON
+              : lpValidation.blockingReason,
         },
         ...(evm ? { evm } : {}),
       };
@@ -4323,14 +4336,20 @@ export class GovernanceService {
     }
   }
 
-  private async evmFreeTerminationAssets(
-    vaultAddress: string
-  ): Promise<{ native: bigint; erc20Count: number; erc20: { token: `0x${string}`; amount: bigint }[] }> {
+  private async evmFreeTerminationAssets(vaultAddress: string): Promise<{
+    native: bigint;
+    erc20Count: number;
+    erc20: { token: `0x${string}`; amount: bigint }[];
+    /** The contract refuses to terminate while it holds any NFT (`NftsStillHeld`). */
+    holdsNfts: boolean;
+  }> {
     const client = this.evmContractReader.publicClient;
     const address = vaultAddress as `0x${string}`;
-    const [native, tokens] = await Promise.all([
+    const [native, tokens, nfts, erc1155Units] = await Promise.all([
       client.readContract({ address, abi: VAULT_ABI, functionName: 'availableNativeForOperations' }) as Promise<bigint>,
       client.readContract({ address, abi: VAULT_ABI, functionName: 'custodyTokens' }) as Promise<`0x${string}`[]>,
+      client.readContract({ address, abi: HELD_NFTS_ABI, functionName: 'heldNftCount' }) as Promise<bigint>,
+      client.readContract({ address, abi: HELD_NFTS_ABI, functionName: 'heldErc1155Units' }) as Promise<bigint>,
     ]);
     const free = await Promise.all(
       tokens.map(
@@ -4347,6 +4366,7 @@ export class GovernanceService {
       native,
       erc20Count: free.filter(f => f > 0n).length,
       erc20: tokens.map((token, i) => ({ token, amount: free[i] })),
+      holdsNfts: nfts > 0n || erc1155Units > 0n,
     };
   }
 

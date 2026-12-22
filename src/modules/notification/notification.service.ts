@@ -85,6 +85,7 @@ export class NotificationService {
       });
       return res;
     } catch (err) {
+      this.logger.warn(`Notification to ${body.address} failed: ${(err as Error)?.message ?? err}`);
       return err;
     }
   }

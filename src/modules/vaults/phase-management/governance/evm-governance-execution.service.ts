@@ -27,7 +27,14 @@ import { EvmExternalPosition, EvmPositionStatus } from '@/database/evm-external-
 import { Proposal } from '@/database/proposal.entity';
 import { ExpansionScheduleStatus, VaultExpansionSchedule } from '@/database/vault-expansion-schedule.entity';
 import { Vault } from '@/database/vault.entity';
-import { NFT_BUY, NFT_SELL_OFFER, NftMarketService, isNftMarketAction } from '@/modules/nft-market/nft-market.service';
+import {
+  NFT_BUY,
+  NFT_LIST,
+  NFT_SELL_OFFER,
+  NFT_UNLIST,
+  NftMarketService,
+  isNftMarketAction,
+} from '@/modules/nft-market/nft-market.service';
 import { IndexSwapRouteService } from '@/modules/vaults/index-vault/index-swap-route.service';
 import { IndexVaultService } from '@/modules/vaults/index-vault/index-vault.service';
 import { MarketplaceAction, ProposalStatus, ProposalType } from '@/types/proposal.types';
@@ -455,12 +462,12 @@ export class EvmGovernanceExecutionService implements OnModuleInit {
     // Every round of a running series reads the latest executed acquire expansion, so no other
     // one may execute while a series runs (it may have been created before the series started).
     if (
-      (await scheduleRepo.exist({
+      await scheduleRepo.exist({
         where: {
           vaultId: vault.id,
           status: In([ExpansionScheduleStatus.active, ExpansionScheduleStatus.paused]),
         },
-      }))
+      })
     ) {
       throw new ProposalConditionsChangedError(
         'A recurring expansion started on this vault after this proposal was created. Stop it first.'
@@ -632,6 +639,7 @@ export class EvmGovernanceExecutionService implements OnModuleInit {
             }
             const res = await this.positionService.sellNft(vault.id, exec.params);
             this.logger.log(`${tag}: sold via offer ${exec.offer.id} gross=${res.grossProceeds} tx=${res.txHash}`);
+            await this.nftMarketService.recordSaleProceeds(vault.id, BigInt(res.grossProceeds ?? 0));
           } else {
             const res = await this.positionService.closePosition(vault.id, exec.params);
             await this.positionsRepository.update(
@@ -643,8 +651,18 @@ export class EvmGovernanceExecutionService implements OnModuleInit {
               }
             );
             this.logger.log(`${tag}: sold bought NFT via offer ${exec.offer.id} tx=${res.txHash}`);
+            await this.nftMarketService.recordSaleProceeds(vault.id, BigInt(res.underlyingReturned ?? 0));
           }
           await this.nftMarketService.markOfferFilled(exec.offer.id);
+        } else if (action.exec === NFT_LIST) {
+          const listing = await this.nftMarketService.executeList(vault, proposal.id, index, action);
+          this.logger.log(
+            `${tag}: listed ${listing.nft_contract}#${listing.token_id} for ${listing.price_wei} wei ` +
+              `(OpenSea ${listing.opensea_posted ? 'posted' : 'not posted'}) tx=${listing.list_tx_hash}`
+          );
+        } else if (action.exec === NFT_UNLIST) {
+          await this.nftMarketService.executeUnlist(vault, action);
+          this.logger.log(`${tag}: unlisted ${action.nftContract}#${action.tokenId}`);
         } else if (action.exec === NFT_BUY) {
           const exec = await this.nftMarketService.buildBuyExecution(vault, proposal.id, index, action);
           const res = await this.positionService.openPosition(vault.id, exec.params);
@@ -659,6 +677,7 @@ export class EvmGovernanceExecutionService implements OnModuleInit {
           );
         }
       } catch (err) {
+        if (err instanceof ProposalConditionsChangedError) throw err;
         return this.fail(proposal, `${tag} failed — ${(err as Error).message}`);
       }
     }

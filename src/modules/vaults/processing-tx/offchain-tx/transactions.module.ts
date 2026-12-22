@@ -11,6 +11,7 @@ import { Transaction } from '@/database/transaction.entity';
 import { User } from '@/database/user.entity';
 import { Vault } from '@/database/vault.entity';
 import { GoogleCloudStorageModule } from '@/modules/google_cloud/google_bucket/bucket.module';
+import { OpenSeaModule } from '@/modules/opensea/opensea.module';
 import { TaptoolsModule } from '@/modules/taptools/taptools.module';
 
 @Module({
@@ -19,6 +20,7 @@ import { TaptoolsModule } from '@/modules/taptools/taptools.module';
     TaptoolsModule,
     GoogleCloudStorageModule,
     EventEmitterModule,
+    OpenSeaModule,
   ],
   providers: [TransactionsService],
   controllers: [TransactionsController],

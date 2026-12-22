@@ -19,6 +19,7 @@ import { Transaction } from '@/database/transaction.entity';
 import { User } from '@/database/user.entity';
 import { Vault } from '@/database/vault.entity';
 import { GoogleCloudStorageService } from '@/modules/google_cloud/google_bucket/bucket.service';
+import { OpenSeaPricingService } from '@/modules/opensea/opensea-pricing.service';
 import { TaptoolsService } from '@/modules/taptools/taptools.service';
 import {
   GetTransactionsDto,
@@ -47,7 +48,8 @@ export class TransactionsService {
     private readonly taptoolsService: TaptoolsService,
     private readonly configService: ConfigService,
     private readonly gcsService: GoogleCloudStorageService,
-    private readonly eventEmitter: EventEmitter2
+    private readonly eventEmitter: EventEmitter2,
+    private readonly openSea: OpenSeaPricingService
   ) {
     this.blockfrost = createBlockfrostApi(this.configService);
   }
@@ -302,8 +304,11 @@ export class TransactionsService {
           null;
 
         // Use prices from frontend if provided, otherwise will be fetched later
-        const floorPrice = assetItem.type === AssetType.NFT ? assetItem.priceAda : null;
-        const dexPrice = assetItem.type === AssetType.FT ? assetItem.priceAda : null;
+        // Prices are stored in the chain's native unit: ADA for Cardano, ETH for EVM (Robinhood).
+        const isEvmAsset = String(assetItem.policyId ?? '').startsWith('0x');
+        const nativePrice = isEvmAsset ? (assetItem.priceEth ?? null) : assetItem.priceAda;
+        const floorPrice = assetItem.type === AssetType.NFT ? nativePrice : null;
+        const dexPrice = assetItem.type === AssetType.FT ? nativePrice : null;
 
         // Get decimals for FT metadata storage
         const decimals =
@@ -341,6 +346,10 @@ export class TransactionsService {
     if (assetsToCreate.length > 0) {
       await Promise.allSettled(
         assetsToCreate.map(async asset => {
+          // EVM NFTs contributed without an image: take the one OpenSea shows.
+          if (!asset.image && asset.type === AssetType.NFT && asset.policy_id?.startsWith('0x') && asset.asset_id) {
+            asset.image = await this.openSea.getNftImageUrl(asset.policy_id, asset.asset_id);
+          }
           if (asset.image) {
             const fileKey = await this.gcsService.uploadAssetImage(asset.image);
 
