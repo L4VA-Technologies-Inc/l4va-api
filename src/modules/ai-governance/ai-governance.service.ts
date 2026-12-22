@@ -192,6 +192,14 @@ export class AiGovernanceService {
       now,
       macroInputs(mandate.rules)
     );
+    if (snapshot.assets) {
+      market.assets = await Promise.all(
+        snapshot.assets.map(async a => {
+          const { price, changePct } = await this.market.view(a.priceFeed, a.price, [24, 168], now);
+          return { key: a.key, price, changePct };
+        })
+      );
+    }
     const evaluation = evaluate(mandate, snapshot, market, {
       lastTriggerAtMs: await this.lastTriggers(kind, ref),
       nowMs: now,

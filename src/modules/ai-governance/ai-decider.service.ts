@@ -12,6 +12,27 @@ export interface AiAnswer {
 }
 
 /**
+ * Vault and market as the model sees them (pure). Times are given as "hours ago": models misread
+ * raw timestamps. A basket has no single price, so it gets one entry per asset instead.
+ */
+export function vaultFacts(s: VaultSnapshot, m: MarketView, nowMs: number): { vault: object; market: object } {
+  const { lastTradeAtMs, assetPrice, lotUsd, priceFeed, ...rest } = s;
+  const prices = (x: Pick<MarketView, 'price' | 'changePct'>): object => ({
+    price: x.price,
+    change_24h_pct: x.changePct(24),
+    change_7d_pct: x.changePct(168),
+  });
+  return {
+    vault: {
+      ...rest,
+      ...(s.assets ? {} : { assetPrice, lotUsd, priceFeed }),
+      hoursSinceLastTrade: lastTradeAtMs === null ? null : Math.round((nowMs - lastTradeAtMs) / 360_000) / 10,
+    },
+    market: s.assets ? { assets: Object.fromEntries((m.assets ?? []).map(a => [a.key, prices(a)])) } : prices(m),
+  };
+}
+
+/**
  * Asks the model for at most one action from the adapter's catalog. The model
  * never executes anything: the answer is validated by the adapter, then voted on.
  */
@@ -79,12 +100,7 @@ export class AiDeciderService {
               rules: p.mandate.rules,
               limits: p.mandate.limits,
             },
-            vault: p.snapshot,
-            market: {
-              price: p.market.price,
-              change_24h_pct: p.market.changePct(24),
-              change_7d_pct: p.market.changePct(168),
-            },
+            ...vaultFacts(p.snapshot, p.market, Date.now()),
             triggers: p.triggers,
             catalog: p.catalog,
           }),

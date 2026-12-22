@@ -143,6 +143,8 @@ export interface MarketView {
   changePct(windowHours: number): number | null;
   /** Percent change of another feed (macro signal) over the window; null = missing or stale. */
   feedChangePct?(feed: string, windowHours: number): number | null;
+  /** Basket vaults: price and changes per asset (price / changePct above mean nothing for a basket). */
+  assets?: { key: string; price: number; changePct(windowHours: number): number | null }[];
 }
 
 export interface Trigger {
