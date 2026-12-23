@@ -1,13 +1,30 @@
-import { BadRequestException, Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
+import { IsArray, IsIn, IsInt, IsNumber, IsObject, IsOptional, IsString } from 'class-validator';
+import type { Request } from 'express';
 
 import { AdoptionReport, AdoptionService } from './adoption/adoption.service';
 import { BASKETS, BASKET_TEMPLATE } from './basket/basket-templates';
 import type { InKindQuote } from './basket/basket.math';
+import type { CreateVaultInput } from './create/create-vault.input';
+import { DeployView, PilotVaultCreateService } from './create/pilot-vault-create.service';
 import { PilotAdminTxService } from './governance/pilot-admin-tx.service';
 import { PilotGovernanceService } from './governance/pilot-governance.service';
 import { PilotMonitorService, VaultHealth } from './monitor/pilot-monitor.service';
+import { PilotAccess, PilotAccessService, PilotAdmin, PilotAdminGuard } from './pilot-admin.guard';
 import { PilotEnabledGuard } from './pilot-enabled';
 import { MACRO_FEEDS, PYTH_FEED } from './pilot.constants';
 import { BackfillResult, PilotHistoryBackfill } from './pyth/pilot-history.backfill';
@@ -19,51 +36,79 @@ import { BuyQuote, RedeemQuote } from './vault/liquid-vault.math';
 import { BuiltTx, PilotTxStatus, PilotVaultService } from './vault/pilot-vault.service';
 import { RWA_ASSETS, VAULT_TEMPLATES } from './vault/vault-templates';
 
-import { AdminGuard } from '@/modules/auth/admin.guard';
+// The API's ValidationPipe drops body fields without a decorator: every field needs one.
 
 class SubmitBody {
   /** Unsigned tx CBOR returned by /vault/buy or /vault/redeem. */
+  @IsString()
   txCbor: string;
   /** Witness set from CIP-30 signTx(txCbor, true). */
+  @IsString()
   witness: string;
 }
 
 class TradeBody {
   /** User bech32 address (change address of the connected wallet). */
+  @IsString()
   address: string;
   /** Base units as a decimal string: USDCx (6 dec) for buy, VT for redeem. */
+  @IsString()
   amount: string;
 }
 
 class RegisterBody implements RegisterVaultInput {
+  @IsString()
   slug: string;
+  @IsString()
   name: string;
   /** Single-asset vaults: RWA_ASSETS id. */
+  @IsOptional()
+  @IsString()
   assetId?: string;
   /** Basket vaults: BASKETS id (deploy-basket-vault.ts prints the whole body). */
+  @IsOptional()
+  @IsString()
   basketId?: string;
+  @IsOptional()
+  @IsString()
   template?: RegisterVaultInput['template'];
+  @IsOptional()
+  @IsString()
   strategy?: RegisterVaultInput['strategy'];
+  @IsString()
   scriptHash: string;
+  @IsString()
   scriptAddress: string;
+  @IsString()
   refScript: string;
+  @IsOptional()
+  @IsInt()
   sort?: number;
+  @IsOptional()
+  @IsObject()
   manifest?: Record<string, unknown>;
 }
 
 class BackfillBody {
   /** Feed ids; default = macro signals + feeds of live vaults. */
+  @IsOptional()
+  @IsInt({ each: true })
   feeds?: number[];
   /** Days back, 1..120; default 35 (30-day rule window + margin). */
+  @IsOptional()
+  @IsInt()
   days?: number;
 }
 
 class StatusBody {
+  @IsIn(['active', 'hidden', 'retired'])
   status: PilotVaultStatus;
 }
 
 class WeightCapsBody {
   /** Basket vaults: one cap per asset, percent of NAV after a purchase (0..100), in basket order. */
+  @IsArray()
+  @IsNumber({}, { each: true })
   capsPct: number[];
 }
 
@@ -83,11 +128,54 @@ export class CatalystPilotController {
     private readonly gov: PilotGovernanceService,
     private readonly monitor: PilotMonitorService,
     private readonly history: PilotHistoryBackfill,
-    private readonly adminTx: PilotAdminTxService
+    private readonly adminTx: PilotAdminTxService,
+    private readonly access: PilotAccessService,
+    private readonly creator: PilotVaultCreateService
   ) {}
 
+  @Get('admin/me')
+  @ApiOperation({ summary: 'What the signed-in wallet may do on the vault admin page' })
+  me(@Req() req: Request): Promise<PilotAccess> {
+    return this.access.of(req);
+  }
+
+  @Get('admin/create/options')
+  @UseGuards(PilotAdminGuard)
+  @ApiOperation({ summary: 'Create form: assets with live prices, limits, and why creating is off here (admin)' })
+  createOptions(): Promise<Record<string, unknown>> {
+    return this.creator.options();
+  }
+
+  @Get('admin/create')
+  @UseGuards(PilotAdminGuard)
+  @ApiOperation({ summary: 'Latest vaults created from the form, with their progress (admin)' })
+  creates(): Promise<DeployView[]> {
+    return this.creator.list();
+  }
+
+  @Post('admin/create')
+  @UseGuards(PilotAdminGuard)
+  @ApiOperation({ summary: 'Create a vault: deploy, first funding and registration, in the background (preprod)' })
+  create(@Body() body: CreateVaultInput, @PilotAdmin() who: string): Promise<DeployView> {
+    return this.creator.create(body, who);
+  }
+
+  @Get('admin/create/:id')
+  @UseGuards(PilotAdminGuard)
+  @ApiOperation({ summary: 'Progress of one vault being created (admin)' })
+  createStatus(@Param('id', ParseUUIDPipe) id: string): Promise<DeployView> {
+    return this.creator.get(id);
+  }
+
+  @Post('admin/create/:id/continue')
+  @UseGuards(PilotAdminGuard)
+  @ApiOperation({ summary: 'Go on with a vault that stopped half way (admin)' })
+  continueCreate(@Param('id', ParseUUIDPipe) id: string): Promise<DeployView> {
+    return this.creator.resume(id);
+  }
+
   @Get('adoption')
-  @UseGuards(AdminGuard)
+  @UseGuards(PilotAdminGuard)
   @ApiOperation({ summary: 'Catalyst adoption counter: counted fees per integration and epoch (all vaults)' })
   getAdoption(): Promise<AdoptionReport> {
     return this.adoption.report();
@@ -134,14 +222,14 @@ export class CatalystPilotController {
   }
 
   @Get('admin/health')
-  @UseGuards(AdminGuard)
+  @UseGuards(PilotAdminGuard)
   @ApiOperation({ summary: 'Monitor results per vault (also alerted to Slack); ?refresh=1 runs a check now' })
   async health(@Query('refresh') refresh?: string): Promise<VaultHealth[]> {
     return refresh === '1' ? this.monitor.check() : this.monitor.health();
   }
 
   @Post('admin/backfill')
-  @UseGuards(AdminGuard)
+  @UseGuards(PilotAdminGuard)
   @ApiOperation({
     summary:
       'Fill stored price history from Pyth Pro (hourly closes); default: macro signals + live vault feeds, 35 days',
@@ -153,14 +241,14 @@ export class CatalystPilotController {
   }
 
   @Get('admin/vaults')
-  @UseGuards(AdminGuard)
+  @UseGuards(PilotAdminGuard)
   @ApiOperation({ summary: 'Every registered vault, any status (admin)' })
   async allVaults(): Promise<Record<string, unknown>[]> {
     return (await this.registry.list(true)).map(publicRef);
   }
 
   @Post('admin/vaults')
-  @UseGuards(AdminGuard)
+  @UseGuards(PilotAdminGuard)
   @ApiOperation({ summary: 'Register a deployed vault; its datum is checked against the asset registry (admin)' })
   async register(@Body() body: RegisterBody): Promise<Record<string, unknown>> {
     const v = await this.registry.register(body);
@@ -170,14 +258,14 @@ export class CatalystPilotController {
   }
 
   @Patch('admin/vaults/:vault/status')
-  @UseGuards(AdminGuard)
+  @UseGuards(PilotAdminGuard)
   @ApiOperation({ summary: 'active (listed) / hidden (by link) / retired (read only) (admin)' })
   async setStatus(@Param('vault') key: string, @Body() body: StatusBody): Promise<Record<string, unknown>> {
     return publicRef(await this.registry.setStatus(key, body.status));
   }
 
   @Post('admin/vaults/:vault/weight-caps')
-  @UseGuards(AdminGuard)
+  @UseGuards(PilotAdminGuard)
   @ApiOperation({ summary: 'Basket vaults: set the on-chain weight caps (admin config, any 0..100%) (admin)' })
   async setWeightCaps(
     @Param('vault') key: string,

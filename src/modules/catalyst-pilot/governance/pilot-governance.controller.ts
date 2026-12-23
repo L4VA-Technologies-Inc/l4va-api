@@ -1,7 +1,9 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
+import { IsBoolean, IsObject, IsString } from 'class-validator';
 
+import { PilotAdminGuard } from '../pilot-admin.guard';
 import { PilotEnabledGuard } from '../pilot-enabled';
 import { PilotVaultRegistryService } from '../registry/pilot-vault-registry.service';
 
@@ -19,15 +21,19 @@ import {
 import { MandateView, RegimeRule, RegimeStatus } from '@/modules/ai-governance/ai-governance.types';
 import { MarketDataService, PricePoint } from '@/modules/ai-governance/market-data.service';
 import { regimeStatus } from '@/modules/ai-governance/trigger-engine';
-import { AdminGuard } from '@/modules/auth/admin.guard';
 import { AuthGuard } from '@/modules/auth/auth.guard';
 
+// The API's ValidationPipe drops body fields without a decorator: every field needs one.
+
 class VoteBody {
+  @IsBoolean()
   support: boolean;
 }
 
 class AdminProposalBody {
+  @IsObject()
   action: PilotAction;
+  @IsString()
   rationale: string;
 }
 
@@ -67,7 +73,7 @@ export class PilotGovernanceController {
   }
 
   @Put('mandate')
-  @UseGuards(AdminGuard)
+  @UseGuards(PilotAdminGuard)
   @ApiOperation({
     summary:
       'Propose a new mandate (admin). With outside holders it goes to a holder vote and applies only if it passes; before that it applies directly',
@@ -106,14 +112,14 @@ export class PilotGovernanceController {
   }
 
   @Post('proposals/ai')
-  @UseGuards(AdminGuard)
+  @UseGuards(PilotAdminGuard)
   @ApiOperation({ summary: 'Run the AI against the mandate now; opens a proposal if it suggests an action' })
   async aiPropose(@Param('vault') key: string): Promise<RunResult> {
     return this.gov.aiPropose(await this.registry.get(key));
   }
 
   @Post('proposals')
-  @UseGuards(AdminGuard)
+  @UseGuards(PilotAdminGuard)
   @ApiOperation({ summary: 'Open a proposal manually (admin)' })
   async adminPropose(@Param('vault') key: string, @Body() body: AdminProposalBody): Promise<PilotProposal> {
     return this.gov.adminPropose(await this.registry.get(key), body.action, body.rationale);

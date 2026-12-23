@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 
 import { basketDeployment } from '../basket/basket-scripts';
-import { BASKETS, BASKET_TEMPLATE, BasketPreset, basketAssetPresets } from '../basket/basket-templates';
+import { BASKET_TEMPLATE, BasketPreset, basketAssetPresets, vaultBasket } from '../basket/basket-templates';
 import { BasketVaultService } from '../basket/basket-vault.service';
 import type { BasketState } from '../basket/basket.codec';
 import { PilotConfigService } from '../pilot-config.service';
@@ -72,8 +72,13 @@ const BASKET_SCRIPT_KEYS = ['mint', 'treasury', 'trade', 'rebalance', 'admin'] a
 /** Basket vault definition: curated basket, its strategy, and every script hash + reference UTxO. */
 function basketRegistrationProblem(input: RegisterVaultInput): string | null {
   if (input.template && input.template !== BASKET_TEMPLATE) return `baskets use template ${BASKET_TEMPLATE}`;
-  const b = input.basketId ? BASKETS[input.basketId] : undefined;
-  if (!b) return `unknown basket ${input.basketId}`;
+  if (!input.basketId) return 'basketId is required';
+  let b: BasketPreset;
+  try {
+    b = vaultBasket(input.basketId, input.manifest);
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
   const strategy = input.strategy ?? b.strategies[0];
   if (!(b.strategies as string[]).includes(strategy)) return `strategy ${strategy} is not allowed for ${b.id}`;
   const m = (input.manifest ?? {}) as {
@@ -247,6 +252,15 @@ export class PilotVaultRegistryService {
     return toRef(row);
   }
 
+  exists(slug: string): Promise<boolean> {
+    return this.vaults.exist({ where: { slug } });
+  }
+
+  async findByScriptHash(scriptHash: string): Promise<PilotVaultRef | null> {
+    const row = await this.vaults.findOne({ where: { script_hash: scriptHash } });
+    return row ? toRef(row) : null;
+  }
+
   /** Every script hash / address ever registered: Catalyst footprint (declared once, never removed). */
   async footprint(): Promise<{ scriptHashes: string[]; addresses: string[] }> {
     const rows = await this.vaults.find();
@@ -288,7 +302,7 @@ export class PilotVaultRegistryService {
   }
 
   private async registerBasket(input: RegisterVaultInput, scriptHash: string): Promise<PilotVaultRef> {
-    const b = BASKETS[input.basketId!];
+    const b = vaultBasket(input.basketId!, input.manifest);
     const m = input.manifest as { scripts: Record<string, string> };
     const notOurs = basketScriptsProblem(input, this.cfg.network);
     if (notOurs) throw new BadRequestException(notOurs);

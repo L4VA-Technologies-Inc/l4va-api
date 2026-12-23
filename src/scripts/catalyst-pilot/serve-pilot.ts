@@ -9,7 +9,7 @@
  * Pilot crons do run (governance finalize, AI schedule for mandates with AI on, price
  * sampler, monitor): they only touch registered pilot vaults.
  */
-import { Module, VersioningType } from '@nestjs/common';
+import { Module, ValidationPipe, VersioningType } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
@@ -66,6 +66,8 @@ class PilotServerModule {}
 async function main(): Promise<void> {
   const app = await NestFactory.create(PilotServerModule, { logger: ['error', 'warn', 'log'] });
   app.enableCors();
+  // Same as main.ts: it drops body fields without a decorator, so a missing one shows up here too.
+  app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
   app.setGlobalPrefix('api');
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
   // The client's closed-launch gate fails closed without this endpoint (it lives in another module).

@@ -2,7 +2,7 @@ import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, IsNull, Repository } from 'typeorm';
 
-import { BASKET_TEMPLATE, basketPreset } from '../basket/basket-templates';
+import { BASKET_TEMPLATE, vaultBasket } from '../basket/basket-templates';
 import { pilotEnabled } from '../pilot-enabled';
 import { PilotVaultService } from '../vault/pilot-vault.service';
 import { rwaAsset } from '../vault/vault-templates';
@@ -27,7 +27,7 @@ export const vtTicker = (hex: string): string => Buffer.from(hex, 'hex').toStrin
  */
 export function aiVaultFields(row: PilotVault, vtNameHex: string): Partial<Vault> {
   const isBasket = row.template === BASKET_TEMPLATE;
-  const label = isBasket ? basketPreset(row.asset_id).label : rwaAsset(row.asset_id).label;
+  const label = isBasket ? vaultBasket(row.asset_id, row.manifest).label : rwaAsset(row.asset_id).label;
   return {
     name: row.name,
     description: isBasket

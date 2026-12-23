@@ -1,4 +1,4 @@
-import { BASKET_TEMPLATE, BasketPreset, basketAssetPresets, basketPreset } from '../basket/basket-templates';
+import { BASKET_TEMPLATE, BasketPreset, basketAssetPresets, vaultBasket } from '../basket/basket-templates';
 import { RwaAssetPreset, VAULT_TEMPLATES, VaultStrategyId, rwaAsset } from '../vault/vault-templates';
 
 import { PilotVault, PilotVaultStatus } from './pilot-vault.entity';
@@ -52,7 +52,7 @@ export function toRef(row: PilotVault): PilotVaultRef {
     vaultId: row.vault_id ?? null,
   };
   if (row.template === BASKET_TEMPLATE) {
-    const basket = basketPreset(row.asset_id);
+    const basket = vaultBasket(row.asset_id, row.manifest);
     const assets = basketAssetPresets(basket);
     const m = (row.manifest ?? {}) as {
       scripts?: Record<BasketScriptKey, string>;

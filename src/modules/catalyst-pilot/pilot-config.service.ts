@@ -64,6 +64,16 @@ export class PilotConfigService {
     return this.list('CATALYST_OWN_STAKE_KEYS');
   }
 
+  /** Stake addresses that may open the vault admin page (read only). */
+  get adminWallets(): string[] {
+    return this.list('CATALYST_ADMIN_WALLETS');
+  }
+
+  /** Stake addresses that may also create and change vaults. */
+  get creatorWallets(): string[] {
+    return this.list('CATALYST_CREATOR_WALLETS');
+  }
+
   /** First floored epoch of the measurement window (epoch after the entry epoch). */
   get windowStartEpoch(): number | undefined {
     const v = Number(this.config.get<string>('CATALYST_WINDOW_START_EPOCH'));
