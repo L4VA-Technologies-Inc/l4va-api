@@ -6,13 +6,14 @@ import type { PilotVaultRef } from '../registry/pilot-vault.ref';
 import {
   PD,
   RebalanceRules,
+  bytes,
   decodePythWithdrawScript,
   encodePythRedeemer,
   fromCborHex,
   plutusAddressToBech32,
   toCborHex,
 } from '../vault/liquid-vault.codec';
-import { BuyQuote, Frac, RedeemQuote, priceBand, pythPrice, quoteBuy, quoteRedeem } from '../vault/liquid-vault.math';
+import { BuyQuote, Frac, RedeemQuote, priceBand, pythPrice } from '../vault/liquid-vault.math';
 
 import {
   BasketState,
@@ -25,7 +26,17 @@ import {
   encodeTreasuryAction,
   isAdaAsset,
 } from './basket.codec';
-import { BasketRebalanceQuote, assetUsd, basketNav, quoteBasketRebalance } from './basket.math';
+import {
+  BasketRebalanceQuote,
+  InKindQuote,
+  assetUsd,
+  basketNav,
+  pegProblem,
+  quoteBasketBuy,
+  quoteBasketRebalance,
+  quoteBasketRedeem,
+  quoteInKind,
+} from './basket.math';
 
 // Evolution is ESM-only; the attribute lets this CommonJS file import its types.
 // prettier-ignore
@@ -38,10 +49,14 @@ const VALIDITY_BACK_MS = 120_000n;
 const VALIDITY_FORWARD_MS = 60_000n;
 const SAFETY_MS = 5_000n;
 const FEE_OUTPUT_LOVELACE = 1_500_000n;
+/** An in-kind redeem reads no price, so the user gets time to sign. */
+const IN_KIND_VALIDITY_MS = 900_000n;
 
 /** State fields every vault kind has: what governance, holders and the monitor need. */
 export interface VaultCore {
   admin: string;
+  /** Hardened basket vaults: the second key every rebalance and admin change needs. */
+  approver?: string;
   vtName: string;
   vtSupply: bigint;
   pausedUntil: bigint;
@@ -54,6 +69,7 @@ export interface VaultCore {
 
 export const coreOfBasket = (s: BasketState): VaultCore => ({
   admin: s.admin,
+  approver: s.approver,
   vtName: s.config.vtName,
   vtSupply: s.vtSupply,
   pausedUntil: s.pausedUntil,
@@ -93,15 +109,21 @@ export interface BasketView {
   priceTimestampMs: number;
 }
 
-interface Snapshot {
+/** What the treasury holds: chain data only, no price. */
+interface Holdings {
   ev: Evolution;
   treasury: UTxO;
   state: BasketState;
   held: bigint[];
   usdcxHeld: bigint;
+}
+
+interface Snapshot extends Holdings {
   mids: Frac[];
   highs: Frac[];
   lows: Frac[];
+  /** USDC/USD band (hardened vaults only). */
+  usdc?: { low: Frac; high: Frac };
   sessions: (string | undefined)[];
   bandError?: string;
   marketOpen: boolean;
@@ -137,9 +159,13 @@ export class BasketVaultService {
   ) {}
 
   async readState(v: Pick<PilotVaultRef, 'scriptHash'>): Promise<BasketState> {
-    const ev = await this.ev();
-    const treasury = await this.readClient(ev).getUtxoByUnit(v.scriptHash + STATE_NAME_HEX);
-    return decodeBasketState(this.inlineDatum(ev, treasury));
+    return (await this.readTreasury(v)).state;
+  }
+
+  /** Datum and address of the UTxO that holds the state NFT. */
+  async readTreasury(v: Pick<PilotVaultRef, 'scriptHash'>): Promise<{ state: BasketState; address: string }> {
+    const { ev, treasury, state } = await this.holdings(v);
+    return { state, address: ev.Address.toBech32(treasury.address) };
   }
 
   async readCore(v: Pick<PilotVaultRef, 'scriptHash'>): Promise<VaultCore> {
@@ -186,8 +212,9 @@ export class BasketVaultService {
   ): Promise<{ txCbor: string; quote: BuyQuote; priceTimestampMs: number; validToMs: number }> {
     if (depositUnits <= 0n) throw new BadRequestException('deposit must be positive');
     const s = await this.tradableSnapshot(v);
+    this.assertPeg(s, true);
     const navHigh = basketNav(s.state.config.assets, s.held, s.highs, s.usdcxHeld);
-    const quote = asBadRequest(() => quoteBuy(depositUnits, navHigh, s.state.vtSupply, s.state.feeBps));
+    const quote = asBadRequest(() => quoteBasketBuy(depositUnits, navHigh, s.state.vtSupply, s.state.feeBps));
     if (quote.vtOut <= 0n) throw new BadRequestException('deposit too small for 1 VT unit');
     const next: BasketState = { ...s.state, vtSupply: s.state.vtSupply + quote.vtOut };
     const { txCbor, validToMs } = await this.buildTrade(v, s, userAddress, {
@@ -207,8 +234,9 @@ export class BasketVaultService {
   ): Promise<{ txCbor: string; quote: RedeemQuote; priceTimestampMs: number; validToMs: number }> {
     if (vtIn <= 0n) throw new BadRequestException('amount must be positive');
     const s = await this.tradableSnapshot(v);
+    this.assertPeg(s, false);
     const navLow = basketNav(s.state.config.assets, s.held, s.lows, s.usdcxHeld);
-    const quote = asBadRequest(() => quoteRedeem(vtIn, navLow, s.state.vtSupply, s.state.feeBps, s.usdcxHeld));
+    const quote = asBadRequest(() => quoteBasketRedeem(vtIn, navLow, s.state.vtSupply, s.state.feeBps, s.usdcxHeld));
     const next: BasketState = { ...s.state, vtSupply: s.state.vtSupply - vtIn };
     const { txCbor, validToMs } = await this.buildTrade(v, s, userAddress, {
       action: 'Redeem',
@@ -218,6 +246,70 @@ export class BasketVaultService {
       fee: quote.fee,
     });
     return { txCbor, quote, priceTimestampMs: Number(s.priceTsMs), validToMs };
+  }
+
+  /**
+   * Unsigned in-kind redeem: the user burns VT and receives a share of every asset. The way out
+   * when Pyth, the gold market or our keys are not available: reads no price and works while paused.
+   */
+  async buildRedeemInKind(
+    v: PilotVaultRef,
+    userAddress: string,
+    vtIn: bigint
+  ): Promise<{ txCbor: string; quote: InKindQuote; validToMs: number }> {
+    if (vtIn <= 0n) throw new BadRequestException('amount must be positive');
+    const s = await this.holdings(v);
+    const { ev, state } = s;
+    if (state.approver === undefined) throw new BadRequestException('this vault has no in-kind redeem');
+    const quote = asBadRequest(() => quoteInKind(state, vtIn, s.held, s.usdcxHeld));
+
+    const taken: Record<string, bigint> = {};
+    const take = (unit: string, units: bigint): void => {
+      if (units > 0n) taken[unit] = -units;
+    };
+    take(state.config.usdcxPolicy + state.config.usdcxName, quote.usdcx);
+    state.config.assets.forEach((a, i) => {
+      if (!isAdaAsset(a)) take(assetUnit(a), quote.units[i]);
+    });
+    let treasuryAssets = Object.keys(taken).length
+      ? ev.Assets.merge(s.treasury.assets, ev.Assets.fromRecord(taken))
+      : s.treasury.assets;
+    const ada = state.config.assets.findIndex(isAdaAsset);
+    if (ada >= 0) treasuryAssets = ev.Assets.addLovelace(treasuryAssets, -quote.units[ada]);
+
+    const data = this.data(ev);
+    const next: BasketState = { ...state, vtSupply: state.vtSupply - vtIn };
+    const refs = await this.refUtxos(ev, v, ['mint', 'treasury', 'trade']);
+    const tag = this.cfg.messageTag;
+    const nowS = BigInt(Math.floor(Date.now() / 1000)) * 1000n;
+    const to = nowS + IN_KIND_VALIDITY_MS;
+    const built = await this.readClient(ev)
+      .withAddress(userAddress)
+      .newTx()
+      .collectFrom({ inputs: [s.treasury], redeemer: data(encodeTreasuryAction('UseTrade')) })
+      .mintAssets({
+        assets: ev.Assets.fromRecord({ [v.scriptHash + state.config.vtName]: -vtIn }),
+        redeemer: data(encodeBasketMintAction({ type: 'Trade' })),
+      })
+      .payToAddress({
+        address: s.treasury.address,
+        assets: treasuryAssets as never,
+        datum: new ev.InlineDatum.InlineDatum({ data: data(encodeBasketState(next)) }),
+      })
+      .readFrom({ referenceInputs: refs })
+      .withdraw({
+        stakeCredential: ev.ScriptHash.fromHex(this.scripts(v).trade),
+        amount: 0n,
+        redeemer: data(encodeTradeAction('RedeemInKind')),
+      })
+      .setValidity({ from: (nowS - VALIDITY_BACK_MS) as never, to: to as never })
+      .attachMetadata({
+        label: BigInt(tag.label) as never,
+        metadata: new Map([['msg', this.cfg.tagMessage()]]) as never,
+      })
+      .build();
+    const unsigned = await built.toTransaction();
+    return { txCbor: ev.Transaction.toCBORHex(unsigned), quote, validToMs: Number(to) };
   }
 
   /** Checks a rebalance against the contract limits at the current mid prices, without building a tx. */
@@ -235,13 +327,14 @@ export class BasketVaultService {
         `next rebalance allowed after ${new Date(Number(s.state.lastRebalanceMs + r.minGapMs)).toISOString()}`
       );
     }
+    this.assertPeg(s, side === 'sell');
     return this.quote(s, index, side, units, spreadBps);
   }
 
   /**
    * Unsigned rebalance tx: the treasury swaps `units` of asset `index` for USDCx with the
    * counterparty at the Pyth mid price (+/- spread). The counterparty wallet funds the fee;
-   * the admin and the counterparty both sign afterwards.
+   * the admin, the approver (hardened vaults) and the counterparty sign afterwards.
    */
   async buildRebalance(
     v: PilotVaultRef,
@@ -249,6 +342,7 @@ export class BasketVaultService {
   ): Promise<{ txCbor: string; quote: BasketRebalanceQuote; priceTimestampMs: number; validToMs: number }> {
     const s = await this.tradableSnapshot(v);
     const { ev, state } = s;
+    this.assertPeg(s, p.side === 'sell');
     const quote = this.quote(s, p.index, p.side, p.units, p.spreadBps);
     const rules = state.rebalance;
 
@@ -283,7 +377,7 @@ export class BasketVaultService {
     if (admin._tag !== 'KeyHash') throw new Error('admin address must be a key address');
     const tag = this.cfg.messageTag;
 
-    const built = await this.readClient(ev)
+    let tx = this.readClient(ev)
       .withAddress(p.counterpartyAddress)
       .newTx()
       .collectFrom({ inputs: [s.treasury], redeemer: data(encodeTreasuryAction('UseRebalance')) })
@@ -308,8 +402,9 @@ export class BasketVaultService {
       .attachMetadata({
         label: BigInt(tag.label) as never,
         metadata: new Map([['msg', this.cfg.tagMessage(`rebalance ${p.side} #${p.index}`)]]) as never,
-      })
-      .build();
+      });
+    if (state.approver) tx = tx.addSigner({ keyHash: ev.KeyHash.fromHex(state.approver) as never });
+    const built = await tx.build();
     const unsigned = await built.toTransaction();
     return {
       txCbor: ev.Transaction.toCBORHex(unsigned),
@@ -320,6 +415,12 @@ export class BasketVaultService {
   }
 
   // -------------------------------------------------------------------------
+
+  /** USDCx must be worth about $1 before the vault takes or pays it (hardened vaults). */
+  private assertPeg(s: Snapshot, vaultReceives: boolean): void {
+    const problem = s.usdc && pegProblem(s.usdc, vaultReceives);
+    if (problem) throw new ServiceUnavailableException(problem);
+  }
 
   private quote(
     s: Snapshot,
@@ -400,6 +501,8 @@ export class BasketVaultService {
       tx = tx.payToAddress({
         address: ev.Address.fromBech32(plutusAddressToBech32(state.feeAddress, this.cfg.network === 'mainnet')),
         assets: ev.Assets.fromRecord({ lovelace: FEE_OUTPUT_LOVELACE, [c.usdcxPolicy + c.usdcxName]: p.fee }),
+        // The contract counts only fee outputs tagged with this vault's policy id.
+        datum: new ev.InlineDatum.InlineDatum({ data: data(bytes(v.scriptHash)) }),
       });
     }
     const built = await tx.build();
@@ -422,18 +525,36 @@ export class BasketVaultService {
     return s;
   }
 
+  private async holdings(v: Pick<PilotVaultRef, 'scriptHash'>): Promise<Holdings> {
+    const ev = await this.ev();
+    const treasury = await this.readClient(ev).getUtxoByUnit(v.scriptHash + STATE_NAME_HEX);
+    const state = decodeBasketState(this.inlineDatum(ev, treasury));
+    const amount = (unit: string): bigint =>
+      ev.Assets.getUnits(treasury.assets).includes(unit) ? ev.Assets.getByUnit(treasury.assets, unit) : 0n;
+    return {
+      ev,
+      treasury,
+      state,
+      held: state.config.assets.map(a =>
+        isAdaAsset(a) ? ev.Assets.lovelaceOf(treasury.assets) : amount(assetUnit(a))
+      ),
+      usdcxHeld: amount(state.config.usdcxPolicy + state.config.usdcxName),
+    };
+  }
+
   private async snapshot(v: PilotVaultRef): Promise<Snapshot> {
     const ev = await this.ev();
-    const client = this.readClient(ev);
-    const [treasury, pythState] = await Promise.all([
-      client.getUtxoByUnit(v.scriptHash + STATE_NAME_HEX),
-      client.getUtxoByUnit(this.cfg.assets.pythStatePolicy + PYTH_STATE_NAME_HEX),
+    const [holdings, pythState] = await Promise.all([
+      this.holdings(v),
+      this.readClient(ev).getUtxoByUnit(this.cfg.assets.pythStatePolicy + PYTH_STATE_NAME_HEX),
     ]);
-    const state = decodeBasketState(this.inlineDatum(ev, treasury));
+    const { state } = holdings;
     const pythWithdrawHash = decodePythWithdrawScript(this.inlineDatum(ev, pythState));
-    const assets = state.config.assets;
+    const { assets, usdcxFeed } = state.config;
 
-    const feedIds = [...new Set(assets.map(a => Number(a.feed)))];
+    const feedIds = [...new Set([...assets.map(a => a.feed), ...(usdcxFeed === undefined ? [] : [usdcxFeed])])].map(
+      Number
+    );
     const latest = await this.pyth.getLatest(feedIds);
     const mids: Frac[] = [];
     const highs: Frac[] = [];
@@ -441,47 +562,39 @@ export class BasketVaultService {
     const sessions: (string | undefined)[] = [];
     let bandError: string | undefined;
     let marketOpen = true;
-    for (const a of assets) {
-      const f = latest.feeds.find(x => x.priceFeedId === Number(a.feed));
+    const bandOf = (feed: bigint): { mid: Frac; high: Frac; low: Frac; marketSession?: string } => {
+      const f = latest.feeds.find(x => x.priceFeedId === Number(feed));
       if (!f?.price || f.exponent === undefined) {
-        throw new ServiceUnavailableException(`No price from Pyth for feed ${a.feed}`);
+        throw new ServiceUnavailableException(`No price from Pyth for feed ${feed}`);
       }
       const raw = BigInt(f.price);
       const mid = pythPrice(raw, f.exponent);
       let band = { mid, high: mid, low: mid };
       try {
-        if (f.confidence === undefined) throw new Error('Pyth update has no confidence');
+        // Zero means "not known" on chain: the hardened contract rejects it.
+        if (!f.confidence) throw new Error('Pyth update has no confidence');
         band = priceBand(raw, BigInt(f.confidence), f.exponent);
       } catch (err) {
         bandError ??= err instanceof Error ? err.message : String(err);
       }
-      const session = f.marketSession?.toLowerCase();
+      return { ...band, marketSession: f.marketSession };
+    };
+    for (const a of assets) {
+      const band = bandOf(a.feed);
+      const session = band.marketSession?.toLowerCase();
       if (a.rejectClosedMarket && (!session || session === 'closed')) marketOpen = false;
       mids.push(band.mid);
       highs.push(band.high);
       lows.push(band.low);
-      sessions.push(f.marketSession);
+      sessions.push(band.marketSession);
     }
-    const held = assets.map(a =>
-      isAdaAsset(a)
-        ? ev.Assets.lovelaceOf(treasury.assets)
-        : ev.Assets.getUnits(treasury.assets).includes(assetUnit(a))
-          ? ev.Assets.getByUnit(treasury.assets, assetUnit(a))
-          : 0n
-    );
-    const usdcxUnit = state.config.usdcxPolicy + state.config.usdcxName;
-    const usdcxHeld = ev.Assets.getUnits(treasury.assets).includes(usdcxUnit)
-      ? ev.Assets.getByUnit(treasury.assets, usdcxUnit)
-      : 0n;
+    const usdc = usdcxFeed === undefined ? undefined : bandOf(usdcxFeed);
     return {
-      ev,
-      treasury,
-      state,
-      held,
-      usdcxHeld,
+      ...holdings,
       mids,
       highs,
       lows,
+      usdc,
       sessions,
       bandError,
       marketOpen,

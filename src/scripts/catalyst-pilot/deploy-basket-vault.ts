@@ -1,7 +1,8 @@
 /**
  * Deploys a Catalyst pilot basket vault (template V6, vault-contract/pilot/validators/basket_vault.ak).
  *
- *   NETWORK=Preprod ADMIN_ADDRESS=... BLOCKFROST_PROJECT_ID=... PYTH_PRO_ACCESS_TOKEN=... [ADMIN_S_KEY=...] \
+ *   NETWORK=Preprod ADMIN_ADDRESS=... APPROVER_ADDRESS=... BLOCKFROST_PROJECT_ID=... PYTH_PRO_ACCESS_TOKEN=... \
+ *   [ADMIN_S_KEY=...] [APPROVER_S_KEY=...] MANIFEST_NAME=... \
  *   BASKET=gold-ada npx ts-node -r tsconfig-paths/register src/scripts/catalyst-pilot/deploy-basket-vault.ts
  *
  * Steps (each is skipped when the manifest already records it):
@@ -15,6 +16,10 @@
  *      INITIAL_VT defaults to the treasury's NAV at the live Pyth prices x 1e6 (1 VT ~ 1 USD).
  *   6. Preprod: fund the rebalance test counterparty (COUNTERPARTY_ADDRESS) with mock tokens, USDCx, ADA.
  *
+ * Keys: APPROVER_ADDRESS is the second key (co-signs every rebalance and admin change, can pause alone).
+ * It must differ from the admin and signs Init, so a wrong address is caught here. On mainnet FEE_ADDRESS
+ * and INITIAL_VT_TO are required and must not belong to the admin or the approver.
+ *
  * Starting treasury: <ASSET>_UNITS per asset id (e.g. GOLD_UNITS=10, ADA_UNITS=500 in whole ADA) and
  * USDCX_UNITS (whole USDCx, default 1000). Preprod mock token names: MOCK_<ASSET>_NAME (default
  * Pilot<Asset>, e.g. PilotGold, the mock used by the single-asset gold vault).
@@ -22,7 +27,8 @@
  * the admin can change them after deploy.
  * Optional: FEE_BPS (100), VT_NAME ("TBSKT"), MAX_PRICE_AGE_MS (55000), FEE_ADDRESS, INITIAL_VT_TO,
  * RB_MAX_TRADE_BPS (2500), RB_MAX_SLIPPAGE_BPS (100), RB_MIN_GAP_HOURS (24), RB_MIN_RESERVE_BPS (1000),
- * MANIFEST_NAME (default basket-<basket>-<network>), PILOT_BLUEPRINT (../vault-contract/pilot/plutus.json).
+ * MANIFEST_NAME (default basket-<basket>-<network>; use a new name for a new contract version),
+ * PILOT_BLUEPRINT (../vault-contract/pilot/plutus.json, must match basket-blueprint.json).
  */
 import * as fs from 'fs';
 import * as path from 'path';
@@ -30,22 +36,17 @@ import * as path from 'path';
 import {
   Blockfrost,
   Lucid,
-  applyDoubleCborEncoding,
-  applySingleCborEncoding,
-  fromHex,
   fromText,
   getAddressDetails,
   mintingPolicyToId,
   scriptFromNative,
-  toHex,
-  validatorToAddress,
   validatorToRewardAddress,
   type LucidEvolution,
-  type Script,
   type UTxO,
 } from '@lucid-evolution/lucid';
-import { apply_params_to_script } from '@lucid-evolution/uplc';
 
+import * as committedCode from '../../modules/catalyst-pilot/basket/basket-blueprint.json';
+import { basketDeployment } from '../../modules/catalyst-pilot/basket/basket-scripts';
 import {
   BASKET_MIN_LOVELACE,
   BASKET_SCRIPTS,
@@ -62,8 +63,8 @@ import {
   encodeBasketMintAction,
   encodeBasketState,
 } from '../../modules/catalyst-pilot/basket/basket.codec';
-import { PILOT_NETWORKS, PYTH_PRO_REST_URL } from '../../modules/catalyst-pilot/pilot.constants';
-import { PD, toCborHex } from '../../modules/catalyst-pilot/vault/liquid-vault.codec';
+import { PILOT_NETWORKS, PYTH_FEED, PYTH_PRO_REST_URL } from '../../modules/catalyst-pilot/pilot.constants';
+import { toCborHex } from '../../modules/catalyst-pilot/vault/liquid-vault.codec';
 import { blockfrostUrl, parseNetwork, promptSecret, requireEnv, type CardanoNetwork } from '../cardano/l4va-policy';
 
 const STATE_NAME = fromText('state');
@@ -109,23 +110,20 @@ function save(m: Manifest): void {
 async function waitFor(lucid: LucidEvolution, txHash: string): Promise<void> {
   process.stdout.write(`  waiting for ${txHash} `);
   await lucid.awaitTx(txHash, 5_000);
+  // Blockfrost's address UTxOs lag the tx: the next step would pick inputs that are already spent.
+  await new Promise(r => setTimeout(r, 20_000));
   process.stdout.write('confirmed\n');
 }
 
-function blueprintCode(title: string): string {
+/** We deploy the committed copy; it must be the code that was built (and tested) in vault-contract. */
+function assertBlueprintCurrent(): void {
   const file = process.env.PILOT_BLUEPRINT ?? path.resolve(process.cwd(), '../vault-contract/pilot/plutus.json');
-  const blueprint = JSON.parse(fs.readFileSync(file, 'utf8'));
-  const v = blueprint.validators.find((x: { title: string }) => x.title === title);
-  if (!v) throw new Error(`${title} not found in ${file} (run aiken build)`);
-  return v.compiledCode;
-}
-
-function applyParam(title: string, param: PD): Script {
-  const applied = apply_params_to_script(
-    fromHex(toCborHex({ list: [param] })),
-    fromHex(applySingleCborEncoding(blueprintCode(title)))
-  );
-  return { type: 'PlutusV3', script: applyDoubleCborEncoding(toHex(applied)) };
+  const built = JSON.parse(fs.readFileSync(file, 'utf8')).validators as { title: string; compiledCode: string }[];
+  for (const title of Object.values(BASKET_SCRIPTS)) {
+    if (built.find(v => v.title === title)?.compiledCode !== (committedCode as Record<string, string>)[title]) {
+      throw new Error(`${title}: basket-blueprint.json differs from ${file} (update the copy after aiken build)`);
+    }
+  }
 }
 
 /** Live Pyth Pro mid prices (USD per feed unit) for the basket's feeds. */
@@ -173,6 +171,12 @@ async function main(): Promise<void> {
   const net = network === 'Mainnet' ? 'mainnet' : 'preprod';
   const admin = requireEnv('ADMIN_ADDRESS');
   const adminSKey = process.env.ADMIN_S_KEY?.trim() || (await promptSecret('ADMIN_S_KEY: '));
+  const approver = requireEnv('APPROVER_ADDRESS');
+  const approverSKey = process.env.APPROVER_S_KEY?.trim() || (await promptSecret('APPROVER_S_KEY: '));
+  const mainnet = network === 'Mainnet';
+  const feeAddress = mainnet ? requireEnv('FEE_ADDRESS') : (process.env.FEE_ADDRESS ?? admin);
+  const initialVtTo = mainnet ? requireEnv('INITIAL_VT_TO') : (process.env.INITIAL_VT_TO ?? admin);
+  assertBlueprintCurrent();
   const basket = basketPreset(process.env.BASKET ?? 'gold-ada');
   const presets = basketAssetPresets(basket);
   const feeBps = BigInt(process.env.FEE_BPS ?? '100');
@@ -192,6 +196,23 @@ async function main(): Promise<void> {
   lucid.selectWallet.fromPrivateKey(adminSKey);
   if (getAddressDetails(await lucid.wallet().address()).paymentCredential!.hash !== adminKeyHash) {
     throw new Error('ADMIN_S_KEY does not match ADMIN_ADDRESS');
+  }
+  const keyOf = (addr: string, what: string): string => {
+    const c = getAddressDetails(addr).paymentCredential;
+    if (c?.type !== 'Key') throw new Error(`${what} must be a key address`);
+    return c.hash;
+  };
+  const approverKeyHash = keyOf(approver, 'APPROVER_ADDRESS');
+  if (approverKeyHash === adminKeyHash) throw new Error('APPROVER_ADDRESS must not use the admin key');
+  if (mainnet) {
+    for (const [what, addr] of [
+      ['FEE_ADDRESS', feeAddress],
+      ['INITIAL_VT_TO', initialVtTo],
+    ]) {
+      if ([adminKeyHash, approverKeyHash].includes(getAddressDetails(addr).paymentCredential!.hash)) {
+        throw new Error(`${what} must not belong to the admin or approver key`);
+      }
+    }
   }
   // Spend from the admin address; never touch reference-script UTxOs; optionally ADA-only inputs.
   const useAdmin = async (opts: { exclude?: string; adaOnly?: boolean } = {}): Promise<void> => {
@@ -260,28 +281,14 @@ async function main(): Promise<void> {
     if (!seed) throw new Error('No pure-ADA UTxO >= 5 ADA at admin for the seed');
     m.seed = { txHash: seed.txHash, outputIndex: seed.outputIndex };
   }
-  const mint = applyParam(BASKET_SCRIPTS.mint, {
-    constructor: 0,
-    fields: [{ bytes: m.seed.txHash }, { int: BigInt(m.seed.outputIndex) }],
-  });
-  const policy = mintingPolicyToId(mint);
-  const byPolicy = (title: string): Script => applyParam(title, { bytes: policy });
-  const scripts = {
-    mint,
-    treasury: byPolicy(BASKET_SCRIPTS.treasury),
-    trade: byPolicy(BASKET_SCRIPTS.trade),
-    rebalance: byPolicy(BASKET_SCRIPTS.rebalance),
-    admin: byPolicy(BASKET_SCRIPTS.admin),
-  };
+  const { scripts, hashes, treasuryAddress } = basketDeployment(m.seed, net);
+  const policy = hashes.mint;
+  if (m.mintPolicy && m.mintPolicy !== policy) {
+    throw new Error(`${file} belongs to another contract version: set MANIFEST_NAME to deploy a new vault`);
+  }
   m.mintPolicy = policy;
-  m.scripts = {
-    mint: policy,
-    treasury: mintingPolicyToId(scripts.treasury),
-    trade: mintingPolicyToId(scripts.trade),
-    rebalance: mintingPolicyToId(scripts.rebalance),
-    admin: mintingPolicyToId(scripts.admin),
-  };
-  m.treasuryAddress = validatorToAddress(network, scripts.treasury);
+  m.scripts = hashes;
+  m.treasuryAddress = treasuryAddress;
   m.vtName = vtName;
   save(m);
   console.log(`2. mint policy ${policy}\n   treasury ${m.treasuryAddress}\n   scripts ${JSON.stringify(m.scripts)}`);
@@ -310,8 +317,19 @@ async function main(): Promise<void> {
 
   // 4. Stake registration of the three logic scripts.
   if (!m.registerTx) {
-    await useAdmin({ exclude: `${m.seed.txHash}#${m.seed.outputIndex}` });
-    let tx = lucid.newTx().readFrom(await refUtxos(['trade', 'rebalance', 'admin']));
+    await useAdmin({ exclude: `${m.seed.txHash}#${m.seed.outputIndex}`, adaOnly: true });
+    // Coin selection does not count the stake deposits (3 x 2 ADA): spend enough ADA explicitly.
+    const inputs: UTxO[] = [];
+    let ada = 0n;
+    for (const u of await lucid.wallet().getUtxos()) {
+      if (ada >= 12_000_000n) break;
+      inputs.push(u);
+      ada += u.assets.lovelace;
+    }
+    let tx = lucid
+      .newTx()
+      .collectFrom(inputs)
+      .readFrom(await refUtxos(['trade', 'rebalance', 'admin']));
     for (const k of ['trade', 'rebalance', 'admin'] as const) {
       tx = tx.register.Stake(validatorToRewardAddress(network, scripts[k]), toCborHex(VOID));
     }
@@ -350,7 +368,7 @@ async function main(): Promise<void> {
     }
     if (initialVt <= 0n) throw new Error('initial VT must be positive');
 
-    const feeAddr = getAddressDetails(process.env.FEE_ADDRESS ?? admin);
+    const feeAddr = getAddressDetails(feeAddress);
     if (feeAddr.paymentCredential?.type !== 'Key') throw new Error('FEE_ADDRESS must be a key address');
     const rebalance = {
       maxTradeBps: BigInt(process.env.RB_MAX_TRADE_BPS ?? '2500'),
@@ -363,6 +381,7 @@ async function main(): Promise<void> {
         assets: datumAssets,
         usdcxPolicy: m.usdcxPolicy!,
         usdcxName: m.usdcxName!,
+        usdcxFeed: BigInt(PYTH_FEED.USDC_USD),
         pythId: pilotAssets.pythStatePolicy,
         vtName,
         trade: m.scripts.trade,
@@ -370,6 +389,7 @@ async function main(): Promise<void> {
         adminLogic: m.scripts.admin,
       },
       admin: adminKeyHash,
+      approver: approverKeyHash,
       vtSupply: initialVt,
       feeBps,
       feeAddress: {
@@ -394,9 +414,13 @@ async function main(): Promise<void> {
         toCborHex(encodeBasketMintAction({ type: 'Init', initialVt }))
       )
       .pay.ToContract(m.treasuryAddress, { kind: 'inline', value: toCborHex(encodeBasketState(state)) }, value)
-      .pay.ToAddress(process.env.INITIAL_VT_TO ?? admin, { [policy + vtName]: initialVt })
+      .pay.ToAddress(initialVtTo, { [policy + vtName]: initialVt })
+      // Init checks that both keys can sign.
+      .addSignerKey(adminKeyHash)
+      .addSignerKey(approverKeyHash)
       .complete();
-    const hash = await sign(tx);
+    const signed = await tx.sign.withPrivateKey(adminSKey).sign.withPrivateKey(approverSKey).complete();
+    const hash = await signed.submit();
     m.initTx = hash;
     m.initialVt = initialVt.toString();
     save(m);

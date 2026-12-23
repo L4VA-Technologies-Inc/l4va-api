@@ -1,9 +1,17 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { pythPrice, quoteBuy, quoteRedeem } from '../vault/liquid-vault.math';
+import { type Frac, frac, pythPrice, quoteBuy, quoteRedeem } from '../vault/liquid-vault.math';
 
 import type { BasketAsset } from './basket.codec';
-import { basketNav, quoteBasketRebalance } from './basket.math';
+import {
+  basketFee,
+  basketNav,
+  pegProblem,
+  quoteBasketBuy,
+  quoteBasketRebalance,
+  quoteBasketRedeem,
+  quoteInKind,
+} from './basket.math';
 
 // Same basket as vault-contract/pilot/validators/basket_vault.test.ak.
 const gold: BasketAsset = {
@@ -78,5 +86,54 @@ describe('basket maths (mirrors basket_vault.test.ak)', () => {
 
   it('rejects an index outside the basket', () => {
     expect(() => quoteBasketRebalance({ ...base, side: 'sell', index: 2, units: 1n })).toThrow('position 2');
+  });
+});
+
+describe('hardened basket rules', () => {
+  const config = {
+    assets,
+    usdcxPolicy: '',
+    usdcxName: '',
+    pythId: '',
+    vtName: '',
+    trade: '',
+    rebalance: '',
+    adminLogic: '',
+  };
+  const vault = { config, vtSupply: 1_000_000_000n, feeBps: 100n };
+
+  it('rounds the fee up and refuses dust', () => {
+    expect(basketFee(1_000_000n, 100n)).toBe(10_000n);
+    expect(basketFee(1_000_001n, 100n)).toBe(10_001n);
+    const nav = basketNav(assets, held, mids, usdcxHeld);
+    expect(() => quoteBasketBuy(999_999n, nav, 1_000_000_000n, 100n)).toThrow('1 USDCx');
+    expect(() => quoteBasketRedeem(30_000n, nav, 1_000_000_000n, 100n, usdcxHeld)).toThrow('1 USDCx');
+  });
+
+  it('in-kind share matches the contract test (10% of supply, 1% fee)', () => {
+    expect(quoteInKind(vault, 100_000_000n, held, usdcxHeld)).toEqual({
+      units: [9n, 4_949_505_000n],
+      usdcx: 990_000_000n,
+      feeBps: 100n,
+    });
+  });
+
+  it('the last holder takes everything above the ADA floor, without a fee', () => {
+    expect(quoteInKind(vault, 1_000_000_000n, held, usdcxHeld)).toEqual({
+      units: [100n, 49_995_000_000n],
+      usdcx: usdcxHeld,
+      feeBps: 0n,
+    });
+    expect(() => quoteInKind(vault, 1_000_000_001n, held, usdcxHeld)).toThrow();
+    expect(() => quoteInKind(vault, 999_999n, held, usdcxHeld)).toThrow('1 vault token');
+  });
+
+  it('USDC must be within $0.99 (vault receives) and $1.01 (vault pays)', () => {
+    const at = (raw: bigint): { low: Frac; high: Frac } => ({ low: frac(raw, 10_000n), high: frac(raw, 10_000n) });
+    expect(pegProblem(at(9_900n), true)).toBeNull();
+    expect(pegProblem(at(9_899n), true)).toContain('below');
+    expect(pegProblem(at(9_899n), false)).toBeNull();
+    expect(pegProblem(at(10_100n), false)).toBeNull();
+    expect(pegProblem(at(10_101n), false)).toContain('above');
   });
 });

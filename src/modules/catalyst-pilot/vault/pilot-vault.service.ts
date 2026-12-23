@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 
 import { BasketVaultService, BasketView, VaultCore } from '../basket/basket-vault.service';
-import type { BasketRebalanceQuote } from '../basket/basket.math';
+import type { BasketRebalanceQuote, InKindQuote } from '../basket/basket.math';
 import { PilotErrorTracker } from '../monitor/pilot-error-tracker';
 import { PilotConfigService } from '../pilot-config.service';
 import { PythPriceService } from '../pyth/pyth-price.service';
@@ -219,6 +219,17 @@ export class PilotVaultService {
     const b = this.basket(v);
     if (b) return this.tracked(v, 'build', () => b.buildRedeem(v, userAddress, vtIn));
     return this.tracked(v, 'build', () => this.buildRedeemInner(v, userAddress, vtIn));
+  }
+
+  /** Basket vaults: burn VT for a share of every asset; needs no price and works while paused. */
+  buildRedeemInKind(
+    v: PilotVaultRef,
+    userAddress: string,
+    vtIn: bigint
+  ): Promise<{ txCbor: string; quote: InKindQuote; validToMs: number }> {
+    const b = this.basket(v);
+    if (!b) throw new BadRequestException('in-kind redeem exists only on basket vaults');
+    return this.tracked(v, 'build', () => b.buildRedeemInKind(v, userAddress, vtIn));
   }
 
   private async buildRedeemInner(v: PilotVaultRef, userAddress: string, vtIn: bigint): Promise<BuiltTx<RedeemQuote>> {

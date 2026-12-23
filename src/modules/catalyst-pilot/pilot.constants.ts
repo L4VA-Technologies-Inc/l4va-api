@@ -32,6 +32,8 @@ export const USDCX_DECIMALS = 6;
 /** Pyth Pro feed ids (pyth_lazer_id). */
 export const PYTH_FEED = {
   ADA_USD: 16,
+  /** Basket vaults check that USDCx is still worth $1. */
+  USDC_USD: 7,
   /** Risk signals of the ADA risk rotation (off chain only). */
   BTC_USD: 1,
   /** iShares Core S&P 500 ETF: S&P 500 proxy (Pyth has no index feed). */
@@ -94,6 +96,7 @@ export const PYTH_PRO_HISTORY_URL = 'https://pyth.dourolabs.app/v1';
 /** Pyth Pro symbols of the feeds we sample, for the history API (it takes symbols, not ids). */
 export const PYTH_SYMBOL: Record<number, string> = {
   [PYTH_FEED.ADA_USD]: 'Crypto.ADA/USD',
+  [PYTH_FEED.USDC_USD]: 'Crypto.USDC/USD',
   [PYTH_FEED.BTC_USD]: 'Crypto.BTC/USD',
   [PYTH_FEED.SP500_IVV]: 'Equity.US.IVV/USD',
   [PYTH_FEED.XAG_USD]: 'Metal.XAG/USD',

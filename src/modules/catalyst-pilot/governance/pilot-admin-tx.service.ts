@@ -175,6 +175,8 @@ export class PilotAdminTxService {
     const treasury = await lucid.utxoByUnit(v.scriptHash + fromText('state'));
     if (!treasury.datum) throw new Error('Treasury has no inline datum');
     const state = decodeBasketState(fromCborHex(treasury.datum));
+    // The admin key alone may only start a pause; everything else needs the approver too.
+    const approverKey = label === 'pause' ? undefined : this.approverKey(state.approver);
     // Whole seconds: the contract compares the recorded pause end with the slot time exactly.
     const nowS = BigInt(Math.floor(Date.now() / 1000)) * 1000n;
     const from = nowS - 60_000n;
@@ -195,7 +197,7 @@ export class PilotAdminTxService {
       (await lucid.utxosAt(admin)).filter(u => !u.scriptRef)
     );
     const tag = this.cfg.messageTag;
-    const tx = await lucid
+    let draft = lucid
       .newTx()
       .collectFrom([treasury], toCborHex(encodeTreasuryAction('UseAdmin')))
       .readFrom(refs)
@@ -204,16 +206,37 @@ export class PilotAdminTxService {
       .addSigner(admin)
       .validFrom(Number(from))
       .validTo(Number(to))
-      .attachMetadata(tag.label, { msg: this.cfg.tagMessage(`${v.slug} admin ${label}`) })
-      .complete();
-    const submitted = await (await tx.sign.withPrivateKey(sKey).complete()).submit();
+      .attachMetadata(tag.label, { msg: this.cfg.tagMessage(`${v.slug} admin ${label}`) });
+    if (approverKey) draft = draft.addSignerKey(state.approver!);
+    const tx = await draft.complete();
+    let signing = tx.sign.withPrivateKey(sKey);
+    if (approverKey) signing = signing.sign.withPrivateKey(approverKey);
+    const submitted = await (await signing.complete()).submit();
     this.logger.log(`Pilot ${v.slug} basket admin ${label} submitted ${submitted}`);
     return { txHash: submitted, validToMs: Number(to) };
   }
 
   /**
+   * Second key of a hardened basket vault (undefined when the vault has none). Preprod only: on
+   * mainnet both keys on one server would be one key again, so the approver signs elsewhere.
+   */
+  private approverKey(approver: string | undefined): string | undefined {
+    if (!approver) return undefined;
+    if (this.cfg.network === 'mainnet') {
+      throw new Error('this vault needs the approver signature, which must not be made on this server');
+    }
+    const key = this.config.get<string>('CATALYST_APPROVER_S_KEY');
+    if (!key) throw new Error('CATALYST_APPROVER_S_KEY not configured');
+    if (PrivateKey.from_bech32(key).to_public().hash().to_hex() !== approver) {
+      throw new Error("CATALYST_APPROVER_S_KEY is not this vault's approver key");
+    }
+    return key;
+  }
+
+  /**
    * v4 Rebalance: built at the current Pyth mid price, signed by the vault admin
-   * and the counterparty (who delivers / takes the RWA and pays the fee).
+   * and the counterparty (who delivers / takes the RWA and pays the fee), plus the
+   * approver on hardened basket vaults.
    */
   private async executeRebalance(
     v: PilotVaultRef,
@@ -226,6 +249,8 @@ export class PilotAdminTxService {
     if (!adminKey || !admin) throw new Error('CATALYST_ADMIN_S_KEY / CATALYST_ADMIN_ADDRESS not configured');
     if (!cpKey || !cp) throw new Error('CATALYST_COUNTERPARTY_S_KEY / CATALYST_COUNTERPARTY_ADDRESS not configured');
 
+    const approverKey = v.kind === 'basket' ? this.approverKey((await this.vault.readCore(v)).approver) : undefined;
+
     const built = await this.vault.buildRebalance(v, {
       side: action.side,
       units: BigInt(action.units),
@@ -237,6 +262,7 @@ export class PilotAdminTxService {
     const tx = FixedTransaction.from_hex(built.txCbor);
     tx.sign_and_add_vkey_signature(PrivateKey.from_bech32(adminKey));
     tx.sign_and_add_vkey_signature(PrivateKey.from_bech32(cpKey));
+    if (approverKey) tx.sign_and_add_vkey_signature(PrivateKey.from_bech32(approverKey));
     const hash = await this.vault.submitSigned(tx.to_hex());
     this.logger.log(
       `Pilot ${v.slug} rebalance ${action.side} ${action.units} units for ${built.quote.usdcx} USDCx units submitted ${hash}`

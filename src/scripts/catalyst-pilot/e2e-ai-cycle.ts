@@ -8,7 +8,7 @@
  * Runs the same services as the API on a minimal Nest context (no global
  * scheduler: no other cron job of the app starts).
  *
- *   STEP=setup|cycle|settle|all npx ts-node -r tsconfig-paths/register src/scripts/catalyst-pilot/e2e-ai-cycle.ts
+ *   STEP=setup|redeem|redeem-in-kind|caps|propose|cycle|settle|all npx ts-node -r tsconfig-paths/register src/scripts/catalyst-pilot/e2e-ai-cycle.ts
  *
  * Env (e.g. from .env.catalyst): DB_*, CATALYST_*, PYTH_PRO_ACCESS_TOKEN, OPENAI_API_KEY,
  * BLOCKFROST_API_KEY, ADMIN_ADDRESS, ADMIN_S_KEY, CATALYST_TEST_HOLDER_ADDRESS / _S_KEY.
@@ -95,14 +95,44 @@ const TEST_MANDATE = {
 
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms));
 
-async function waitTx(hash: string): Promise<void> {
-  const bf = env('BLOCKFROST_API_KEY');
+const BLOCKFROST = 'https://cardano-preprod.blockfrost.io/api/v0';
+
+/** GET with a timeout; undefined when there was no answer (a dropped connection must not hang the wait). */
+const bfGet = (path: string): Promise<Response | undefined> =>
+  fetch(BLOCKFROST + path, {
+    headers: { project_id: env('BLOCKFROST_API_KEY') },
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => undefined);
+
+/**
+ * Waits for a tx. With `validToMs` it answers false once the tx can no longer land: the chain has a
+ * block after the end of its validity and the tx is still unknown. The chain decides, not a local
+ * timer: the computer may sleep in between.
+ */
+async function waitTx(hash: string, validToMs?: number): Promise<boolean> {
   for (let i = 0; i < 60; i++) {
-    const r = await fetch(`https://cardano-preprod.blockfrost.io/api/v0/txs/${hash}`, { headers: { project_id: bf } });
-    if (r.ok) return sleep(10_000); // indexers lag a few seconds
+    const tip = validToMs === undefined ? undefined : await bfGet('/blocks/latest');
+    const tipMs = tip?.ok ? ((await tip.json()) as { time: number }).time * 1000 : 0;
+    // Read after the tip, and the indexer gets a minute to catch up, so "unknown" is final.
+    const tx = await bfGet(`/txs/${hash}`);
+    if (tx?.ok) {
+      await sleep(10_000); // address indexes lag a few seconds
+      return true;
+    }
+    if (tx?.status === 404 && validToMs !== undefined && tipMs > validToMs + 60_000) return false;
     await sleep(5_000);
   }
-  throw new Error(`tx ${hash} not confirmed in 5 min`);
+  throw new Error(`tx ${hash} not confirmed: check it on chain before sending again`);
+}
+
+/** Sends a holder trade; when it expired unused, builds and sends a new one (3 attempts). */
+async function sendTrade(send: () => Promise<{ txHash: string; validToMs: number }>): Promise<void> {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const { txHash, validToMs } = await send();
+    if (await waitTx(txHash, validToMs)) return;
+    console.log(`tx ${txHash} expired without a block (attempt ${attempt} of 3)`);
+  }
+  throw new Error('trade expired 3 times');
 }
 
 function witness(txCbor: string, key: PrivateKey): string {
@@ -142,11 +172,13 @@ async function setup(vault: PilotVaultService, ref: PilotVaultRef): Promise<void
     await waitTx(hash);
   }
 
-  const built = await vault.buildBuy(ref, holder, buy);
   const key = PrivateKey.from_bech32(env('CATALYST_TEST_HOLDER_S_KEY'));
-  const { txHash } = await vault.submit(ref, built.txCbor, witness(built.txCbor, key));
-  console.log(`holder buy ${txHash}: ${built.quote.vtOut} VT for ${buy} USDCx units`);
-  await waitTx(txHash);
+  await sendTrade(async () => {
+    const built = await vault.buildBuy(ref, holder, buy);
+    const { txHash } = await vault.submit(ref, built.txCbor, witness(built.txCbor, key));
+    console.log(`holder buy ${txHash}: ${built.quote.vtOut} VT for ${buy} USDCx units`);
+    return { txHash, validToMs: built.validToMs };
+  });
 }
 
 async function cycle(
@@ -280,8 +312,9 @@ async function main(): Promise<void> {
       await waitTx(sent.txHash);
       await show('after caps');
     }
-    if (step === 'redeem') {
-      // The test holder burns REDEEM_VT (base units, default 10% of what it holds) for USDCx.
+    if (step === 'redeem' || step === 'redeem-in-kind') {
+      // The test holder burns REDEEM_VT (base units, default 10% of what it holds) for USDCx, or for its
+      // share of every asset (basket vaults with an approver; needs no price, works while paused).
       const holder = env('CATALYST_TEST_HOLDER_ADDRESS');
       const lucid = await Lucid(
         new Blockfrost('https://cardano-preprod.blockfrost.io/api/v0', env('BLOCKFROST_API_KEY')),
@@ -291,11 +324,21 @@ async function main(): Promise<void> {
       const own = (await lucid.utxosAt(holder)).reduce((a, u) => a + (u.assets[vtUnit] ?? 0n), 0n);
       const vt = process.env.REDEEM_VT ? BigInt(process.env.REDEEM_VT) : own / 10n;
       if (vt <= 0n || vt > own) throw new Error(`holder has ${own} VT, cannot redeem ${vt}`);
-      const built = await vault.buildRedeem(ref, holder, vt);
       const key = PrivateKey.from_bech32(env('CATALYST_TEST_HOLDER_S_KEY'));
-      const { txHash } = await vault.submit(ref, built.txCbor, witness(built.txCbor, key));
-      console.log(`holder redeem ${txHash}: ${vt} VT for ${built.quote.net} USDCx units (fee ${built.quote.fee})`);
-      await waitTx(txHash);
+      await sendTrade(async () => {
+        if (step === 'redeem') {
+          const built = await vault.buildRedeem(ref, holder, vt);
+          const { txHash } = await vault.submit(ref, built.txCbor, witness(built.txCbor, key));
+          console.log(`holder redeem ${txHash}: ${vt} VT for ${built.quote.net} USDCx units (fee ${built.quote.fee})`);
+          return { txHash, validToMs: built.validToMs };
+        }
+        const built = await vault.buildRedeemInKind(ref, holder, vt);
+        const { txHash } = await vault.submit(ref, built.txCbor, witness(built.txCbor, key));
+        console.log(
+          `holder in-kind redeem ${txHash}: ${vt} VT for units [${built.quote.units.join(', ')}] + ${built.quote.usdcx} USDCx units`
+        );
+        return { txHash, validToMs: built.validToMs };
+      });
       await show('after redeem');
     }
     if (step === 'settle') {

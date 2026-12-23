@@ -1,11 +1,20 @@
 /**
  * Exact off-chain mirror of the basket vault maths (lib/basket/basket.ak, validators/basket_vault.ak).
- * Buy / redeem quotes reuse the single-asset functions (quoteBuy, quoteRedeem) with the basket NAV.
  */
-import { Frac, add, floor, frac, mul } from '../vault/liquid-vault.math';
+import {
+  BuyQuote,
+  Frac,
+  RedeemQuote,
+  add,
+  floor,
+  frac,
+  mul,
+  redeemGross,
+  vtForDeposit,
+} from '../vault/liquid-vault.math';
 
 import { BASKET_MIN_LOVELACE } from './basket-templates';
-import type { BasketAsset } from './basket.codec';
+import { isAdaAsset, type BasketAsset, type BasketState } from './basket.codec';
 
 const USDCX_UNIT = 1_000_000n;
 const ge = (a: Frac, b: Frac): boolean => a.n * b.d >= b.n * a.d;
@@ -22,6 +31,75 @@ export function basketNav(assets: BasketAsset[], units: bigint[], prices: Frac[]
   if (units.length !== assets.length || prices.length !== assets.length)
     throw new Error('one amount and price per asset');
   return assets.reduce((acc, a, i) => add(acc, assetUsd(units[i], a, prices[i])), frac(usdcxHeld, USDCX_UNIT));
+}
+
+/** limits.ak min_trade_usdcx: smallest buy or redeem, USDCx base units. */
+export const BASKET_MIN_TRADE_USDCX = 1_000_000n;
+/** limits.ak min_vt: smallest in-kind redeem, VT base units. */
+export const BASKET_MIN_VT = 1_000_000n;
+
+/** Fee rounded up (limits.ak fee_of). */
+export const basketFee = (amount: bigint, feeBps: bigint): bigint => (amount * feeBps + 9_999n) / 10_000n;
+
+export function quoteBasketBuy(deposit: bigint, navHigh: Frac, supply: bigint, feeBps: bigint): BuyQuote {
+  if (deposit < BASKET_MIN_TRADE_USDCX) throw new Error('the smallest deposit is 1 USDCx');
+  const fee = basketFee(deposit, feeBps);
+  return { vtOut: vtForDeposit(deposit, navHigh, supply), fee, totalUsdcx: deposit + fee };
+}
+
+export function quoteBasketRedeem(
+  vt: bigint,
+  navLow: Frac,
+  supply: bigint,
+  feeBps: bigint,
+  usdcxHeld: bigint
+): RedeemQuote {
+  const gross = redeemGross(vt, navLow, supply);
+  if (gross < BASKET_MIN_TRADE_USDCX) throw new Error('the smallest redeem is worth 1 USDCx');
+  if (gross > usdcxHeld) throw new Error('not enough USDCx in the vault for this redeem');
+  const fee = basketFee(gross, feeBps);
+  return { gross, fee, net: gross - fee };
+}
+
+export interface InKindQuote {
+  /** Base units paid per asset, in basket order (lovelace for ADA). */
+  units: bigint[];
+  usdcx: bigint;
+  /** Part of the share that stays in the vault for the other holders, bps (0 for the last holder). */
+  feeBps: bigint;
+}
+
+/** Share of every asset for burning `vt` (basket.in_kind_ok). Needs no price. */
+export function quoteInKind(
+  s: Pick<BasketState, 'config' | 'vtSupply' | 'feeBps'>,
+  vt: bigint,
+  held: bigint[],
+  usdcxHeld: bigint
+): InKindQuote {
+  const last = vt === s.vtSupply;
+  if (vt <= 0n || vt > s.vtSupply) throw new Error('invalid redeem');
+  if (vt < BASKET_MIN_VT && !last) throw new Error('the smallest in-kind redeem is 1 vault token');
+  const feeBps = last ? 0n : s.feeBps;
+  const share = (units: bigint): bigint => (units * vt * (10_000n - feeBps)) / (s.vtSupply * 10_000n);
+  return {
+    units: s.config.assets.map((a, i) => share(isAdaAsset(a) ? held[i] - BASKET_MIN_LOVELACE : held[i])),
+    usdcx: share(usdcxHeld),
+    feeBps,
+  };
+}
+
+/**
+ * basket.peg_holds: the vault takes USDCx at $1 only while USDC is worth at least $0.99, and pays
+ * it out only while it is worth at most $1.01. Returns the reason a trade must wait, or null.
+ */
+export function pegProblem(usdc: { low: Frac; high: Frac }, vaultReceives: boolean): string | null {
+  if (vaultReceives && !ge(usdc.low, frac(99n, 100n))) {
+    return 'USDC is below $0.99: the vault does not accept USDCx until it recovers';
+  }
+  if (!vaultReceives && !ge(frac(101n, 100n), usdc.high)) {
+    return 'USDC is above $1.01: the vault does not pay out USDCx until it settles';
+  }
+  return null;
 }
 
 export interface BasketRebalanceInput {

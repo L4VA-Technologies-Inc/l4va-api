@@ -4,6 +4,7 @@ import { Throttle } from '@nestjs/throttler';
 
 import { AdoptionReport, AdoptionService } from './adoption/adoption.service';
 import { BASKETS, BASKET_TEMPLATE } from './basket/basket-templates';
+import type { InKindQuote } from './basket/basket.math';
 import { PilotAdminTxService } from './governance/pilot-admin-tx.service';
 import { PilotGovernanceService } from './governance/pilot-governance.service';
 import { PilotMonitorService, VaultHealth } from './monitor/pilot-monitor.service';
@@ -213,6 +214,18 @@ export class CatalystPilotController {
     // Redeem stays open on retired vaults: holders must always be able to exit.
     const v = await this.registry.get(key);
     return jsonSafe(await this.vault.buildRedeem(v, body.address, parseAmount(body.amount)));
+  }
+
+  @Post('vaults/:vault/redeem-in-kind')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Basket vaults: build an unsigned tx that burns VT for a share of every asset (no price)' })
+  async redeemInKind(
+    @Param('vault') key: string,
+    @Body() body: TradeBody
+  ): Promise<Jsonify<{ txCbor: string; quote: InKindQuote; validToMs: number }>> {
+    // Open on retired and paused vaults: this is the exit that must always work.
+    const v = await this.registry.get(key);
+    return jsonSafe(await this.vault.buildRedeemInKind(v, body.address, parseAmount(body.amount)));
   }
 
   @Get('tx/:hash')

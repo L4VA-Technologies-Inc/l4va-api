@@ -2,10 +2,12 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 
+import { basketDeployment } from '../basket/basket-scripts';
 import { BASKETS, BASKET_TEMPLATE, BasketPreset, basketAssetPresets } from '../basket/basket-templates';
 import { BasketVaultService } from '../basket/basket-vault.service';
 import type { BasketState } from '../basket/basket.codec';
 import { PilotConfigService } from '../pilot-config.service';
+import { NetworkAssets, PYTH_FEED } from '../pilot.constants';
 import { PilotVaultService } from '../vault/pilot-vault.service';
 import {
   RWA_ASSETS,
@@ -74,7 +76,14 @@ function basketRegistrationProblem(input: RegisterVaultInput): string | null {
   if (!b) return `unknown basket ${input.basketId}`;
   const strategy = input.strategy ?? b.strategies[0];
   if (!(b.strategies as string[]).includes(strategy)) return `strategy ${strategy} is not allowed for ${b.id}`;
-  const m = (input.manifest ?? {}) as { scripts?: Record<string, string>; refs?: Record<string, string> };
+  const m = (input.manifest ?? {}) as {
+    seed?: { txHash?: string; outputIndex?: number };
+    scripts?: Record<string, string>;
+    refs?: Record<string, string>;
+  };
+  if (!/^[0-9a-f]{64}$/.test(m.seed?.txHash ?? '') || !Number.isInteger(m.seed?.outputIndex)) {
+    return 'manifest.seed: { txHash, outputIndex }';
+  }
   for (const k of BASKET_SCRIPT_KEYS) {
     if (!HASH.test(m.scripts?.[k] ?? '')) return `manifest.scripts.${k}: 56 hex chars`;
     if (!OUT_REF.test(m.refs?.[k] ?? '')) return `manifest.refs.${k}: "<txHash>#<index>"`;
@@ -85,15 +94,34 @@ function basketRegistrationProblem(input: RegisterVaultInput): string | null {
 }
 
 /**
+ * The registered scripts are ours: every hash and the treasury address are recomputed from the seed
+ * and our compiled code, never taken from the manifest alone. With our mint policy, the state NFT
+ * proves that Init ran and checked the limits, the keys and the assets.
+ */
+export function basketScriptsProblem(input: RegisterVaultInput, network: 'mainnet' | 'preprod'): string | null {
+  const m = input.manifest as {
+    seed: { txHash: string; outputIndex: number };
+    scripts: Record<string, string>;
+  };
+  const real = basketDeployment(m.seed, network);
+  for (const k of BASKET_SCRIPT_KEYS) {
+    if (m.scripts[k] !== real.hashes[k]) return `${k} script is not the basket contract for this seed`;
+  }
+  if (input.scriptAddress !== real.treasuryAddress) return 'scriptAddress is not the treasury of this vault';
+  return null;
+}
+
+/**
  * On-chain basket datum against the curated basket: same assets in the same order, the registry's
- * feeds and units (a wrong one misprices every trade), weight caps no looser than the preset, and
- * the logic scripts the treasury trusts are the ones we build txs with.
+ * feeds and units (a wrong one misprices every trade), weight caps in range, the real Pyth and
+ * USDCx, separate keys, and the logic scripts the treasury trusts are the ones we build txs with.
  */
 export function basketDatumProblem(
   b: BasketPreset,
   state: BasketState,
   network: 'mainnet' | 'preprod',
-  scripts: { trade: string; rebalance: string; admin: string }
+  scripts: { trade: string; rebalance: string; admin: string },
+  net: NetworkAssets
 ): string | null {
   const presets = basketAssetPresets(b);
   const assets = state.config.assets;
@@ -120,6 +148,15 @@ export function basketDatumProblem(
   const c = state.config;
   if (c.trade !== scripts.trade || c.rebalance !== scripts.rebalance || c.adminLogic !== scripts.admin) {
     return 'datum logic scripts differ from the deploy manifest';
+  }
+  if (c.pythId !== net.pythStatePolicy) return 'datum Pyth policy is not the real Pyth State policy';
+  if (c.usdcxPolicy !== net.usdcxPolicy || c.usdcxName !== net.usdcxAssetName) return 'datum USDCx is not our USDCx';
+  if (Number(c.usdcxFeed) !== PYTH_FEED.USDC_USD) return `datum USDC feed must be ${PYTH_FEED.USDC_USD}`;
+  if (!state.approver || state.approver === state.admin) return 'the vault needs an approver key other than the admin';
+  // A stolen hot key must not also receive the fees (preprod demo vaults may share them).
+  const feeKey = state.feeAddress.payment.hash;
+  if (network === 'mainnet' && (feeKey === state.admin || feeKey === state.approver)) {
+    return 'the fee address must not belong to the admin or approver key';
   }
   return null;
 }
@@ -253,6 +290,8 @@ export class PilotVaultRegistryService {
   private async registerBasket(input: RegisterVaultInput, scriptHash: string): Promise<PilotVaultRef> {
     const b = BASKETS[input.basketId!];
     const m = input.manifest as { scripts: Record<string, string> };
+    const notOurs = basketScriptsProblem(input, this.cfg.network);
+    if (notOurs) throw new BadRequestException(notOurs);
     const draft = this.vaults.create({
       slug: input.slug,
       name: input.name.trim(),
@@ -266,14 +305,18 @@ export class PilotVaultRegistryService {
       sort: input.sort ?? 100,
       manifest: input.manifest ?? null,
     });
-    const state = await this.baskets.readState(toRef(draft)).catch(err => {
+    const { state, address } = await this.baskets.readTreasury(toRef(draft)).catch(err => {
       throw new BadRequestException(`treasury not readable: ${err instanceof Error ? err.message : String(err)}`);
     });
-    const bad = basketDatumProblem(b, state, this.cfg.network, {
-      trade: m.scripts.trade,
-      rebalance: m.scripts.rebalance,
-      admin: m.scripts.admin,
-    });
+    // Init accepts any script address for the state NFT: it must be our treasury script.
+    if (address !== input.scriptAddress) throw new BadRequestException('the state NFT is not at the treasury address');
+    const bad = basketDatumProblem(
+      b,
+      state,
+      this.cfg.network,
+      { trade: m.scripts.trade, rebalance: m.scripts.rebalance, admin: m.scripts.admin },
+      this.cfg.assets
+    );
     if (bad) throw new BadRequestException(bad);
     return this.saveWithVaultRow(draft, state.config.vtName);
   }

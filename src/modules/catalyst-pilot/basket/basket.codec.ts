@@ -33,11 +33,16 @@ export interface BasketAsset {
   rejectClosedMarket: boolean;
 }
 
-/** Fixed at Init, never changed. */
+/**
+ * Fixed at Init, never changed. `usdcxFeed` (here) and `approver` (state) exist only on vaults of
+ * the hardened contract; the first preprod vault has neither and is still read and traded.
+ */
 export interface BasketConfig {
   assets: BasketAsset[];
   usdcxPolicy: string;
   usdcxName: string;
+  /** Pyth feed of USDC/USD: priced trades stop when it leaves $1. */
+  usdcxFeed?: bigint;
   pythId: string;
   vtName: string;
   /** Logic scripts (stake credentials) the treasury defers to. */
@@ -49,6 +54,8 @@ export interface BasketConfig {
 export interface BasketState {
   config: BasketConfig;
   admin: string;
+  /** Second key: co-signs rebalances and admin changes; can start a pause alone. */
+  approver?: string;
   vtSupply: bigint;
   feeBps: bigint;
   feeAddress: PlutusAddress;
@@ -66,7 +73,7 @@ export interface BasketState {
 export type BasketMintAction = { type: 'Init'; initialVt: bigint } | { type: 'Trade' };
 /** Treasury spend redeemer: the logic script that must run in the same tx. */
 export type TreasuryAction = 'UseTrade' | 'UseRebalance' | 'UseAdmin';
-export type TradeAction = 'Buy' | 'Redeem';
+export type TradeAction = 'Buy' | 'Redeem' | 'RedeemInKind';
 
 export const isAdaAsset = (a: Pick<BasketAsset, 'policy'>): boolean => a.policy === '';
 /** Evolution / Lucid unit of an asset: 'lovelace' for ADA, else policy + name. */
@@ -91,6 +98,7 @@ export function encodeBasketState(s: BasketState): PD {
       { list: c.assets.map(encodeAsset) },
       bytes(c.usdcxPolicy),
       bytes(c.usdcxName),
+      ...(c.usdcxFeed === undefined ? [] : [int(c.usdcxFeed)]),
       bytes(c.pythId),
       bytes(c.vtName),
       bytes(c.trade),
@@ -98,6 +106,7 @@ export function encodeBasketState(s: BasketState): PD {
       bytes(c.adminLogic),
     ]),
     bytes(s.admin),
+    ...(s.approver === undefined ? [] : [bytes(s.approver)]),
     int(s.vtSupply),
     int(s.feeBps),
     address(s.feeAddress),
@@ -128,14 +137,20 @@ function decodeAsset(pd: PD): BasketAsset {
 }
 
 export function decodeBasketState(pd: PD): BasketState {
-  const f = asConstr(pd, 11).fields;
-  const c = asConstr(f[0], 8).fields;
+  const all = asConstr(pd).fields;
+  const hardened = all.length === 12;
+  const f = hardened ? all.filter((_, i) => i !== 2) : asConstr(pd, 11).fields;
+  const approver = hardened ? asBytes(all[2]) : undefined;
+  const cfg = asConstr(f[0], hardened ? 9 : 8).fields;
+  const c = hardened ? cfg.filter((_, i) => i !== 3) : cfg;
+  const usdcxFeed = hardened ? asInt(cfg[3]) : undefined;
   const rb = asConstr(f[8], 4).fields;
   return {
     config: {
       assets: asList(c[0]).map(decodeAsset),
       usdcxPolicy: asBytes(c[1]),
       usdcxName: asBytes(c[2]),
+      ...(usdcxFeed === undefined ? {} : { usdcxFeed }),
       pythId: asBytes(c[3]),
       vtName: asBytes(c[4]),
       trade: asBytes(c[5]),
@@ -143,6 +158,7 @@ export function decodeBasketState(pd: PD): BasketState {
       adminLogic: asBytes(c[7]),
     },
     admin: asBytes(f[1]),
+    ...(approver === undefined ? {} : { approver }),
     vtSupply: asInt(f[2]),
     feeBps: asInt(f[3]),
     feeAddress: asAddress(f[4]),
@@ -169,7 +185,7 @@ export function encodeTreasuryAction(a: TreasuryAction): PD {
 }
 
 export function encodeTradeAction(a: TradeAction): PD {
-  return constr(a === 'Buy' ? 0 : 1);
+  return constr({ Buy: 0, Redeem: 1, RedeemInKind: 2 }[a]);
 }
 
 export function encodeRebalanceAction(index: number): PD {
