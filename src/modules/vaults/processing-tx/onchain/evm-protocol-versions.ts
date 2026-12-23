@@ -269,7 +269,7 @@ export const EVM_PROTOCOL_VERSIONS: Record<number, EvmProtocolVersion[]> = {
       deployBlock: 140237434n,
       adapterRegistry: '0x8413252Fd13794Aa74F9781D386936c4abc1Ab72',
       protocolFeeConfig: '0x1C9B6636c2e9518aBb37F516e6e31b78F3602757',
-      batchDeployer: '0xC02306476f732ef6fCFFA9B9B565068ea79e5321',
+      batchDeployer: '0xB3b01F3b58DCc182A8E9b0432583f1FF783B9447',
       swapAdapter: null,
       lpAdapter: null,
       feeConverter: '0x6291a8b5E3dC056F78447ab365e9bA7fC4e4A438',

@@ -482,9 +482,8 @@ export class EvmVaultContributionService {
       if (checked.has(nft.toLowerCase())) continue;
       checked.add(nft.toLowerCase());
       if (!(await isContractTransferBlocked(client, nft, this.resolveTokenId(kind, asset), vaultAddress))) continue;
-      const canList =
-        !!this.configService.get<string>('EVM_NFT_LISTING_ADAPTER_ADDRESS') &&
-        (await vaultSupportsNftListing(client, vaultAddress));
+      const listingAdapter = this.configService.get<string>('EVM_NFT_LISTING_ADAPTER_ADDRESS') as Address | undefined;
+      const canList = !!listingAdapter && (await vaultSupportsNftListing(client, vaultAddress, listingAdapter));
       if (!canList) {
         throw new BadRequestException(
           `Collection ${nft} does not allow contracts to transfer its NFTs, so this vault could never sell or return it`

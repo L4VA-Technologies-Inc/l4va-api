@@ -460,9 +460,10 @@ export class EvmCycleCloseService {
    * open now instead of after `factory.allocationDelay()`. Off unless EVM_MANUAL_VERIFIER_ENABLED is
    * "true", and it only works where the guardian has made the backend's admin key the verifier
    * (`factory.setVerifier`). Production keeps an independent verifier, so leave it off there.
+   * EVM_AUTO_APPROVE_ALLOCATION_ROOT="true" also calls it right after every cycle close (staging).
    */
   async approveAllocationRootAsVerifier(vaultId: string, cycleId?: bigint): Promise<{ txHash: Hex; cycleId: string }> {
-    if (process.env.EVM_MANUAL_VERIFIER_ENABLED !== 'true') {
+    if (process.env.EVM_MANUAL_VERIFIER_ENABLED !== 'true' && process.env.EVM_AUTO_APPROVE_ALLOCATION_ROOT !== 'true') {
       throw new BadRequestException('Manual root approval is disabled (EVM_MANUAL_VERIFIER_ENABLED is not "true")');
     }
     const vault = await this.vaultsRepository.findOne({ where: { id: vaultId } });
@@ -727,6 +728,17 @@ export class EvmCycleCloseService {
     await this.commitConfirmed(snapshot, adminTxId, vaultId, cycleId, expectedRoot, result.hash);
 
     this.logger.log(`Cycle ${cycleId} for vault ${vaultId} confirmed. tx=${result.hash} root=${expectedRoot}`);
+
+    // Staging only: open claims now instead of after the factory's allocation delay.
+    if (process.env.EVM_AUTO_APPROVE_ALLOCATION_ROOT === 'true') {
+      await this.approveAllocationRootAsVerifier(vaultId, cycleId)
+        .then(r =>
+          this.logger.log(`Cycle ${cycleId} for vault ${vaultId}: allocation root auto-approved tx=${r.txHash}`)
+        )
+        .catch(err =>
+          this.logger.warn(`Cycle ${cycleId} for vault ${vaultId}: auto-approve failed — ${(err as Error).message}`)
+        );
+    }
   }
 
   private async commitConfirmed(

@@ -82,6 +82,20 @@ const LISTING_MIN_DURATION_SEC = 3600;
 const LISTING_MAX_DURATION_SEC = 180 * 86_400;
 const LISTING_DEFAULT_DURATION_SEC = 30 * 86_400;
 const AssetStatusListed = 'listed';
+const SEAPORT_ORDER_STATUS_ABI = [
+  {
+    type: 'function',
+    name: 'getOrderStatus',
+    stateMutability: 'view',
+    inputs: [{ name: 'orderHash', type: 'bytes32' }],
+    outputs: [
+      { name: 'isValidated', type: 'bool' },
+      { name: 'isCancelled', type: 'bool' },
+      { name: 'totalFilled', type: 'uint256' },
+      { name: 'totalSize', type: 'uint256' },
+    ],
+  },
+] as const;
 const AssetStatusSold = 'sold';
 const AssetStatusLocked = 'locked';
 
@@ -794,8 +808,10 @@ export class NftMarketService {
     if (!owner || !vault.contract_address || owner.toLowerCase() !== vault.contract_address.toLowerCase()) {
       throw new BadRequestException('Only NFTs held directly by the vault can be listed');
     }
-    if (!(await vaultSupportsNftListing(this.client, getAddress(vault.contract_address)))) {
-      throw new BadRequestException('This vault was created before NFT listings existed and cannot list NFTs');
+    if (!(await vaultSupportsNftListing(this.client, getAddress(vault.contract_address), this.listingAdapter!))) {
+      throw new BadRequestException(
+        'This vault cannot list NFTs: it predates NFT listings or uses another listing contract version'
+      );
     }
     if (await this.activeListing(vault.id, nft, a.tokenId)) {
       throw new BadRequestException('This NFT is already listed; unlist it first');
@@ -967,7 +983,10 @@ export class NftMarketService {
       { id: listing.id },
       { status: EvmNftListingStatus.cancelled, close_tx_hash: res.txHash }
     );
-    await this.setAssetListing(vault.id, nft, tokenId, AssetStatusLocked, null);
+    const owner = await this.ownerOf(nft, tokenId);
+    const backInVault = !!owner && owner.toLowerCase() === vault.contract_address!.toLowerCase();
+    // Written off on-chain (left without a sale): no longer a vault asset.
+    await this.setAssetListing(vault.id, nft, tokenId, backInVault ? AssetStatusLocked : 'released', null);
   }
 
   /**
@@ -984,11 +1003,14 @@ export class NftMarketService {
         if (!vault?.contract_address) continue;
         const nft = getAddress(listing.nft_contract);
         const tokenId = BigInt(listing.token_id);
+        // Filled is what Seaport says about the order, not who holds the NFT now (the vault
+        // settles on the same rule, so a buyer handing the NFT back cannot undo the sale).
+        const status = await this.seaportOrderStatus(listing.order_hash as Hex);
+        if (!status) continue;
         const owner = await this.ownerOf(nft, tokenId);
-        if (!owner) continue;
-        const inVault = owner.toLowerCase() === vault.contract_address.toLowerCase();
+        const inVault = !!owner && owner.toLowerCase() === vault.contract_address.toLowerCase();
 
-        if (!inVault) {
+        if (status.filled) {
           const res = await this.positionService.sendNftListingTx(
             vault.id,
             'settleNftListing',
@@ -1001,8 +1023,9 @@ export class NftMarketService {
             { id: listing.id },
             { status: EvmNftListingStatus.sold, close_tx_hash: res.txHash, proceeds_wei: gross.toString() }
           );
-          await this.setAssetListing(vault.id, nft, tokenId, AssetStatusSold, Number(listing.price_wei) / 1e18);
-          await this.adjustProceedsRow(vault.id, gross);
+          // Sold, then handed back before settlement: the vault holds it again.
+          await this.setAssetListing(vault.id, nft, tokenId, inVault ? AssetStatusLocked : AssetStatusSold, null);
+          await this.adjustProceedsRow(vault.id, (res.event?.net as bigint | undefined) ?? gross);
           this.events.emit('nft_listing.sold', {
             vaultId: vault.id,
             listingId: listing.id,
@@ -1013,9 +1036,12 @@ export class NftMarketService {
             txHash: res.txHash,
           });
           this.logger.log(`Listing ${listing.id} sold to ${owner}; booked ${gross} wei tx=${res.txHash}`);
-        } else if (listing.expires_at.getTime() <= Date.now()) {
+        } else if (!inVault || listing.expires_at.getTime() <= Date.now()) {
+          // Expired, or the NFT left without a sale (seized or burned): the vault writes it off.
           await this.cancelListing(vault, listing);
-          this.logger.log(`Listing ${listing.id} expired; NFT back in custody`);
+          this.logger.log(
+            `Listing ${listing.id} ${inVault ? 'expired; NFT back in custody' : 'closed; NFT left without a sale'}`
+          );
         } else if (!listing.opensea_posted && Date.now() - listing.created_at.getTime() < 3600_000) {
           // OpenSea may lag behind the listNft block; retry posting for the first hour.
           await this.postListingToOpenSea(listing);
@@ -1047,9 +1073,14 @@ export class NftMarketService {
       };
       const existing = await this.assets.findOne({ where: where as any });
       if (existing) {
-        let total = BigInt(String(existing.quantity).split('.')[0]) + wei;
-        if (total < 0n) total = 0n;
-        await this.assets.update({ id: existing.id }, { quantity: total.toString() as any });
+        // One SQL update, so concurrent sales and buys cannot overwrite each other.
+        await this.assets
+          .createQueryBuilder()
+          .update()
+          .set({ quantity: () => 'GREATEST(quantity + CAST(:delta AS numeric), 0)' } as any)
+          .where('id = :id', { id: existing.id })
+          .setParameters({ delta: wei.toString() })
+          .execute();
       } else if (wei > 0n) {
         await this.assets.save(
           this.assets.create({
@@ -1195,6 +1226,21 @@ export class NftMarketService {
   private async offersBlocked(vault: MarketplaceVaultRef, nft: Address, tokenId: bigint): Promise<boolean> {
     if (!vault.contract_address) return false;
     return isContractTransferBlocked(this.client, nft, tokenId, getAddress(vault.contract_address));
+  }
+
+  /** Seaport state of a listing order, or null when it cannot be read. */
+  private async seaportOrderStatus(orderHash: Hex): Promise<{ filled: boolean; cancelled: boolean } | null> {
+    try {
+      const [, isCancelled, totalFilled, totalSize] = (await this.client.readContract({
+        address: SEAPORT_1_6,
+        abi: SEAPORT_ORDER_STATUS_ABI,
+        functionName: 'getOrderStatus',
+        args: [orderHash],
+      })) as readonly [boolean, boolean, bigint, bigint];
+      return { filled: totalSize > 0n && totalFilled >= totalSize, cancelled: isCancelled };
+    } catch {
+      return null;
+    }
   }
 
   private async ownerOf(nft: Address, tokenId: bigint): Promise<Address | null> {
