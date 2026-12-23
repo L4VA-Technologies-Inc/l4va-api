@@ -91,11 +91,16 @@ export class OpenSeaPricingService {
   /** Image URL OpenSea shows for one token, or null when unknown (testnet, no key, API error). */
   async getNftImageUrl(contract: string, tokenId: string): Promise<string | null> {
     if (this.isMock || !this.apiKey) return null;
+    const key = `img:${contract.toLowerCase()}:${tokenId}`;
+    const cached = this.cache.get<string | null>(key);
+    if (cached !== undefined) return cached;
     try {
       const res = await this.get(`/chain/${this.chain}/contract/${contract}/nfts/${tokenId}`);
       const nft = res?.nft;
-      const url = nft?.image_url || nft?.display_image_url || null;
-      return typeof url === 'string' && url.length > 0 ? url : null;
+      const raw = nft?.image_url || nft?.display_image_url || null;
+      const url = typeof raw === 'string' && raw.length > 0 ? raw : null;
+      this.cache.set(key, url, 3600);
+      return url;
     } catch (err) {
       this.logger.debug(`OpenSea image lookup ${contract}#${tokenId} failed: ${(err as Error).message}`);
       return null;

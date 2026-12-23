@@ -466,6 +466,7 @@ export const VAULT_ABI = [
           { name: 'market', type: 'address' },
           { name: 'digest', type: 'bytes32' },
           { name: 'proceeds', type: 'uint256' },
+          { name: 'orderId', type: 'bytes32' },
         ],
       },
     ],

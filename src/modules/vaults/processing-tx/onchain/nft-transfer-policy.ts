@@ -1,10 +1,13 @@
-import { BaseError, parseAbi, zeroAddress, type Address, type Hex } from 'viem';
+import { BaseError, encodeFunctionData, parseAbi, zeroAddress, zeroHash, type Address, type Hex } from 'viem';
 
 const CREATOR_TOKEN_ABI = parseAbi(['function getTransferValidator() view returns (address)']);
 const TRANSFER_VALIDATOR_ABI = parseAbi([
   'function validateTransfer(address caller, address from, address to, uint256 tokenId) view',
 ]);
-const LISTING_PROBE_ABI = parseAbi(['function pendingListingProceeds() view returns (uint256)']);
+const LISTING_PROBE_ABI = parseAbi(['function nftListing(address nftContract, uint256 tokenId) view']);
+const ADAPTER_PROBE_ABI = parseAbi([
+  'function orderStatus(bytes32 orderId) view returns (bool filled, bool cancelled)',
+]);
 
 /** Any externally owned address works as the recipient: only the sender rule is probed. */
 const PROBE_RECIPIENT: Address = '0x000000000000000000000000000000000000dEaD';
@@ -47,13 +50,29 @@ export async function isContractTransferBlocked(
 }
 
 /** Only vaults that can receive a sale directly from the marketplace have this getter. */
-export async function vaultSupportsNftListing(client: any, vault: Address): Promise<boolean> {
-  return client
-    .readContract({ address: vault, abi: LISTING_PROBE_ABI, functionName: 'pendingListingProceeds' })
+export async function vaultSupportsNftListing(client: any, vault: Address, adapter?: Address): Promise<boolean> {
+  // Two generations: vaults that settle by marketplace order status return 5 words from
+  // `nftListing` and need an adapter with `orderStatus`; the first listing vaults return 4
+  // words and need the first adapter. A vault only lists through an adapter of its generation.
+  const data = encodeFunctionData({
+    abi: LISTING_PROBE_ABI,
+    functionName: 'nftListing',
+    args: [zeroAddress, 0n],
+  });
+  let words: number;
+  try {
+    const res = await client.call({ to: vault, data });
+    words = res?.data ? (res.data.length - 2) / 64 : 0;
+  } catch (err) {
+    // Missing function: the call reverts. Anything else is an RPC problem.
+    if (err instanceof BaseError && err.walk(e => /Revert|ZeroData/.test((e as Error).name))) return false;
+    throw err;
+  }
+  if (words !== 4 && words !== 5) return false;
+  if (!adapter) return true;
+  const adapterHasOrderStatus = await client
+    .readContract({ address: adapter, abi: ADAPTER_PROBE_ABI, functionName: 'orderStatus', args: [zeroHash] })
     .then(() => true)
-    .catch((err: unknown) => {
-      // Missing function: the call reverts or returns no data. Anything else is an RPC problem.
-      if (err instanceof BaseError && err.walk(e => /Revert|ZeroData/.test((e as Error).name))) return false;
-      throw err;
-    });
+    .catch(() => false);
+  return adapterHasOrderStatus === (words === 5);
 }

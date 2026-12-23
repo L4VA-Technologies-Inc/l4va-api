@@ -492,9 +492,13 @@ export class SystemSettingsService implements OnModuleInit {
 
   /**
    * Shortest voting window for a vault with `holders` VT holders (both chains). Small vaults
-   * (fewer than 10 holders) can vote in 1 hour; others need 24 hours. 5 min on testnet.
+   * (fewer than 10 holders) can vote in 1 hour; others need 24 hours. 5 min on testnet;
+   * MIN_VOTING_DURATION_MS overrides.
    */
   minVotingDurationFor(holders: number): number {
+    // MIN_VOTING_DURATION_MS overrides both rules (e.g. staging on mainnet).
+    const override = this.durationOverride('MIN_VOTING_DURATION_MS');
+    if (override) return override;
     if (!this.isMainnet) return 300000;
     return holders < 10 ? 3600000 : 86400000;
   }

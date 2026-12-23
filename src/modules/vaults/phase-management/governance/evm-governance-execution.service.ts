@@ -639,7 +639,7 @@ export class EvmGovernanceExecutionService implements OnModuleInit {
             }
             const res = await this.positionService.sellNft(vault.id, exec.params);
             this.logger.log(`${tag}: sold via offer ${exec.offer.id} gross=${res.grossProceeds} tx=${res.txHash}`);
-            await this.nftMarketService.recordSaleProceeds(vault.id, BigInt(res.grossProceeds ?? 0));
+            await this.nftMarketService.recordSaleProceeds(vault.id, BigInt(res.netProceeds ?? 0));
           } else {
             const res = await this.positionService.closePosition(vault.id, exec.params);
             await this.positionsRepository.update(
