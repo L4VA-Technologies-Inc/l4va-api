@@ -5,7 +5,6 @@
  * stops half way continues with the same manifest and never repeats a paid step.
  */
 import {
-  Blockfrost,
   Lucid,
   fromText,
   getAddressDetails,
@@ -29,6 +28,8 @@ import {
   basketDatumAssets,
 } from './basket-templates';
 import { BasketAsset, BasketState, VOID, assetUnit, encodeBasketMintAction, encodeBasketState } from './basket.codec';
+
+import { createLucidBlockfrostProvider } from '@/common/cardano/blockfrost-lucid';
 
 const STATE_NAME = fromText('state');
 /** Preprod: ADA set apart in token-free outputs for the contract scripts (~145) and the stake deposits. */
@@ -163,10 +164,7 @@ export async function deployBasketVault(d: BasketDeployInput): Promise<BasketReg
     log(`   confirmed ${txHash}`);
   };
 
-  const lucid = await Lucid(
-    new Blockfrost(`https://cardano-${d.network.toLowerCase()}.blockfrost.io/api/v0`, d.blockfrostKey),
-    network
-  );
+  const lucid = await Lucid(createLucidBlockfrostProvider(d.blockfrostKey, network), network);
   const adminKeyHash = getAddressDetails(admin).paymentCredential!.hash;
   lucid.selectWallet.fromPrivateKey(adminSKey);
   if (getAddressDetails(await lucid.wallet().address()).paymentCredential!.hash !== adminKeyHash) {

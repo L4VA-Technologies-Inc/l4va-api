@@ -47,6 +47,7 @@ import { Asset } from '@/database/asset.entity';
 import { AssetsWhitelistEntity } from '@/database/assetsWhitelist.entity';
 import { Claim } from '@/database/claim.entity';
 import { Proposal } from '@/database/proposal.entity';
+import { REGULAR_PROPOSALS } from '@/database/proposal.filters';
 import { Snapshot } from '@/database/snapshot.entity';
 import { TokenVerification } from '@/database/token-verification.entity';
 import { Transaction } from '@/database/transaction.entity';
@@ -2746,7 +2747,7 @@ export class GovernanceService {
     limit: number = 10,
     userId?: string
   ): Promise<PaginatedResponseDto<GetProposalsResItem>> {
-    // AI vaults (Catalyst pilot): proposals live in the pilot engine until phase 2.
+    // AI vaults (Catalyst pilot): counted and executed by the pilot engine, by their own rules.
     const aiVault = await this.aiVaultGovernance?.refByVaultId(vaultId);
     if (aiVault) return this.aiVaultGovernance!.list(aiVault, page, limit, userId) as never;
 
@@ -2761,6 +2762,7 @@ export class GovernanceService {
     // Exclude UNPAID proposals from public list (they're awaiting payment)
     const [proposals, total] = await this.proposalRepository.findAndCount({
       where: {
+        ...REGULAR_PROPOSALS,
         vaultId,
         status: Not(ProposalStatus.UNPAID),
       },
@@ -3006,7 +3008,7 @@ export class GovernanceService {
     if (aiProposal) return aiProposal as never;
 
     const proposal = await this.proposalRepository.findOne({
-      where: { id: proposalId },
+      where: { ...REGULAR_PROPOSALS, id: proposalId },
       relations: ['vault', 'snapshot'],
       select: {
         vault: {
@@ -3428,7 +3430,7 @@ export class GovernanceService {
     if (aiVote) return aiVote as never;
 
     const proposal = await this.proposalRepository.findOne({
-      where: { id: proposalId },
+      where: { ...REGULAR_PROPOSALS, id: proposalId },
       relations: ['vault'],
     });
 
@@ -3629,7 +3631,7 @@ export class GovernanceService {
   ): Promise<{ success: boolean; message: string; txHash: string }> {
     // Fetch proposal to validate
     const proposal = await this.proposalRepository.findOne({
-      where: { id: proposalId },
+      where: { ...REGULAR_PROPOSALS, id: proposalId },
       relations: ['vault', 'creator'],
     });
 
@@ -3912,7 +3914,7 @@ export class GovernanceService {
     userId: string
   ): Promise<{ success: boolean; message: string; refundTxHash?: string }> {
     const proposal = await this.proposalRepository.findOne({
-      where: { id: proposalId },
+      where: { ...REGULAR_PROPOSALS, id: proposalId },
       relations: ['creator'],
     });
 

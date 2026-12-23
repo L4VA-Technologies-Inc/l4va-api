@@ -1,5 +1,14 @@
 import { Expose } from 'class-transformer';
-import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, OneToMany, CreateDateColumn, JoinColumn } from 'typeorm';
+import {
+  Check,
+  Entity,
+  PrimaryGeneratedColumn,
+  Column,
+  ManyToOne,
+  OneToMany,
+  CreateDateColumn,
+  JoinColumn,
+} from 'typeorm';
 
 import {
   MarketplaceActionDto,
@@ -19,7 +28,12 @@ import { User } from './user.entity';
 import { Vault } from './vault.entity';
 import { Vote } from './vote.entity';
 
+/** Only AI vault proposals (AI_PROPOSAL_TYPES) may have no creator: the AI or the vault admin opens them. */
 @Entity()
+@Check(
+  'CHK_proposal_creator',
+  `"creator_id" IS NOT NULL OR "proposal_type"::text IN ('ai_rebalance', 'mandate_change', 'pause', 'unpause', 'set_fee')`
+)
 export class Proposal {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -270,12 +284,12 @@ export class Proposal {
   abstain?: boolean;
 
   @Expose({ name: 'creator' })
-  @ManyToOne(() => User, { nullable: false, onDelete: 'CASCADE' })
+  @ManyToOne(() => User, { nullable: true, onDelete: 'CASCADE' })
   @JoinColumn({ name: 'creator_id' })
-  creator: User;
+  creator: User | null;
 
-  @Column({ name: 'creator_id' })
-  creatorId: string;
+  @Column({ name: 'creator_id', type: 'uuid', nullable: true })
+  creatorId: string | null;
 
   @Expose({ name: 'vault' })
   @ManyToOne(() => Vault, vault => vault.proposals, { eager: true, nullable: false, onDelete: 'CASCADE' })

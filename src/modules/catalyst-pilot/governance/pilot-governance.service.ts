@@ -1,7 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, LessThanOrEqual, Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 
 import { defaultBasketMandate } from '../basket/basket-templates';
 import type { VaultCore } from '../basket/basket-vault.service';
@@ -11,6 +11,7 @@ import type { PilotVaultRef } from '../registry/pilot-vault.ref';
 import { PilotVaultService } from '../vault/pilot-vault.service';
 import { defaultMandate } from '../vault/vault-templates';
 
+import { AiProposalStore } from './ai-proposal.store';
 import { MAX_FEE_BPS, MIN_FEE_BPS, PilotAdminTxService } from './pilot-admin-tx.service';
 import {
   PILOT_ACTIONS,
@@ -18,8 +19,7 @@ import {
   PilotMarketAction,
   PilotProposal,
   PilotProposalMode,
-  PilotVote,
-} from './pilot-governance.entities';
+} from './pilot-governance.types';
 import { PilotHoldersService } from './pilot-holders.service';
 import { PILOT_KIND, PilotSnapshotService } from './pilot-snapshot.service';
 
@@ -106,8 +106,7 @@ export class PilotGovernanceService {
     private readonly holders: PilotHoldersService,
     private readonly ai: AiGovernanceService,
     private readonly adminTx: PilotAdminTxService,
-    @InjectRepository(PilotProposal) private readonly proposals: Repository<PilotProposal>,
-    @InjectRepository(PilotVote) private readonly votes: Repository<PilotVote>,
+    private readonly proposals: AiProposalStore,
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly dataSource: DataSource
   ) {}
@@ -198,20 +197,16 @@ export class PilotGovernanceService {
     return this.open(v, action, rationale, 'ai', { ...ctx.snapshot, extra: ctx.snapshot.extra }, mandate, ctx);
   }
 
-  hasOpen(v: Pick<PilotVaultRef, 'scriptHash'>): Promise<boolean> {
-    return this.proposals.exist({ where: { vault_script_hash: v.scriptHash, status: 'active' } });
+  async hasOpen(v: Pick<PilotVaultRef, 'scriptHash'>): Promise<boolean> {
+    return (await this.proposals.count({ scriptHash: v.scriptHash, status: ['active'] })) > 0;
   }
 
   list(v: PilotVaultRef): Promise<PilotProposal[]> {
-    return this.proposals.find({
-      where: { vault_script_hash: v.scriptHash },
-      order: { created_at: 'DESC' },
-      take: 50,
-    });
+    return this.proposals.find({ scriptHash: v.scriptHash }, { take: 50 });
   }
 
   async vote(userId: string, proposalId: string, support: boolean): Promise<PilotProposal> {
-    const p = await this.proposals.findOne({ where: { id: proposalId } });
+    const p = await this.proposals.get(proposalId);
     if (!p) throw new NotFoundException('proposal not found');
     const v = await this.registry.byScriptHash(p.vault_script_hash);
     if (p.status !== 'active' || p.voting_ends_at.getTime() <= Date.now()) {
@@ -222,7 +217,7 @@ export class PilotGovernanceService {
     if (this.holders.isOwn(user.stake_address)) {
       throw new ForbiddenException('team wallets do not vote on the pilot vault');
     }
-    if (await this.votes.exist({ where: { proposal_id: p.id, stake_address: user.stake_address } })) {
+    if ((await this.proposals.votes([p.id], user.stake_address)).length) {
       throw new BadRequestException('this wallet already voted');
     }
 
@@ -236,16 +231,12 @@ export class PilotGovernanceService {
       );
     }
 
-    await this.votes.save({
-      proposal_id: p.id,
-      stake_address: user.stake_address,
-      user_id: userId,
+    return this.proposals.castVote(p.id, {
+      userId,
+      stakeAddress: user.stake_address,
       support,
       weight: weight.toString(),
     });
-    const column = support ? 'yes_weight' : 'no_weight';
-    await this.proposals.increment({ id: p.id }, column, weight.toString() as never);
-    return this.proposals.findOneOrFail({ where: { id: p.id } });
   }
 
   /**
@@ -282,9 +273,7 @@ export class PilotGovernanceService {
   private async finalizeVault(v: PilotVaultRef): Promise<void> {
     await this.confirmSubmitted(v);
     const mandate = await this.getMandate(v);
-    const due = await this.proposals.find({
-      where: { status: 'active', voting_ends_at: LessThanOrEqual(new Date()), vault_script_hash: v.scriptHash },
-    });
+    const due = await this.proposals.find({ scriptHash: v.scriptHash, status: ['active'], endedBy: new Date() });
     for (const due_p of due) {
       const p = await this.recount(v, due_p);
       const { passed } = tally(p, mandate?.quorumPct ?? 10, mandate?.vetoPct ?? 10);
@@ -298,9 +287,7 @@ export class PilotGovernanceService {
 
   /** submitted -> executed once on chain; expired unseen -> resend (if still valid) or failed. */
   private async confirmSubmitted(v: PilotVaultRef): Promise<void> {
-    const sent = await this.proposals.find({
-      where: { status: 'submitted', vault_script_hash: v.scriptHash },
-    });
+    const sent = await this.proposals.find({ scriptHash: v.scriptHash, status: ['submitted'] });
     for (const p of sent) {
       if (!p.execution_tx) continue;
       const validTo = p.execution_valid_to?.getTime() ?? 0;
@@ -420,8 +407,7 @@ export class PilotGovernanceService {
       throw new BadRequestException('no VT is held outside our own wallets yet: nobody can vote');
     }
     const holderSnapshot = await this.holders.holderSnapshot(v, state.vtName);
-    return this.proposals.save({
-      vault_script_hash: v.scriptHash,
+    return this.proposals.create(v, state.vtName, {
       action,
       rationale,
       source,
@@ -434,7 +420,6 @@ export class PilotGovernanceService {
       trigger: ctx?.trigger ? jsonSafe(ctx.trigger) : null,
       mode,
       voting_ends_at: new Date(Date.now() + windowHours * 3_600_000),
-      status: 'active',
     });
   }
 
@@ -453,13 +438,13 @@ export class PilotGovernanceService {
    * after voting stops counting for the first wallet (no double voting by transfer).
    */
   private async recount(v: PilotVaultRef, p: PilotProposal): Promise<PilotProposal> {
-    const cast = await this.votes.find({ where: { proposal_id: p.id } });
+    const cast = await this.proposals.votes([p.id]);
     let yes = 0n;
     let no = 0n;
     for (const vote of cast) {
       const now = await this.vtBalance(v, vote.stake_address);
       const w = voteWeight(BigInt(vote.weight), now, p.holder_snapshot, vote.stake_address);
-      if (w.toString() !== vote.weight) await this.votes.update(vote.id, { weight: w.toString() });
+      if (w.toString() !== vote.weight) await this.proposals.setVoteWeight(vote.id, w.toString());
       if (vote.support) yes += w;
       else no += w;
     }

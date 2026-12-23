@@ -2403,7 +2403,7 @@ export class VaultsService {
     queryBuilder.andWhere(
       pilotEnabled()
         ? `(vault.vault_archetype <> :aiLiquid OR EXISTS (
-        SELECT 1 FROM catalyst_pilot_vault pv WHERE pv.vault_id = vault.id AND pv.status = 'active'
+        SELECT 1 FROM ai_vault pv WHERE pv.vault_id = vault.id AND pv.status = 'active'
       ))`
         : 'vault.vault_archetype <> :aiLiquid',
       { aiLiquid: VaultArchetype.ai_liquid }

@@ -3,7 +3,7 @@ import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn, UpdateDateCol
 export type PilotVaultDeployStatus = 'running' | 'failed' | 'done';
 
 /** One vault being created from the admin form: what was asked, how far it got. */
-@Entity('catalyst_pilot_vault_deploy')
+@Entity('ai_vault_deploy')
 export class PilotVaultDeploy {
   @PrimaryGeneratedColumn('uuid')
   id: string;

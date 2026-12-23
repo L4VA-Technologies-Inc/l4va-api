@@ -7,7 +7,7 @@ export type PilotVaultStatus = 'active' | 'hidden' | 'retired';
  * own script hash / VT policy / treasury). Rows are added by an admin after the
  * deploy script ran; the API checks the on-chain datum against the asset registry.
  */
-@Entity('catalyst_pilot_vault')
+@Entity('ai_vault')
 export class PilotVault {
   @PrimaryGeneratedColumn('uuid')
   id: string;

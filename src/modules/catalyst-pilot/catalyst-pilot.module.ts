@@ -7,11 +7,12 @@ import { BasketVaultService } from './basket/basket-vault.service';
 import { CatalystPilotController } from './catalyst-pilot.controller';
 import { PilotVaultCreateService } from './create/pilot-vault-create.service';
 import { PilotVaultDeploy } from './create/pilot-vault-deploy.entity';
+import { AiProposal } from './governance/ai-proposal.entity';
+import { AiProposalStore } from './governance/ai-proposal.store';
 import { AiVaultGovernanceFacade } from './governance/ai-vault-governance.facade';
 import { PilotAdminTxService } from './governance/pilot-admin-tx.service';
 import { PilotAiAdapter } from './governance/pilot-ai.adapter';
 import { PilotGovernanceController } from './governance/pilot-governance.controller';
-import { PilotProposal, PilotVote } from './governance/pilot-governance.entities';
 import { PilotGovernanceService } from './governance/pilot-governance.service';
 import { PilotHoldersService } from './governance/pilot-holders.service';
 import { PilotSnapshotService } from './governance/pilot-snapshot.service';
@@ -35,7 +36,7 @@ import { AlertsModule } from '@/modules/alerts/alerts.module';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([PilotProposal, PilotVote, PilotVault, PilotVaultDeploy, User, Vault]),
+    TypeOrmModule.forFeature([AiProposal, PilotVault, PilotVaultDeploy, User, Vault]),
     AlertsModule,
     AiGovernanceModule,
   ],
@@ -58,6 +59,7 @@ import { AlertsModule } from '@/modules/alerts/alerts.module';
     PilotHoldersService,
     PilotSnapshotService,
     PilotAdminTxService,
+    AiProposalStore,
     PilotGovernanceService,
     PilotAiAdapter,
     PilotAccessService,

@@ -11,6 +11,7 @@ import {
 import { BasketVaultService, BasketView, VaultCore } from '../basket/basket-vault.service';
 import type { BasketRebalanceQuote, InKindQuote } from '../basket/basket.math';
 import { PilotErrorTracker } from '../monitor/pilot-error-tracker';
+import { ChainReader, chainReader, koiosUp } from '../pilot-chain';
 import { PilotConfigService } from '../pilot-config.service';
 import { PythPriceService } from '../pyth/pyth-price.service';
 import type { PilotVaultRef } from '../registry/pilot-vault.ref';
@@ -718,14 +719,14 @@ export class PilotVaultService {
     return utxo;
   }
 
-  private readClient(ev: Evolution): ReturnType<ReturnType<Evolution['Client']['make']>['withKoios']> {
-    const chain = this.cfg.network === 'mainnet' ? ev.mainnet : ev.preprod;
-    return ev.Client.make(chain).withKoios({ baseUrl: this.cfg.koiosUrl, token: this.cfg.koiosToken });
+  private readClient(ev: Evolution): ChainReader {
+    return chainReader(ev, this.cfg);
   }
 
   /** Evolution is ESM-only; load it lazily from this CommonJS app. */
-  private ev(): Promise<Evolution> {
+  private async ev(): Promise<Evolution> {
     this.evolution ??= import('@evolution-sdk/evolution');
+    await koiosUp(this.cfg);
     return this.evolution;
   }
 }

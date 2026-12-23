@@ -33,8 +33,8 @@ export enum ProposalType {
   /** Cardano: close the vault's running (plain) expansion early. */
   CANCEL_EXPANSION = 'cancel_expansion',
   /**
-   * AI vaults (archetype ai_liquid). Until phase 2 they live in catalyst_pilot_proposal and
-   * reach clients through the governance facade; the values exist so they display and filter.
+   * AI vaults (archetype ai_liquid), see AI_PROPOSAL_TYPES. Counted and executed by the pilot
+   * engine (extra fields in ai_proposal), never by the regular governance jobs.
    */
   AI_REBALANCE = 'ai_rebalance',
   MANDATE_CHANGE = 'mandate_change',
@@ -42,6 +42,19 @@ export enum ProposalType {
   UNPAUSE = 'unpause',
   SET_FEE = 'set_fee',
 }
+
+/**
+ * Proposals of AI vaults. They share the proposal / vote tables but have their own rules (veto,
+ * weight by stake key, on-chain execution), so every regular job must leave them alone:
+ * see REGULAR_PROPOSALS in database/proposal.filters.ts.
+ */
+export const AI_PROPOSAL_TYPES: readonly ProposalType[] = [
+  ProposalType.AI_REBALANCE,
+  ProposalType.MANDATE_CHANGE,
+  ProposalType.PAUSE,
+  ProposalType.UNPAUSE,
+  ProposalType.SET_FEE,
+];
 
 export enum MarketplaceAction {
   SELL = 'sell', // Renamed from LIST to align with ExecType.SELL

@@ -1,11 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
-import { InjectRepository } from '@nestjs/typeorm';
-import { In, MoreThan, Repository } from 'typeorm';
 
-import { PilotProposal } from '../governance/pilot-governance.entities';
+import { AiProposalStore } from '../governance/ai-proposal.store';
 import { pythFeedKey } from '../governance/pilot-snapshot.service';
+import { cardanoApiGet } from '../pilot-chain';
 import { PilotConfigService } from '../pilot-config.service';
 import { pilotEnabled } from '../pilot-enabled';
 import { PYTH_FEED, STRATEGY_SIGNAL_FEEDS, USDCX_DECIMALS } from '../pilot.constants';
@@ -57,7 +56,7 @@ export class PilotMonitorService {
     private readonly market: MarketDataService,
     private readonly errors: PilotErrorTracker,
     private readonly alerts: AlertsService,
-    @InjectRepository(PilotProposal) private readonly proposals: Repository<PilotProposal>
+    private readonly proposals: AiProposalStore
   ) {}
 
   /** Last results (what the admin page shows); runs a check when there are none yet. */
@@ -150,12 +149,14 @@ export class PilotMonitorService {
       }
     }
 
-    const recent = await this.proposals.find({
-      where: [
-        { vault_script_hash: v.scriptHash, status: In(['submitted', 'active']) },
-        { vault_script_hash: v.scriptHash, status: 'failed', created_at: MoreThan(new Date(now - 7 * 86_400_000)) },
-      ],
-    });
+    const recent = [
+      ...(await this.proposals.find({ scriptHash: v.scriptHash, status: ['submitted', 'active'] })),
+      ...(await this.proposals.find({
+        scriptHash: v.scriptHash,
+        status: ['failed'],
+        createdAfter: new Date(now - 7 * 86_400_000),
+      })),
+    ];
     input.proposals = recent.map(p => ({
       id: p.id,
       status: p.status,
@@ -185,7 +186,7 @@ export class PilotMonitorService {
     }
   }
 
-  /** Admin wallet ADA (Koios); undefined when not configured or the lookup fails. */
+  /** Admin wallet ADA (Koios, else the Cardano API); undefined when not configured or the lookup fails. */
   private async adminLovelace(): Promise<number | undefined> {
     const address = this.config.get<string>('CATALYST_ADMIN_ADDRESS');
     if (!address) return undefined;
@@ -197,11 +198,15 @@ export class PilotMonitorService {
         headers,
         body: JSON.stringify({ _addresses: [address] }),
       });
-      if (!res.ok) return undefined;
+      if (!res.ok) throw new Error(String(res.status));
       const [row] = (await res.json()) as { balance?: string }[];
       return row?.balance !== undefined ? Number(row.balance) : undefined;
     } catch {
-      return undefined;
+      const row = await cardanoApiGet<{ amount: { unit: string; quantity: string }[] }>(
+        this.cfg,
+        `/addresses/${address}`
+      ).catch(() => null);
+      return row ? Number(row.amount.find(a => a.unit === 'lovelace')?.quantity ?? 0) : undefined;
     }
   }
 }

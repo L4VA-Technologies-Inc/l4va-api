@@ -7,8 +7,8 @@ import { PilotAdminGuard } from '../pilot-admin.guard';
 import { PilotEnabledGuard } from '../pilot-enabled';
 import { PilotVaultRegistryService } from '../registry/pilot-vault-registry.service';
 
-import { PilotAction, PilotProposal } from './pilot-governance.entities';
 import { PilotGovernanceService } from './pilot-governance.service';
+import { PilotAction, PilotProposal } from './pilot-governance.types';
 import { PILOT_KIND, pythFeedKey } from './pilot-snapshot.service';
 
 import { AiDecisionLog } from '@/modules/ai-governance/ai-governance.entities';

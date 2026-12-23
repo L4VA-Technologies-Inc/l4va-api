@@ -42,8 +42,8 @@ import { RegimeRule } from '../../modules/ai-governance/ai-governance.types';
 import { MarketDataService } from '../../modules/ai-governance/market-data.service';
 import { regimeOf } from '../../modules/ai-governance/trigger-engine';
 import { CatalystPilotModule } from '../../modules/catalyst-pilot/catalyst-pilot.module';
+import { AiProposalStore } from '../../modules/catalyst-pilot/governance/ai-proposal.store';
 import { PilotAdminTxService } from '../../modules/catalyst-pilot/governance/pilot-admin-tx.service';
-import { PilotProposal } from '../../modules/catalyst-pilot/governance/pilot-governance.entities';
 import { PilotGovernanceService } from '../../modules/catalyst-pilot/governance/pilot-governance.service';
 import { PilotMonitorService } from '../../modules/catalyst-pilot/monitor/pilot-monitor.service';
 import { MACRO_FEEDS, STRATEGY_SIGNAL_FEEDS } from '../../modules/catalyst-pilot/pilot.constants';
@@ -185,7 +185,7 @@ async function cycle(
   ref: PilotVaultRef,
   gov: PilotGovernanceService,
   users: Repository<User>,
-  proposals: Repository<PilotProposal>
+  proposals: AiProposalStore
 ): Promise<void> {
   const holder = env('CATALYST_TEST_HOLDER_ADDRESS');
   const stake = stakeOf(holder);
@@ -214,7 +214,7 @@ async function cycle(
   const run = await gov.aiPropose(ref);
   console.log(`AI: ${run.outcome} - ${run.reason}`);
   if (run.outcome !== 'proposed' || !run.proposalId) return;
-  let p = await proposals.findOneByOrFail({ id: run.proposalId });
+  let p = await proposals.get(run.proposalId);
   console.log(
     `proposal ${p.id}: ${JSON.stringify(p.action)}; outside supply ${p.supply_at_open}, own ${p.own_vt_at_open}`
   );
@@ -232,12 +232,12 @@ async function cycle(
 }
 
 /** Runs the governance cron until the proposal is final (executed / failed / expired / rejected). */
-async function settle(gov: PilotGovernanceService, proposals: Repository<PilotProposal>, id: string): Promise<void> {
+async function settle(gov: PilotGovernanceService, proposals: AiProposalStore, id: string): Promise<void> {
   const deadline = Date.now() + 20 * 60_000;
   let last = '';
   while (Date.now() < deadline) {
     await gov.finalize();
-    const p = await proposals.findOneByOrFail({ id });
+    const p = await proposals.get(id);
     const line = `${p.status}${p.execution_tx ? ` tx ${p.execution_tx}` : ''} attempts=${p.execution_attempts}${p.error ? ` (${p.error})` : ''}`;
     if (line !== last) console.log(`proposal ${id}: ${line}`);
     last = line;
@@ -342,8 +342,8 @@ async function main(): Promise<void> {
       await show('after redeem');
     }
     if (step === 'settle') {
-      const proposals = app.get<Repository<PilotProposal>>(getRepositoryToken(PilotProposal));
-      const open = await proposals.findOne({ where: { status: 'submitted' }, order: { created_at: 'DESC' } });
+      const proposals = app.get(AiProposalStore);
+      const [open] = await proposals.find({ scriptHash: ref.scriptHash, status: ['submitted'] }, { take: 1 });
       if (!open) throw new Error('no submitted proposal to settle');
       await settle(app.get(PilotGovernanceService), proposals, open.id);
       await show('end');
@@ -351,7 +351,7 @@ async function main(): Promise<void> {
     if (step === 'propose') {
       // ACTION_JSON = a PilotAction; in an `auto` mandate it runs after the veto window (no vote).
       const gov = app.get(PilotGovernanceService);
-      const proposals = app.get<Repository<PilotProposal>>(getRepositoryToken(PilotProposal));
+      const proposals = app.get(AiProposalStore);
       const p = await gov.adminPropose(ref, JSON.parse(env('ACTION_JSON')), 'E2E admin action');
       console.log(
         `proposal ${p.id}: ${JSON.stringify(p.action)} mode=${p.mode} ends ${p.voting_ends_at.toISOString()}`
@@ -361,12 +361,7 @@ async function main(): Promise<void> {
       await show('end');
     }
     if (step === 'cycle' || step === 'all') {
-      await cycle(
-        ref,
-        app.get(PilotGovernanceService),
-        app.get(getRepositoryToken(User)),
-        app.get(getRepositoryToken(PilotProposal))
-      );
+      await cycle(ref, app.get(PilotGovernanceService), app.get(getRepositoryToken(User)), app.get(AiProposalStore));
       await show('end');
     }
   } finally {

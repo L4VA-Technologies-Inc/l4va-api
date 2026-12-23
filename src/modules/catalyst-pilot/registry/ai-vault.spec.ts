@@ -1,7 +1,8 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { pilotProposalTitle, toProposalItem } from '../governance/ai-vault-governance.facade';
-import type { PilotProposal } from '../governance/pilot-governance.entities';
+import { pilotProposalTitle } from '../governance/ai-proposal.format';
+import { toProposalItem } from '../governance/ai-vault-governance.facade';
+import type { PilotProposal } from '../governance/pilot-governance.types';
 
 import { aiVaultFields, marketFields, vtTicker } from './ai-vault-sync.service';
 import { toAiVaultBlock } from './ai-vault-view.service';

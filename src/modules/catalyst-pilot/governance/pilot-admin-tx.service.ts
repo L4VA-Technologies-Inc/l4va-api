@@ -23,7 +23,7 @@ import {
 } from '../vault/liquid-vault.codec';
 import { PilotVaultService } from '../vault/pilot-vault.service';
 
-import { PilotMarketAction as PilotAction } from './pilot-governance.entities';
+import { PilotMarketAction as PilotAction } from './pilot-governance.types';
 
 export interface SentTx {
   txHash: string;
@@ -272,11 +272,8 @@ export class PilotAdminTxService {
 
   private async lucid(): Promise<LucidEvolution> {
     const network = this.cfg.network === 'mainnet' ? 'Mainnet' : 'Preprod';
-    const url = `https://cardano-${network.toLowerCase()}.blockfrost.io/api/v0`;
-    const key =
-      network === 'Mainnet'
-        ? this.config.get<string>('BLOCKFROST_API_KEY_MAINNET') || this.config.get<string>('BLOCKFROST_API_KEY')
-        : this.config.get<string>('BLOCKFROST_API_KEY');
-    return Lucid(new Blockfrost(url, key), network);
+    const api = this.cfg.blockfrost;
+    if (!api) throw new Error('BLOCKFROST_API_KEY or CARDANO_API_URL is not configured');
+    return Lucid(new Blockfrost(api.url, api.key), network);
   }
 }

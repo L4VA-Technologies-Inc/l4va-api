@@ -3,6 +3,8 @@ import { ConfigService } from '@nestjs/config';
 
 import { CardanoNetwork, NetworkAssets, PILOT_NETWORKS } from './pilot.constants';
 
+import { cardanoApiBaseUrl } from '@/common/cardano/blockfrost-api';
+
 /** Env-driven pilot settings. All lists are comma separated. */
 /** Registered message tag of the L4VA project in the Catalyst Pilot 2026 (prefix + project id). */
 export const CATALYST_TAG_VALUE = 'catalyst-pilot-2026:l4va';
@@ -48,7 +50,7 @@ export class PilotConfigService {
 
   /**
    * Extra declared footprint ids beyond the vault registry (CATALYST_FOOTPRINT_SCRIPT_HASHES), e.g. a
-   * retired pre-factory vault. Vaults themselves come from catalyst_pilot_vault.
+   * retired pre-factory vault. Vaults themselves come from ai_vault.
    */
   get footprintScriptHashes(): string[] {
     return this.list('CATALYST_FOOTPRINT_SCRIPT_HASHES');
@@ -85,14 +87,22 @@ export class PilotConfigService {
     return Number(this.config.get<string>('CATALYST_WINDOW_END_EPOCH') ?? 687);
   }
 
-  /** Blockfrost (second relay for submits), if a key is configured. */
+  /**
+   * The app's Blockfrost-compatible API: Demeter when CARDANO_API_URL is set (its key may be in the
+   * URL, so treat it as a secret), else hosted Blockfrost. Second relay for submits and the source
+   * AI vaults fall back to when Koios fails.
+   */
   get blockfrost(): { url: string; key: string } | undefined {
     const mainnet = this.network === 'mainnet';
     const key = mainnet
       ? this.config.get<string>('BLOCKFROST_API_KEY_MAINNET') || this.config.get<string>('BLOCKFROST_API_KEY')
       : this.config.get<string>('BLOCKFROST_API_KEY');
-    if (!key) return undefined;
-    return { url: `https://cardano-${mainnet ? 'mainnet' : 'preprod'}.blockfrost.io/api/v0`, key };
+    const custom = (
+      (mainnet && this.config.get<string>('CARDANO_API_URL_MAINNET')) ||
+      this.config.get<string>('CARDANO_API_URL')
+    )?.trim();
+    if (!key && !custom) return undefined;
+    return { url: cardanoApiBaseUrl(this.network, custom), key: key ?? '' };
   }
 
   /**

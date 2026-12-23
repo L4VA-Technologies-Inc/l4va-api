@@ -23,7 +23,7 @@ export const vtTicker = (hex: string): string => Buffer.from(hex, 'hex').toStrin
 /**
  * The `vaults` row of a pilot vault: its public identity (/vaults/:id, lists, governance), as
  * planned in catalyst-pilot/18-ai-vaults-as-regular-vaults.md. The engine stays in
- * catalyst_pilot_vault (vault_id points here). Pure: no I/O.
+ * ai_vault (vault_id points here). Pure: no I/O.
  */
 export function aiVaultFields(row: PilotVault, vtNameHex: string): Partial<Vault> {
   const isBasket = row.template === BASKET_TEMPLATE;

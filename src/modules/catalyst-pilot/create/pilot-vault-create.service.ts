@@ -14,6 +14,7 @@ import { LessThan, Repository } from 'typeorm';
 import { BasketManifest, deployBasketVault } from '../basket/basket-deployer';
 import { BASKET_MAX_ASSETS, BASKET_MIN_STABLE_PCT, assetName } from '../basket/basket-templates';
 import { PilotGovernanceService } from '../governance/pilot-governance.service';
+import { cardanoApiAll } from '../pilot-chain';
 import { PilotConfigService } from '../pilot-config.service';
 import { PythPriceService } from '../pyth/pyth-price.service';
 import { PilotVaultRegistryService } from '../registry/pilot-vault-registry.service';
@@ -204,18 +205,11 @@ export class PilotVaultCreateService {
   }
 
   private async adaFree(): Promise<number> {
-    const { admin, blockfrostKey } = this.keys();
-    const utxos: AddressUtxo[] = [];
-    for (let page = 1; ; page++) {
-      const res = await fetch(
-        `https://cardano-preprod.blockfrost.io/api/v0/addresses/${admin}/utxos?count=100&page=${page}`,
-        { headers: { project_id: blockfrostKey }, signal: AbortSignal.timeout(10_000) }
-      );
-      if (!res.ok) throw new ServiceUnavailableException('the project wallet could not be read, try again');
-      const batch = (await res.json()) as AddressUtxo[];
-      utxos.push(...batch);
-      if (batch.length < 100) return spendableAda(utxos);
-    }
+    const { admin } = this.keys();
+    const utxos = await cardanoApiAll<AddressUtxo>(this.cfg, `/addresses/${admin}/utxos`).catch(() => {
+      throw new ServiceUnavailableException('the project wallet could not be read, try again');
+    });
+    return spendableAda(utxos);
   }
 
   private start(row: PilotVaultDeploy, checked: CheckedCreateVault): void {
@@ -351,7 +345,8 @@ export class PilotVaultCreateService {
       return v;
     };
     return {
-      blockfrostKey: need('BLOCKFROST_API_KEY'),
+      // Empty is fine with CARDANO_API_URL: that key can be part of the URL.
+      blockfrostKey: this.cfg.blockfrost?.key ?? need('BLOCKFROST_API_KEY'),
       pythToken: need('PYTH_PRO_ACCESS_TOKEN'),
       admin: need('CATALYST_ADMIN_ADDRESS'),
       adminSKey: need('CATALYST_ADMIN_S_KEY'),
