@@ -13,7 +13,9 @@ export class PilotHoldersService {
     if (!stakeAddresses.length) return 0n;
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (this.cfg.koiosToken) headers.Authorization = `Bearer ${this.cfg.koiosToken}`;
-    const res = await fetch(`${this.cfg.koiosUrl}/account_assets`, {
+    // Only this token: Koios returns at most 1000 rows, so a wallet with many assets would lose its VT.
+    const filter = `policy_id=eq.${v.scriptHash}&asset_name=eq.${vtName}`;
+    const res = await fetch(`${this.cfg.koiosUrl}/account_assets?${filter}`, {
       method: 'POST',
       headers,
       body: JSON.stringify({ _stake_addresses: stakeAddresses }),

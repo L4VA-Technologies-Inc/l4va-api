@@ -18,7 +18,10 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { SnakeNamingStrategy } from 'typeorm-naming-strategies';
 
 import { Vault } from '../../database/vault.entity';
+import { AuthModule } from '../../modules/auth/auth.module';
 import { CatalystPilotModule } from '../../modules/catalyst-pilot/catalyst-pilot.module';
+import { PriceModule } from '../../modules/price/price.module';
+import { RedisModule } from '../../modules/redis/redis.module';
 
 import { AiVaultDevController } from './ai-vault-dev.controller';
 
@@ -49,6 +52,10 @@ process.env.CATALYST_PILOT_ENABLED ??= 'true';
       namingStrategy: new SnakeNamingStrategy(),
     }),
     CatalystPilotModule,
+    // Wallet login (and the profile), so a holder can vote on proposals from the page.
+    RedisModule,
+    PriceModule,
+    AuthModule,
     TypeOrmModule.forFeature([Vault]),
   ],
   // The AI-vault parts of /vaults/:id and governance, for the regular vault page (dev only).

@@ -15,6 +15,7 @@ import { PilotConfigService } from '../pilot-config.service';
 import { PythPriceService } from '../pyth/pyth-price.service';
 import type { PilotVaultRef } from '../registry/pilot-vault.ref';
 
+import { leanCoinSelection } from './coin-selection';
 import {
   PD,
   VaultState,
@@ -422,7 +423,7 @@ export class PilotVaultService {
       });
     }
 
-    const built = await tx.build();
+    const built = await tx.build({ coinSelection: leanCoinSelection(ev.Assets) });
     const unsigned = await built.toTransaction();
     return { txCbor: ev.Transaction.toCBORHex(unsigned), validToMs: Number(to) };
   }
@@ -519,7 +520,7 @@ export class PilotVaultService {
         label: BigInt(tag.label) as never,
         metadata: new Map([['msg', this.cfg.tagMessage(`rebalance ${p.side}`)]]) as never,
       })
-      .build();
+      .build({ coinSelection: leanCoinSelection(ev.Assets) });
     const unsigned = await built.toTransaction();
     return {
       txCbor: ev.Transaction.toCBORHex(unsigned),

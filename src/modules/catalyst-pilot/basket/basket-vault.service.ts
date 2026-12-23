@@ -3,6 +3,7 @@ import { BadRequestException, Injectable, ServiceUnavailableException } from '@n
 import { PilotConfigService } from '../pilot-config.service';
 import { PythPriceService } from '../pyth/pyth-price.service';
 import type { PilotVaultRef } from '../registry/pilot-vault.ref';
+import { leanCoinSelection } from '../vault/coin-selection';
 import {
   PD,
   RebalanceRules,
@@ -307,7 +308,7 @@ export class BasketVaultService {
         label: BigInt(tag.label) as never,
         metadata: new Map([['msg', this.cfg.tagMessage()]]) as never,
       })
-      .build();
+      .build({ coinSelection: leanCoinSelection(ev.Assets) });
     const unsigned = await built.toTransaction();
     return { txCbor: ev.Transaction.toCBORHex(unsigned), quote, validToMs: Number(to) };
   }
@@ -404,7 +405,7 @@ export class BasketVaultService {
         metadata: new Map([['msg', this.cfg.tagMessage(`rebalance ${p.side} #${p.index}`)]]) as never,
       });
     if (state.approver) tx = tx.addSigner({ keyHash: ev.KeyHash.fromHex(state.approver) as never });
-    const built = await tx.build();
+    const built = await tx.build({ coinSelection: leanCoinSelection(ev.Assets) });
     const unsigned = await built.toTransaction();
     return {
       txCbor: ev.Transaction.toCBORHex(unsigned),
@@ -505,7 +506,7 @@ export class BasketVaultService {
         datum: new ev.InlineDatum.InlineDatum({ data: data(bytes(v.scriptHash)) }),
       });
     }
-    const built = await tx.build();
+    const built = await tx.build({ coinSelection: leanCoinSelection(ev.Assets) });
     const unsigned = await built.toTransaction();
     return { txCbor: ev.Transaction.toCBORHex(unsigned), validToMs: Number(to) };
   }

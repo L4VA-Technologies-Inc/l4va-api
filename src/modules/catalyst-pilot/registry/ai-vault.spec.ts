@@ -72,6 +72,25 @@ describe('AI vault block', () => {
     const b = toAiVaultBlock(ref, view as never, null);
     expect(b).toMatchObject({ kind: 'single', navUsd: 1000, vtPriceUsd: 500, stablePct: 50, marketOpen: true });
     expect(b.assets[0]).toMatchObject({ id: 'gold', valueUsd: 500, weightPct: 50, maxWeightPct: null });
+    expect(b.canRedeemInKind).toBe(false);
+  });
+
+  it('offers the in-kind redeem only on baskets whose contract has it', () => {
+    const ref = toRef(row({ manifest: null }));
+    const block = (approver?: string): boolean =>
+      toAiVaultBlock(
+        ref,
+        {
+          kind: 'basket',
+          state: { vtSupply: 1_000_000n, pausedUntil: 0n, feeBps: 100n, approver },
+          assets: [],
+          usdcxHeld: '0',
+          navUsd: 1,
+        } as never,
+        null
+      ).canRedeemInKind;
+    expect(block('ab')).toBe(true);
+    expect(block()).toBe(false);
   });
 });
 

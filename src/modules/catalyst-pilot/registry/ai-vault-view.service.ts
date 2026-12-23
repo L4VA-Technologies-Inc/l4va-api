@@ -42,6 +42,8 @@ export interface AiVaultBlock {
   marketOpen: boolean;
   pausedUntil: number;
   feeBps: number;
+  /** Vault tokens can be burned for a share of every asset: no price needed, open while paused. */
+  canRedeemInKind: boolean;
   priceTimestampMs: number;
   assets: AiVaultAsset[];
   mandate: { version: number; aiEnabled: boolean; execution: string } | null;
@@ -79,6 +81,7 @@ export function toAiVaultBlock(
     return {
       ...base,
       kind: 'basket',
+      canRedeemInKind: view.state.approver !== undefined,
       marketOpen: view.marketOpen,
       assets: view.assets.map(a => ({
         id: a.id,
@@ -99,6 +102,7 @@ export function toAiVaultBlock(
   return {
     ...base,
     kind: 'single',
+    canRedeemInKind: false,
     marketOpen: v.asset.rejectClosedMarket ? session === 'regular' : true,
     assets: [
       {
@@ -149,7 +153,9 @@ export class AiVaultViewService {
       this.cache.set(vaultId, { at: Date.now(), block });
       return block;
     } catch (err) {
-      // No live price (Pyth outage, closed market) must not break the vault page.
+      // No live price (Pyth outage, closed market) must not break the vault page, and the in-kind
+      // exit needs none: it stays offered when the chain can be read.
+      const core = ref.kind === 'basket' ? await this.vault.readCore(ref).catch(() => null) : null;
       return {
         kind: ref.kind,
         slug: ref.slug,
@@ -164,6 +170,7 @@ export class AiVaultViewService {
         marketOpen: false,
         pausedUntil: 0,
         feeBps: 0,
+        canRedeemInKind: core?.approver !== undefined,
         priceTimestampMs: 0,
         assets: [],
         mandate,
