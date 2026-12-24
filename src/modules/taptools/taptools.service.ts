@@ -1399,8 +1399,9 @@ export class TaptoolsService {
         }
 
         if (asset.assetId === 'lovelace') {
-          const totalAdaValue = asset.quantity * 1e-6;
-          const acquiredAdaValue = asset.acquiredQuantity * 1e-6;
+          // quantity / acquiredQuantity are aggregated from `normalizedQuantity`, already in ADA.
+          const totalAdaValue = asset.quantity;
+          const acquiredAdaValue = asset.acquiredQuantity;
           assetsWithValues.push({
             ...asset,
             assetName: 'ADA',
@@ -1701,7 +1702,7 @@ export class TaptoolsService {
           try {
             // Handle ADA specially
             if (asset.assetId === 'lovelace') {
-              const totalAdaValue = asset.quantity * 1e-6;
+              const totalAdaValue = asset.quantity; // from `normalizedQuantity`, already in ADA
               totalValueAda += totalAdaValue;
               totalValueUsd += totalAdaValue * adaPrice;
               continue;

@@ -9,6 +9,7 @@ import { BlockchainService } from '../vaults/processing-tx/onchain/blockchain.se
 import { Datum1 } from '../vaults/processing-tx/onchain/types/type';
 import { getAddressFromHash, getUtxosExtract, getVaultUtxo } from '../vaults/processing-tx/onchain/utils/lib';
 
+import { acquireLovelace } from '@/common/cardano/acquire-lovelace';
 import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { Asset } from '@/database/asset.entity';
 import { AssetsWhitelistEntity } from '@/database/assetsWhitelist.entity';
@@ -203,7 +204,7 @@ export class DiagnosticService {
     // Calculate total ADA from acquisitions
     let totalAcquiredAda = 0;
     for (const tx of acquisitionTransactions) {
-      totalAcquiredAda += tx.amount || 0;
+      totalAcquiredAda += acquireLovelace(tx) / 1_000_000;
     }
 
     // Calculate total value of contributed assets
@@ -281,12 +282,12 @@ export class DiagnosticService {
     // Create mock acquirer claims
     for (const tx of acquisitionTransactions) {
       if (!tx.user || !tx.user.id) continue;
-      const adaSent = tx.amount || 0;
+      const adaSent = acquireLovelace(tx) / 1_000_000;
       if (adaSent <= 0) continue;
 
       const { vtReceived, multiplier } = this.distributionCalculationService.calculateAcquirerTokens({
-        adaSent,
-        totalAcquiredValueAda: totalAcquiredAda,
+        lovelaceSent: acquireLovelace(tx),
+        totalAcquiredLovelace: Math.round(totalAcquiredAda * 1_000_000),
         lpAdaAmount: lpResult.lpAdaAmount,
         lpVtAmount: lpResult.lpVtAmount,
         vtPrice: lpResult.vtPrice,
@@ -710,12 +711,12 @@ export class DiagnosticService {
     for (const tx of acquisitionTransactions) {
       if (!tx.user?.id) continue;
 
-      const adaSent = tx.amount || 0;
+      const adaSent = acquireLovelace(tx) / 1_000_000;
       if (adaSent <= 0) continue;
 
       const { vtReceived, multiplier } = this.distributionCalculationService.calculateAcquirerTokens({
-        adaSent,
-        totalAcquiredValueAda: totalAcquiredAda,
+        lovelaceSent: acquireLovelace(tx),
+        totalAcquiredLovelace: Math.round(totalAcquiredAda * 1_000_000),
         lpAdaAmount: lpResult.lpAdaAmount,
         lpVtAmount: lpResult.lpVtAmount,
         vtPrice: lpResult.vtPrice,
@@ -739,7 +740,7 @@ export class DiagnosticService {
     if (acquirerClaims.length > 0) {
       const minMultiplier = Math.min(...acquirerClaims.map(c => c.multiplier));
       for (const claim of acquirerClaims) {
-        claim.vtAmount = minMultiplier * claim.adaSent * 1_000_000;
+        claim.vtAmount = minMultiplier * Math.round(claim.adaSent * 1_000_000);
         claim.multiplier = minMultiplier;
       }
     }
