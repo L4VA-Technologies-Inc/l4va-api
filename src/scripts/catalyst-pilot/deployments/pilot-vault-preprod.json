@@ -1,0 +1,22 @@
+{
+  "network": "Preprod",
+  "admin": "addr_test1qq00mwhelhq3f32gfmawwmafycvxfsqzjd9ws7ppze8m6u8naz66v863459rh7kaqlvgrg09ypj79wn2ecr0kmzlgruq5hvtd6",
+  "mockPolicy": {
+    "policyId": "4406ca250abbf0871cc0af5e851d0dfd191f6df92847b10e3eb42c53",
+    "script": "8201818200581c1efdbaf9fdc114c5484efae76fa9261864c002934ae87821164fbd70"
+  },
+  "silverPolicy": "4406ca250abbf0871cc0af5e851d0dfd191f6df92847b10e3eb42c53",
+  "usdcxPolicy": "7b5325ce24586df69a8c3d0393d027516860bc8c725a926fcd2c5784",
+  "usdcxName": "5553444378",
+  "seed": {
+    "txHash": "7281bca32888b081a285b2521c03ba39fb01d26cd4de29f8cf3881ce5cc72c4a",
+    "outputIndex": 12
+  },
+  "scriptHash": "442d38d306b6593ac4725c787e933a8fc20bbd9b74aeef92a8ccaee4",
+  "scriptAddress": "addr_test1wpzz6wxnq6m9jwkywfw8sl5n828uyzaand62amuj4rx2aeq57vt4s",
+  "vtName": "54534c56524c",
+  "initialVt": "28000000",
+  "refScript": "12d280017867c3fa3c0fde392330353780c738c4a898e6184c2a04b6720b4b76#0",
+  "initTx": "9a456ab2addb7d43d1dfedaf3d402c88d2fb89fcf48151da33a9ea1632c3eb2c",
+  "updatedAt": "2026-11-30T16:32:17.848Z"
+}

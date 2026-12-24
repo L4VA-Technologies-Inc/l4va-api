@@ -8,6 +8,7 @@ import { ClaimsService } from '../../claims/claims.service';
 import { TransactionsService } from '../../processing-tx/offchain-tx/transactions.service';
 import { ExpansionService } from '../governance/expansion.service';
 
+import { acquireLovelace } from '@/common/cardano/acquire-lovelace';
 import { Asset } from '@/database/asset.entity';
 import { AssetsWhitelistEntity } from '@/database/assetsWhitelist.entity';
 import { Claim } from '@/database/claim.entity';
@@ -1063,21 +1064,15 @@ export class LifecycleService {
       });
 
       // Calculate total ADA from acquisitions
-      let totalAcquiredAda = 0;
-      const userAcquiredAdaMap: Record<string, number> = {};
+      let totalAcquiredLovelace = 0;
 
       // Group acquisition transactions by user for total calculations
       for (const tx of acquisitionTransactions) {
         if (!tx.user_id) continue;
 
-        totalAcquiredAda += tx.amount || 0;
-
-        // Track total per user for later calculations
-        if (!userAcquiredAdaMap[tx.user_id]) {
-          userAcquiredAdaMap[tx.user_id] = 0;
-        }
-        userAcquiredAdaMap[tx.user_id] += tx.amount || 0;
+        totalAcquiredLovelace += acquireLovelace(tx);
       }
+      const totalAcquiredAda = totalAcquiredLovelace / 1_000_000;
 
       const contributionTransactions = await this.transactionsRepository.find({
         where: {
@@ -1248,7 +1243,7 @@ export class LifecycleService {
         // This avoids needing to recalculate everything later
         const minAcquirerMultiplier =
           vtSupply > 0 && totalAcquiredAda > 0
-            ? Math.floor(((vtSupply - lpVtAmount) * ASSETS_OFFERED_PERCENT) / totalAcquiredAda)
+            ? Math.floor(((vtSupply - lpVtAmount) * ASSETS_OFFERED_PERCENT) / totalAcquiredLovelace)
             : Infinity;
 
         this.logger.log(
@@ -1352,10 +1347,10 @@ export class LifecycleService {
           if (!tx.user || !tx.user.id) continue;
 
           const userId = tx.user.id;
-          const adaSent = tx.amount || 0;
+          const lovelaceSent = acquireLovelace(tx);
 
           // Skip transactions with zero amount
-          if (adaSent <= 0) continue;
+          if (lovelaceSent <= 0) continue;
 
           try {
             // Check if a claim for this transaction already exists
@@ -1371,8 +1366,8 @@ export class LifecycleService {
             }
 
             const { vtReceived, multiplier } = this.distributionCalculationService.calculateAcquirerTokens({
-              adaSent,
-              totalAcquiredValueAda: totalAcquiredAda,
+              lovelaceSent,
+              totalAcquiredLovelace,
               lpAdaAmount,
               lpVtAmount: finalLpVtAmount,
               vtPrice,
@@ -1402,7 +1397,7 @@ export class LifecycleService {
 
             for (const claim of acquirerClaims) {
               const transaction = acquisitionTransactions.find(tx => tx.id === claim.transaction.id);
-              claim.amount = String(minMultiplier * transaction.amount);
+              claim.amount = String(minMultiplier * acquireLovelace(transaction));
               claim.multiplier = minMultiplier;
             }
 
@@ -2524,23 +2519,18 @@ export class LifecycleService {
         order: { created_at: 'ASC' },
       });
 
-      let totalAcquiredAda = 0;
-      const userAcquiredAdaMap: Record<string, number> = {};
+      let totalAcquiredLovelace = 0;
 
       for (const tx of acquisitionTransactions) {
         if (!tx.user_id) continue;
-        totalAcquiredAda += tx.amount || 0;
-        if (!userAcquiredAdaMap[tx.user_id]) {
-          userAcquiredAdaMap[tx.user_id] = 0;
-        }
-        userAcquiredAdaMap[tx.user_id] += tx.amount || 0;
+        totalAcquiredLovelace += acquireLovelace(tx);
       }
+      const totalAcquiredAda = totalAcquiredLovelace / 1_000_000;
 
       await this.vaultRepository.update({ id: vault.id }, { total_acquired_value_ada: totalAcquiredAda });
 
       // Check threshold based on whether min_acquire_threshold is set
       const minThresholdLovelace = vault.min_acquire_threshold ?? null;
-      const totalAcquiredLovelace = Math.floor(totalAcquiredAda * 1_000_000);
 
       let meetsThreshold: boolean;
       if (minThresholdLovelace !== null && minThresholdLovelace > 0) {
@@ -2647,7 +2637,6 @@ export class LifecycleService {
 
         // Calculate ONE multiplier for the entire vault, excluding LP VT from supply
         // Multiplier = (vtSupply - lpVtAmount) / ADA acquired (in lovelace)
-        const totalAcquiredLovelace = totalAcquiredAda * 1_000_000;
         const distributableVtSupply = vtSupply - (hasLpConfigured ? lpVtAmount : 0);
         const vaultMultiplier =
           totalAcquiredLovelace > 0 ? Math.floor(distributableVtSupply / totalAcquiredLovelace) : 0;
@@ -2683,8 +2672,8 @@ export class LifecycleService {
 
         for (const tx of acquisitionTransactions) {
           if (!tx.user || !tx.user.id) continue;
-          const adaSent = tx.amount || 0;
-          if (adaSent <= 0) continue;
+          const lovelaceSent = acquireLovelace(tx);
+          if (lovelaceSent <= 0) continue;
 
           const claimExists = await this.claimRepository.exists({
             where: { transaction: { id: tx.id }, type: ClaimType.ACQUIRER },
@@ -2692,7 +2681,7 @@ export class LifecycleService {
           if (claimExists) continue;
 
           // Calculate claim amount: multiplier * ADA sent (in lovelace)
-          const claimAmount = vaultMultiplier * adaSent * 1_000_000;
+          const claimAmount = vaultMultiplier * lovelaceSent;
 
           acquirerClaims.push(
             this.claimRepository.create({

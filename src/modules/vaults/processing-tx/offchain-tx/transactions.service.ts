@@ -12,6 +12,7 @@ import { In, IsNull, Not, Repository } from 'typeorm';
 
 import { TransactionsResponseDto, TransactionsResponseItemsDto } from './dto/transactions-response.dto';
 
+import { acquireLovelaceSql } from '@/common/cardano/acquire-lovelace';
 import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { Asset } from '@/database/asset.entity';
 import { Proposal } from '@/database/proposal.entity';
@@ -1146,7 +1147,7 @@ export class TransactionsService {
           select: ['id', 'vault_status', 'expansion_phase_start', 'chain_type'],
         });
 
-      // Cardano only: the sum below treats `amount` as ADA. Robinhood amounts are wei, and the EVM
+      // Cardano only: the sum below reads `amount` as Cardano ADA/lovelace. Robinhood amounts are wei, and the EVM
       // flow reads the raise from the contract (`nativeCollected`), so nothing is written for it.
       if (!vault || vault.vault_status !== VaultStatus.acquire_expansion || vault.chain_type === ChainType.robinhood) {
         // Not in acquire expansion mode, nothing to update
@@ -1169,10 +1170,10 @@ export class TransactionsService {
       }
 
       // Sum all confirmed acquire transactions with isExpansionAcquire flag during the expansion phase
-      // Note: transaction.amount is stored in ADA, need to convert to lovelace
+      // Summed in lovelace, the unit of currentAdaRaised / maxAda
       const result = await this.transactionRepository
         .createQueryBuilder('tx')
-        .select('COALESCE(SUM(tx.amount), 0)', 'totalAda')
+        .select(`COALESCE(SUM(${acquireLovelaceSql('tx.amount')}), 0)`, 'totalLovelace')
         .where('tx.vault_id = :vaultId', { vaultId })
         .andWhere('tx.type = :type', { type: TransactionType.acquire })
         .andWhere('tx.status = :status', { status: TransactionStatus.confirmed })
@@ -1180,9 +1181,7 @@ export class TransactionsService {
         .andWhere('tx.is_expansion = :isExpansion', { isExpansion: true })
         .getRawOne();
 
-      // Convert ADA to lovelace for storage
-      const totalAdaFloat = parseFloat(result?.totalAda || '0');
-      const currentAdaRaisedLovelace = Math.round(totalAdaFloat * 1_000_000);
+      const currentAdaRaisedLovelace = Number(result?.totalLovelace || 0);
 
       // Update proposal metadata
       acquireExpansionProposal.metadata.acquireExpansion.currentAdaRaised = currentAdaRaisedLovelace;
@@ -1193,7 +1192,7 @@ export class TransactionsService {
       );
 
       this.logger.log(
-        `Updated acquire expansion ADA raised for vault ${vaultId}: ${currentAdaRaisedLovelace} lovelace (${totalAdaFloat.toFixed(2)} ADA)`
+        `Updated acquire expansion ADA raised for vault ${vaultId}: ${currentAdaRaisedLovelace} lovelace (${(currentAdaRaisedLovelace / 1_000_000).toFixed(2)} ADA)`
       );
     } catch (error) {
       this.logger.error(`Failed to update acquire expansion ADA raised for vault ${vaultId}:`, error);

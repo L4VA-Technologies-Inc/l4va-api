@@ -6,6 +6,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -108,9 +109,12 @@ import {
   isSpecFieldRequired,
   resolveVaultCreationSpecFromSettings,
 } from '@/modules/ai/spec/resolve-spec';
+import { pilotEnabled } from '@/modules/catalyst-pilot/pilot-enabled';
+import { AiVaultViewService } from '@/modules/catalyst-pilot/registry/ai-vault-view.service';
 import { DistributionCalculationService } from '@/modules/distribution/distribution-calculation.service';
 import { SystemSettingsService } from '@/modules/globals/system-settings';
 import { nftContractsOf, unverifiedEvmCollections } from '@/modules/nft-market/verified-collections';
+import { aiVaultResponse } from '@/modules/vaults/ai-vault.response';
 import { ClaimsService } from '@/modules/vaults/claims/claims.service';
 import { CollectionItemDto } from '@/modules/vaults/dto/get-collection-names.dto';
 import { AssetValuationMethod, AssetOriginType, AssetStatus, AssetType } from '@/types/asset.types';
@@ -292,7 +296,8 @@ export class VaultsService {
     private readonly evmCycleCloseService: EvmCycleCloseService,
     private readonly evmContractReader: EvmContractReader,
     private readonly evmContributionBackfillService: EvmContributionBackfillService,
-    private readonly blockchainWebhookService: BlockchainWebhookService
+    private readonly blockchainWebhookService: BlockchainWebhookService,
+    @Optional() private readonly aiVaults?: AiVaultViewService
   ) {
     this.scVersion = this.configService.get<string>('SC_VERSION') || '1.0.0'; // Current SC version
     this.isMainnet = this.configService.get<string>('CARDANO_NETWORK') === 'mainnet';
@@ -607,6 +612,10 @@ export class VaultsService {
         ? new Date(data.contributionOpenWindowTime)
         : null;
       const acquireOpenWindowTime = data.acquireOpenWindowTime ? new Date(data.acquireOpenWindowTime) : null;
+      // AI vaults come only from the Catalyst pilot deploy script + registration.
+      if (data.vaultArchetype === VaultArchetype.ai_liquid) {
+        throw new BadRequestException('AI vaults are created by the vault factory, not this form');
+      }
 
       // ========================================================================
       // CHAIN-SPECIFIC: Build and save the vault entity
@@ -1315,6 +1324,12 @@ export class VaultsService {
     }
 
     await this.assertPrivateVaultAccess(vault, userId);
+
+    // AI vaults (Catalyst pilot): no phases, contributions or LP; the engine has the live view.
+    if (vault.vault_archetype === VaultArchetype.ai_liquid) {
+      if (!pilotEnabled()) throw new BadRequestException('Vault not found');
+      return aiVaultResponse(vault, (await this.aiVaults?.block(vault.id)) ?? null);
+    }
 
     // Load only necessary fields from whitelists
     const [assetsWhitelist, acquirerWhitelist] = await Promise.all([
@@ -2381,6 +2396,18 @@ export class VaultsService {
     if (vaultArchetype) {
       queryBuilder.andWhere('vault.vault_archetype = :vaultArchetype', { vaultArchetype });
     }
+
+    // AI vaults are listed only while their factory entry is `active` (`hidden` = by link only,
+    // `retired` = read only); the vaults row itself has no listing flag.
+    // With the pilot switched off none of them are listed.
+    queryBuilder.andWhere(
+      pilotEnabled()
+        ? `(vault.vault_archetype <> :aiLiquid OR EXISTS (
+        SELECT 1 FROM ai_vault pv WHERE pv.vault_id = vault.id AND pv.status = 'active'
+      ))`
+        : 'vault.vault_archetype <> :aiLiquid',
+      { aiLiquid: VaultArchetype.ai_liquid }
+    );
 
     // Apply sorting
     if (sortBy) {

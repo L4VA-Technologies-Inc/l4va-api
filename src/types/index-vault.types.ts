@@ -11,6 +11,12 @@
 export enum VaultArchetype {
   standard = 'standard',
   index_weighted = 'index_weighted',
+  /**
+   * AI vault of the Catalyst pilot (Cardano): one asset or a basket + USDCx, bought and redeemed
+   * at NAV priced by Pyth, rebalanced by AI proposals. The engine is the catalyst-pilot module
+   * (ai_vault.vault_id points at this vault); status is `live`.
+   */
+  ai_liquid = 'ai_liquid',
 }
 
 export const BPS = 10_000;

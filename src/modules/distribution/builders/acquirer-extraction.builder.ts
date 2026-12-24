@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config/dist/config.service';
 
 import { ExtractInput, ScriptInteraction, TransactionOutput, MintAsset } from '../distribution.types';
 
+import { acquireLovelace } from '@/common/cardano/acquire-lovelace';
 import { Claim } from '@/database/claim.entity';
 import { Vault } from '@/database/vault.entity';
 import { generate_tag_from_txhash_index, getAddressFromHash } from '@/modules/vaults/processing-tx/onchain/utils/lib';
@@ -62,13 +63,14 @@ export class AcquirerExtractionBuilder {
       const datumTag = generate_tag_from_txhash_index(originalTx.tx_hash, 0);
       const adaPairMultiplier = Number(vault.ada_pair_multiplier);
       const claimMultiplier = Number(claim.multiplier);
-      const originalAmount = Number(originalTx.amount);
+      // Multipliers are VT base units per lovelace
+      const lovelaceSent = acquireLovelace(originalTx);
 
-      const claimMintQuantity = claimMultiplier * (originalAmount * 1_000_000);
-      const vaultMintQuantity = adaPairMultiplier * originalAmount * 1_000_000;
+      const claimMintQuantity = claimMultiplier * lovelaceSent;
+      const vaultMintQuantity = adaPairMultiplier * lovelaceSent;
 
-      totalMintQuantity += (adaPairMultiplier + claimMultiplier) * (originalAmount * 1_000_000);
-      totalDispatchLovelace += Number(originalTx.amount) * 1_000_000;
+      totalMintQuantity += (adaPairMultiplier + claimMultiplier) * lovelaceSent;
+      totalDispatchLovelace += lovelaceSent;
 
       // Add script interaction for this claim's contribution UTXO
       scriptInteractions.push({

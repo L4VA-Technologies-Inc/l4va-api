@@ -10,6 +10,7 @@ import { GetAcquiredAssetsRes } from './dto/get-acquired-assets.res';
 import { AssetsFilterDto } from './dto/get-contributed-assets.req';
 import { AssetItemDto, GetContributedAssetsRes } from './dto/get-contributed-assets.res';
 
+import { acquireLovelaceSql } from '@/common/cardano/acquire-lovelace';
 import { Asset } from '@/database/asset.entity';
 import { Claim } from '@/database/claim.entity';
 import { Market } from '@/database/market.entity';
@@ -511,7 +512,7 @@ export class AssetsService {
         `SUM(
           CASE
             WHEN asset.type = :ethType THEN asset.quantity / 1000000000000000000.0
-            WHEN asset.type = :adaType THEN asset.quantity / 1000000.0
+            WHEN asset.type = :adaType THEN (${acquireLovelaceSql('asset.quantity')}) / 1000000.0
             WHEN asset.type = :ftType THEN asset.quantity / POWER(10, COALESCE(asset.decimals, 0))
             ELSE asset.quantity
           END
@@ -527,8 +528,7 @@ export class AssetsService {
                 * (CASE WHEN asset.policy_id LIKE '0x%' THEN CAST(:ethPriceInAda AS numeric) ELSE 1.0 END)
             WHEN asset.type = :ethType THEN
               (asset.quantity / 1000000000000000000.0) * COALESCE(NULLIF(asset.dex_price, 0), NULLIF(asset.floor_price, 0), :ethPriceInAda, 0)
-            -- Cardano acquires are stored in lovelace
-            WHEN asset.type = :adaType THEN asset.quantity / 1000000.0
+            WHEN asset.type = :adaType THEN (${acquireLovelaceSql('asset.quantity')}) / 1000000.0
             ELSE asset.quantity * COALESCE(asset.floor_price, asset.dex_price, 0)
           END
         )`,
@@ -581,8 +581,7 @@ export class AssetsService {
             ? ethPriceInAda
             : (asset.dex_price ?? asset.floor_price ?? 0) *
               (String(asset.policy_id ?? '').startsWith('0x') ? ethPriceInAda : 1);
-        // Cardano acquires are stored in lovelace (client sends raw lovelace since 2026-07)
-        const quantity = asset.type === AssetType.ADA ? Number(asset.quantity) / 1_000_000 : asset.normalizedQuantity;
+        const quantity = asset.normalizedQuantity;
         const effectiveValueAda = asset.type === AssetType.ADA ? quantity : quantity * effectivePriceAda;
         plain.quantity = quantity;
         plain.valueAda = effectiveValueAda;

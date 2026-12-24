@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 
+import { acquireLovelace } from '@/common/cardano/acquire-lovelace';
 import { Asset } from '@/database/asset.entity';
 import { Claim } from '@/database/claim.entity';
 import { AssetOriginType } from '@/types/asset.types';
@@ -38,10 +39,10 @@ interface MultiplierResult {
 }
 
 interface AcquirerTokenParams {
-  /** Amount of ADA sent by the acquirer (in ADA, not lovelace) */
-  adaSent: number;
-  /** Total ADA acquired from all acquirers */
-  totalAcquiredValueAda: number;
+  /** Lovelace sent by the acquirer (see acquireLovelace) */
+  lovelaceSent: number;
+  /** Total lovelace acquired from all acquirers */
+  totalAcquiredLovelace: number;
   /** Amount of VT tokens allocated to liquidity pool */
   lpVtAmount: number;
   /** Amount of ADA allocated to liquidity pool */
@@ -160,14 +161,14 @@ export class DistributionCalculationService {
   constructor() {}
 
   calculateAcquirerTokens(params: AcquirerTokenParams): AcquirerTokenResult {
-    const { adaSent, vtSupply, ASSETS_OFFERED_PERCENT, totalAcquiredValueAda, lpVtAmount } = params;
+    const { lovelaceSent, vtSupply, ASSETS_OFFERED_PERCENT, totalAcquiredLovelace, lpVtAmount } = params;
 
     // ((ADA sent to the vault / total acquire ADA) * Assets Offered Percent) * (VT Supply - LP VT)
-    const percentOfTotalAcquireAdaSent = this.round25(adaSent / totalAcquiredValueAda);
+    const percentOfTotalAcquireAdaSent = this.round25(lovelaceSent / totalAcquiredLovelace);
     const vtReceived = this.round25(percentOfTotalAcquireAdaSent * ASSETS_OFFERED_PERCENT * (vtSupply - lpVtAmount));
-    // adaSent is lovelace; on-chain mints multiplier × lovelace, so the multiplier is VT base units per lovelace
-    const multiplier = Math.floor(vtReceived / adaSent);
-    const adjustedVtAmount = multiplier * adaSent;
+    // On-chain mints multiplier × lovelace, so the multiplier is VT base units per lovelace
+    const multiplier = Math.floor(vtReceived / lovelaceSent);
+    const adjustedVtAmount = multiplier * lovelaceSent;
     return {
       vtReceived: adjustedVtAmount,
       multiplier,
@@ -384,7 +385,7 @@ export class DistributionCalculationService {
 
     const multiplier =
       acquirerClaims[0].multiplier ||
-      Math.floor(Number(acquirerClaims[0].amount) / Number(acquirerClaims[0].transaction.amount) / 1_000_000);
+      Math.floor(Number(acquirerClaims[0].amount) / acquireLovelace(acquirerClaims[0].transaction));
     acquireMultiplier.push(['', '', multiplier]);
 
     return {

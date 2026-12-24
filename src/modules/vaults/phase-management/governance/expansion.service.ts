@@ -5,6 +5,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, MoreThan, MoreThanOrEqual, Not, Repository } from 'typeorm';
 
+import { acquireLovelace } from '@/common/cardano/acquire-lovelace';
 import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { Asset } from '@/database/asset.entity';
 import { Claim } from '@/database/claim.entity';
@@ -905,10 +906,10 @@ export class ExpansionService {
               continue;
             }
 
-            // Amount is stored in ADA, convert to lovelace for calculation
-            const adaSentLovelace = (transaction.amount || 0) * 1_000_000;
+            // Prices are quoted per ADA
+            const adaSent = acquireLovelace(transaction) / 1_000_000;
 
-            if (adaSentLovelace <= 0) {
+            if (adaSent <= 0) {
               this.logger.warn(`Transaction ${transaction.id} has zero or negative amount, skipping`);
               continue;
             }
@@ -918,11 +919,11 @@ export class ExpansionService {
 
             if (expansionConfig.priceType === 'limit') {
               // Limit: VT = ADA (in ADA) * limitPrice (VT per 1 ADA)
-              const vtAmountRaw = transaction.amount * vtPrice;
+              const vtAmountRaw = adaSent * vtPrice;
 
               if (!Number.isFinite(vtAmountRaw) || vtAmountRaw < 0) {
                 this.logger.error(
-                  `Invalid VT calculation for transaction ${transaction.id}: ${vtAmountRaw} (ADA: ${transaction.amount}, limitPrice: ${vtPrice})`
+                  `Invalid VT calculation for transaction ${transaction.id}: ${vtAmountRaw} (ADA: ${adaSent}, limitPrice: ${vtPrice})`
                 );
                 continue;
               }
@@ -930,11 +931,11 @@ export class ExpansionService {
               vtAmount = Math.floor(vtAmountRaw * decimalMultiplier).toString();
             } else {
               // Market: VT = ADA (in ADA) / vtPrice (ADA per VT)
-              const vtAmountRaw = transaction.amount / vtPrice;
+              const vtAmountRaw = adaSent / vtPrice;
 
               if (!Number.isFinite(vtAmountRaw) || vtAmountRaw < 0) {
                 this.logger.error(
-                  `Invalid VT calculation for transaction ${transaction.id}: ${vtAmountRaw} (ADA: ${transaction.amount}, vtPrice: ${vtPrice})`
+                  `Invalid VT calculation for transaction ${transaction.id}: ${vtAmountRaw} (ADA: ${adaSent}, vtPrice: ${vtPrice})`
                 );
                 continue;
               }
@@ -943,9 +944,7 @@ export class ExpansionService {
             }
 
             if (vtAmount === '0') {
-              this.logger.warn(
-                `Calculated VT amount is 0 for transaction ${transaction.id} with ${transaction.amount} ADA`
-              );
+              this.logger.warn(`Calculated VT amount is 0 for transaction ${transaction.id} with ${adaSent} ADA`);
               continue;
             }
 
@@ -968,7 +967,7 @@ export class ExpansionService {
               status: ClaimStatus.PENDING,
               amount: String(vtAmount),
               proposal_id: expansionProposal.id,
-              description: `Acquire expansion: ${transaction.amount} ADA → ${Number(vtAmount) / decimalMultiplier} VT`,
+              description: `Acquire expansion: ${adaSent} ADA → ${Number(vtAmount) / decimalMultiplier} VT`,
               is_treasury_claim: true,
               metadata: {
                 isExpansion: true,
@@ -978,7 +977,7 @@ export class ExpansionService {
             createdClaims.push(claim);
 
             this.logger.log(
-              `Created acquire expansion claim for user ${transaction.user_id}: ${transaction.amount} ADA → ${Number(vtAmount) / decimalMultiplier} VT`
+              `Created acquire expansion claim for user ${transaction.user_id}: ${adaSent} ADA → ${Number(vtAmount) / decimalMultiplier} VT`
             );
           } catch (error) {
             this.logger.error(`Error creating claim for transaction ${transaction.id}: ${error.message}`, error.stack);
