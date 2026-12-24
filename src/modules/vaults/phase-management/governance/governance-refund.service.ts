@@ -11,6 +11,7 @@ import { EvmAdminSigner } from '../../processing-tx/onchain/evm-admin-signer.ser
 import { cardanoApiBaseUrl } from '@/common/cardano/blockfrost-api';
 import { formatCip674MetadataMessage } from '@/common/cardano/cip674-metadata';
 import { Proposal } from '@/database/proposal.entity';
+import { REGULAR_PROPOSALS } from '@/database/proposal.filters';
 import { Transaction } from '@/database/transaction.entity';
 import { ProposalStatus } from '@/types/proposal.types';
 import { TransactionStatus, TransactionType } from '@/types/transaction.types';
@@ -46,7 +47,7 @@ export class GovernanceRefundService {
     const throwOnFailure = options?.throwOnFailure ?? false;
 
     const proposal = await this.proposalRepository.findOne({
-      where: { id: proposalId },
+      where: { ...REGULAR_PROPOSALS, id: proposalId },
       relations: ['creator', 'vault'],
     });
 
@@ -300,7 +301,7 @@ export class GovernanceRefundService {
 
       while (hasMore) {
         const rejectedProposals = await this.proposalRepository.find({
-          where: { status: ProposalStatus.REJECTED },
+          where: { ...REGULAR_PROPOSALS, status: ProposalStatus.REJECTED },
           select: ['id'],
           skip: page * batchSize,
           take: batchSize,

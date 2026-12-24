@@ -41,6 +41,7 @@
     "@blockfrost/blockfrost-js": "^6.0.0",
     "@emurgo/cardano-message-signing-nodejs": "^1.1.0",
     "@emurgo/cardano-serialization-lib-nodejs": "^14.1.2",
+    "@evolution-sdk/evolution": "0.8.0",
     "@google-cloud/kms": "^5.2.1",
     "@google-cloud/secret-manager": "^6.1.1",
     "@google-cloud/storage": "^7.17.3",

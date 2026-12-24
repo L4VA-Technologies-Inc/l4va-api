@@ -66,10 +66,17 @@ export enum VaultStatus {
   terminating = 'terminating',
   expansion = 'expansion',
   acquire_expansion = 'acquire_expansion',
+  /**
+   * AI vaults (Catalyst pilot, archetype ai_liquid): buy / redeem open continuously, no phases.
+   * Deliberately absent from the phase, distribution, expansion and reward status lists, so
+   * the regular crons never pick these vaults up.
+   */
+  live = 'live',
 }
 
 /** Vault statuses included in search results */
 export const VAULT_SEARCH_STATUSES: VaultStatus[] = [
+  VaultStatus.live,
   VaultStatus.published,
   VaultStatus.expansion,
   VaultStatus.acquire_expansion,

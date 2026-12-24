@@ -7,6 +7,7 @@ import {
   InternalServerErrorException,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -46,6 +47,7 @@ import { Asset } from '@/database/asset.entity';
 import { AssetsWhitelistEntity } from '@/database/assetsWhitelist.entity';
 import { Claim } from '@/database/claim.entity';
 import { Proposal } from '@/database/proposal.entity';
+import { REGULAR_PROPOSALS } from '@/database/proposal.filters';
 import { Snapshot } from '@/database/snapshot.entity';
 import { TokenVerification } from '@/database/token-verification.entity';
 import { Transaction } from '@/database/transaction.entity';
@@ -53,6 +55,7 @@ import { User } from '@/database/user.entity';
 import { ExpansionScheduleStatus, VaultExpansionSchedule } from '@/database/vault-expansion-schedule.entity';
 import { Vault } from '@/database/vault.entity';
 import { Vote } from '@/database/vote.entity';
+import { AiVaultGovernanceFacade } from '@/modules/catalyst-pilot/governance/ai-vault-governance.facade';
 import { DexHunterPricingService } from '@/modules/dexhunter/dexhunter-pricing.service';
 import { DexHunterService } from '@/modules/dexhunter/dexhunter.service';
 import { SystemSettingsService } from '@/modules/globals/system-settings/system-settings.service';
@@ -230,7 +233,8 @@ export class GovernanceService {
     private readonly indexVaultService: IndexVaultService,
     private readonly evmLiquidityService: EvmLiquidityService,
     private readonly evmContractReader: EvmContractReader,
-    private readonly nftMarketService: NftMarketService
+    private readonly nftMarketService: NftMarketService,
+    @Optional() private readonly aiVaultGovernance?: AiVaultGovernanceFacade
   ) {
     this.isMainnet = this.configService.get<string>('CARDANO_NETWORK') === 'mainnet';
     this.poolAddress = this.configService.get<string>('POOL_ADDRESS');
@@ -2743,6 +2747,10 @@ export class GovernanceService {
     limit: number = 10,
     userId?: string
   ): Promise<PaginatedResponseDto<GetProposalsResItem>> {
+    // AI vaults (Catalyst pilot): counted and executed by the pilot engine, by their own rules.
+    const aiVault = await this.aiVaultGovernance?.refByVaultId(vaultId);
+    if (aiVault) return this.aiVaultGovernance!.list(aiVault, page, limit, userId) as never;
+
     const vaultExists = await this.vaultRepository.exists({
       where: { id: vaultId },
     });
@@ -2754,6 +2762,7 @@ export class GovernanceService {
     // Exclude UNPAID proposals from public list (they're awaiting payment)
     const [proposals, total] = await this.proposalRepository.findAndCount({
       where: {
+        ...REGULAR_PROPOSALS,
         vaultId,
         status: Not(ProposalStatus.UNPAID),
       },
@@ -2995,8 +3004,11 @@ export class GovernanceService {
   }
 
   async getProposal(proposalId: string, userId: string): Promise<GetProposalDetailRes> {
+    const aiProposal = await this.aiVaultGovernance?.detail(proposalId, userId);
+    if (aiProposal) return aiProposal as never;
+
     const proposal = await this.proposalRepository.findOne({
-      where: { id: proposalId },
+      where: { ...REGULAR_PROPOSALS, id: proposalId },
       relations: ['vault', 'snapshot'],
       select: {
         vault: {
@@ -3413,8 +3425,12 @@ export class GovernanceService {
   }
 
   async vote(proposalId: string, voteReq: VoteReq, userId: string): Promise<VoteRes> {
+    // AI vault proposals: no voting fee; weight = VT held at open (pilot rules).
+    const aiVote = await this.aiVaultGovernance?.vote(proposalId, voteReq.vote, userId);
+    if (aiVote) return aiVote as never;
+
     const proposal = await this.proposalRepository.findOne({
-      where: { id: proposalId },
+      where: { ...REGULAR_PROPOSALS, id: proposalId },
       relations: ['vault'],
     });
 
@@ -3615,7 +3631,7 @@ export class GovernanceService {
   ): Promise<{ success: boolean; message: string; txHash: string }> {
     // Fetch proposal to validate
     const proposal = await this.proposalRepository.findOne({
-      where: { id: proposalId },
+      where: { ...REGULAR_PROPOSALS, id: proposalId },
       relations: ['vault', 'creator'],
     });
 
@@ -3898,7 +3914,7 @@ export class GovernanceService {
     userId: string
   ): Promise<{ success: boolean; message: string; refundTxHash?: string }> {
     const proposal = await this.proposalRepository.findOne({
-      where: { id: proposalId },
+      where: { ...REGULAR_PROPOSALS, id: proposalId },
       relations: ['creator'],
     });
 
@@ -4057,6 +4073,9 @@ export class GovernanceService {
     action?: 'vote' | 'create_proposal',
     snapshotId?: string
   ): Promise<string> {
+    const aiVault = await this.aiVaultGovernance?.refByVaultId(vaultId);
+    if (aiVault) return this.aiVaultGovernance!.votingPower(aiVault, userId);
+
     // Check if distribution is processed - don't use cache during distribution
     const vault = await this.vaultRepository.findOne({
       where: { id: vaultId },
