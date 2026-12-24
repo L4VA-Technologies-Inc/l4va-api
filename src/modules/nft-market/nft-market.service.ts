@@ -1101,6 +1101,11 @@ export class NftMarketService {
     }
   }
 
+  /** A contributed NFT sold through `Vault.sellNft` (offer fill) left the vault. */
+  async markNftSold(vaultId: string, nft: Address, tokenId: bigint): Promise<void> {
+    await this.setAssetListing(vaultId, nft, tokenId, AssetStatusSold, null);
+  }
+
   private async setAssetListing(
     vaultId: string,
     nft: Address,
