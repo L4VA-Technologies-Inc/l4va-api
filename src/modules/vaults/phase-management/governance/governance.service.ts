@@ -42,6 +42,7 @@ import { totalVotingPower as snapshotVotingPower, votingBalances } from './votin
 
 import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { ipfsGatewayUrl } from '@/common/cardano/ipfs-gateway';
+import { toRawUnits, toWholeTokens } from '@/common/cardano/token-units';
 import { MIN_LP_LIQUIDITY_FOR_MARKET_EXPANSION } from '@/constants/expansion.constants';
 import { Asset } from '@/database/asset.entity';
 import { AssetsWhitelistEntity } from '@/database/assetsWhitelist.entity';
@@ -1353,7 +1354,7 @@ export class GovernanceService {
         // For DexHunter, fetch all assets and aggregate by token to allow multi-asset swaps
         const assetsByToken = new Map<
           string,
-          Array<Pick<Asset, 'id' | 'status' | 'type' | 'policy_id' | 'asset_id' | 'quantity' | 'name'>>
+          Array<Pick<Asset, 'id' | 'status' | 'type' | 'policy_id' | 'asset_id' | 'quantity' | 'decimals' | 'name'>>
         >();
 
         if (market?.toLowerCase() === 'dexhunter') {
@@ -1364,7 +1365,7 @@ export class GovernanceService {
               type: AssetType.FT,
               status: In([AssetStatus.LOCKED, AssetStatus.EXTRACTED]),
             },
-            select: ['id', 'status', 'type', 'policy_id', 'asset_id', 'quantity', 'name'],
+            select: ['id', 'status', 'type', 'policy_id', 'asset_id', 'quantity', 'decimals', 'name'],
           });
 
           // Group assets by token (policy_id + asset_id)
@@ -1623,10 +1624,20 @@ export class GovernanceService {
 
             const asset: Pick<
               Asset,
-              'id' | 'status' | 'type' | 'policy_id' | 'asset_id' | 'quantity' | 'name' | 'listing_tx_hash'
+              'id' | 'status' | 'type' | 'policy_id' | 'asset_id' | 'quantity' | 'decimals' | 'name' | 'listing_tx_hash'
             > = await this.assetRepository.findOne({
               where: { id: action.assetId },
-              select: ['id', 'status', 'type', 'policy_id', 'asset_id', 'quantity', 'name', 'listing_tx_hash'],
+              select: [
+                'id',
+                'status',
+                'type',
+                'policy_id',
+                'asset_id',
+                'quantity',
+                'decimals',
+                'name',
+                'listing_tx_hash',
+              ],
             });
 
             if (!asset) {
@@ -1643,27 +1654,29 @@ export class GovernanceService {
               }
 
               // Validate quantity against TOTAL available across all assets of this token
+              // The form and DexHunter use whole tokens; asset rows hold raw units
               const swapQuantity = parseFloat(action.quantity || '0');
+              const swapRaw = toRawUnits(swapQuantity, asset.decimals);
               const tokenKey = asset.policy_id + asset.asset_id;
               const allTokenAssets = assetsByToken.get(tokenKey) || [];
               const totalAvailable = allTokenAssets.reduce((sum, a) => sum + a.quantity, 0);
 
-              if (swapQuantity <= 0 || swapQuantity > totalAvailable) {
+              if (!(swapRaw > 0) || swapRaw > totalAvailable) {
                 throw new BadRequestException(
-                  `Invalid swap quantity for ${asset.name || 'token'}. Requested: ${swapQuantity}, Available across all assets: ${totalAvailable}.`
+                  `Invalid swap quantity for ${asset.name || 'token'}. Requested: ${swapQuantity}, Available across all assets: ${toWholeTokens(totalAvailable, asset.decimals)}.`
                 );
               }
 
               // Validate that swap quantity is a valid combination of individual asset quantities
               // This ensures we can swap complete asset entries (no partial swaps within an asset)
               const individualQuantities = allTokenAssets.map(a => a.quantity);
-              const isValidCombination = this.isValidQuantityCombination(swapQuantity, individualQuantities);
+              const isValidCombination = this.isValidQuantityCombination(swapRaw, individualQuantities);
 
               if (!isValidCombination) {
                 throw new BadRequestException(
                   `Invalid swap quantity for ${asset.name || 'token'}. ` +
                     `Amount ${swapQuantity} is not a valid combination of available asset quantities. ` +
-                    `Available individual amounts: [${individualQuantities.join(', ')}]. ` +
+                    `Available individual amounts: [${individualQuantities.map(q => toWholeTokens(q, asset.decimals)).join(', ')}]. ` +
                     `Please select a quantity that equals a sum of one or more of these amounts.`
                 );
               }
@@ -1691,7 +1704,7 @@ export class GovernanceService {
                   // This amount is high enough to exceed most minimums but reasonable for most pools
                   try {
                     const tokenId = asset.policy_id + asset.asset_id;
-                    const testAmount = Math.min(1_000_000, asset.quantity); // Use 1M or available quantity, whichever is smaller
+                    const testAmount = Math.min(1_000_000, toWholeTokens(asset.quantity, asset.decimals)); // Use 1M or available quantity, whichever is smaller
                     await this.dexHunterService.estimateSwap({
                       tokenIn: tokenId,
                       tokenOut: 'ADA',
@@ -1702,7 +1715,7 @@ export class GovernanceService {
                     throw new BadRequestException(
                       `Swap amount too low for token ${asset.policy_id.slice(0, 8)}...${asset.asset_id.slice(0, 8)}. ` +
                         `Quantity ${swapQuantity} is below the minimum liquidity threshold. ` +
-                        `Try using the maximum available amount (${asset.quantity}) or check DexHunter for minimum swap requirements.`
+                        `Try using the maximum available amount (${toWholeTokens(asset.quantity, asset.decimals)}) or check DexHunter for minimum swap requirements.`
                     );
                   } catch (maxError) {
                     // If higher amount also fails, pool genuinely doesn't exist
@@ -1796,7 +1809,7 @@ export class GovernanceService {
           for (const action of actions) {
             const asset = await this.assetRepository.findOne({
               where: { id: action.assetId },
-              select: ['id', 'policy_id', 'asset_id', 'quantity'],
+              select: ['id', 'policy_id', 'asset_id', 'quantity', 'decimals'],
             });
 
             // Get all assets for this token type
@@ -1806,8 +1819,8 @@ export class GovernanceService {
             // Sort by quantity descending (largest first) for greedy algorithm
             const sorted = [...allTokenAssets].sort((a, b) => b.quantity - a.quantity);
 
-            // Resolve which specific assets to use
-            const swapQuantity = parseFloat(action.quantity);
+            // Resolve which specific assets to use (raw units, like asset rows and wallet balances)
+            const swapQuantity = toRawUnits(parseFloat(action.quantity), asset.decimals);
             const resolvedAssets = [];
             let remaining = swapQuantity;
 
@@ -4993,7 +5006,7 @@ export class GovernanceService {
         type: AssetType.FT,
         status: In([AssetStatus.LOCKED, AssetStatus.EXTRACTED]),
       },
-      select: ['id', 'policy_id', 'asset_id', 'name', 'metadata', 'dex_price', 'quantity', 'status'],
+      select: ['id', 'policy_id', 'asset_id', 'name', 'metadata', 'dex_price', 'quantity', 'decimals', 'status'],
     });
 
     // Filter assets with available quantity
@@ -5056,6 +5069,7 @@ export class GovernanceService {
             name: asset.name,
             metadata: asset.metadata,
             dex_price: asset.dex_price,
+            decimals: asset.decimals,
             quantity: asset.quantity,
             lockedQuantity: lockedQty,
             extractedQuantity: extractedQty,
@@ -5081,6 +5095,7 @@ export class GovernanceService {
           name: string;
           metadata: any;
           dex_price: number;
+          decimals: number | null;
           quantity: number;
           lockedQuantity: number;
           extractedQuantity: number;
@@ -5101,7 +5116,9 @@ export class GovernanceService {
     return combinedAssetsList.map(asset => {
       const tokenId = asset.policy_id + asset.asset_id;
       const currentPriceAda = priceMap.get(tokenId) || asset.dex_price || null;
-      const totalQuantity = asset.quantity;
+      // Rows are summed in raw units; prices, the UI and DexHunter use whole tokens
+      const whole = (raw: number): number => toWholeTokens(raw, asset.decimals);
+      const totalQuantity = whole(asset.quantity);
       const estimatedAdaValue = currentPriceAda ? totalQuantity * currentPriceAda : null;
 
       // Sort records by quantity (smallest first) for greedy algorithm
@@ -5112,7 +5129,7 @@ export class GovernanceService {
       const swappableRecords = sortedRecords.filter(
         r => r.status === AssetStatus.LOCKED || r.status === AssetStatus.EXTRACTED
       );
-      const swappableAmounts = swappableRecords.map(r => r.quantity);
+      const rawAmounts = swappableRecords.map(r => r.quantity);
 
       return {
         id: asset.id, // First asset ID (for backwards compatibility)
@@ -5122,15 +5139,15 @@ export class GovernanceService {
         name: asset.name,
         image: asset.metadata?.image || null,
         quantity: totalQuantity, // Total across all statuses (locked + extracted + treasury)
-        lockedQuantity: asset.lockedQuantity, // In vault (needs extraction)
-        extractedQuantity: asset.extractedQuantity, // Already in treasury (ready to swap)
-        treasuryQuantity: asset.treasuryQuantity, // Currently in treasury wallet (from Blockfrost)
+        lockedQuantity: whole(asset.lockedQuantity), // In vault (needs extraction)
+        extractedQuantity: whole(asset.extractedQuantity), // Already in treasury (ready to swap)
+        treasuryQuantity: whole(asset.treasuryQuantity), // Currently in treasury wallet (from Blockfrost)
         currentPriceAda,
         estimatedAdaValue,
         lastPriceUpdate: new Date().toISOString(),
-        assetRecords: sortedRecords, // All individual asset records with IDs and status
-        availableAmounts: swappableAmounts, // LOCKED + EXTRACTED quantities (swappable)
-        validCombinations: this.calculateValidCombinations(swappableAmounts), // From LOCKED + EXTRACTED
+        assetRecords: sortedRecords.map(r => ({ ...r, quantity: whole(r.quantity) })), // All individual asset records with IDs and status
+        availableAmounts: rawAmounts.map(whole), // LOCKED + EXTRACTED quantities (swappable)
+        validCombinations: this.calculateValidCombinations(rawAmounts).map(whole), // From LOCKED + EXTRACTED
       };
     });
   }

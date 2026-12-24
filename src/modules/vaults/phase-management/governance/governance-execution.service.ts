@@ -20,6 +20,7 @@ import { VoteCountingService } from './vote-counting.service';
 import { totalVotingPower as snapshotVotingPower } from './voting-power.util';
 
 import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
+import { toWholeTokens } from '@/common/cardano/token-units';
 import { Asset } from '@/database/asset.entity';
 import { AssetsWhitelistEntity } from '@/database/assetsWhitelist.entity';
 import { Proposal } from '@/database/proposal.entity';
@@ -1952,7 +1953,7 @@ export class GovernanceExecutionService {
       // Fetch all FT assets from database (including EXTRACTED ones for reference)
       const assets = await this.assetRepository.find({
         where: Array.from(allAssetIds).map(id => ({ id })),
-        select: ['id', 'policy_id', 'asset_id', 'name', 'quantity', 'type', 'status'],
+        select: ['id', 'policy_id', 'asset_id', 'name', 'quantity', 'decimals', 'type', 'status'],
       });
 
       const assetMap = new Map(assets.map(asset => [asset.id, asset]));
@@ -2256,7 +2257,8 @@ export class GovernanceExecutionService {
 
         const swapResult = await this.dexHunterService.executeSwap(proposal.vaultId, {
           tokenIn,
-          amountIn: requestedAmount,
+          // Quantities above are raw units; DexHunter takes whole tokens
+          amountIn: toWholeTokens(requestedAmount, assetMap.get(primaryAssetId)?.decimals),
           slippage,
         });
 

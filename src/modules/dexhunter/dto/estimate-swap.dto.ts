@@ -10,7 +10,7 @@ export interface EstimateSwapInput {
   tokenOut: string;
 
   /**
-   * Amount of input token to swap (in base units)
+   * Amount of input token to swap (in whole tokens, not base units)
    */
   amountIn: number;
 
@@ -38,7 +38,7 @@ export interface EstimateSwapResponse {
   netPrice: number;
 
   /**
-   * Total amount of output token you will receive (in base units)
+   * Total amount of output token you will receive (in whole tokens, not base units)
    * - Includes slippage protection
    * - This is the minimum guaranteed output
    * @example 4050000 (4.05 ADA in lovelace)
@@ -46,7 +46,7 @@ export interface EstimateSwapResponse {
   totalOutput: number;
 
   /**
-   * Estimated output without slippage protection (in base units)
+   * Estimated output without slippage protection (in whole tokens, not base units)
    * - Best case scenario if price doesn't move
    * - Used to calculate actual slippage
    * @example 4100000 (4.10 ADA in lovelace)
@@ -110,12 +110,12 @@ export interface SwapSplit {
   dex: string;
 
   /**
-   * Amount of input token allocated to this DEX (in base units)
+   * Amount of input token allocated to this DEX (in whole tokens, not base units)
    */
   amountIn: number;
 
   /**
-   * Expected output amount from this DEX split (in base units)
+   * Expected output amount from this DEX split (in whole tokens, not base units)
    */
   amountOut: number;
 
