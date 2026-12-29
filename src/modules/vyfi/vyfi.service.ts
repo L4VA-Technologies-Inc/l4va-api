@@ -359,7 +359,11 @@ export class VyfiService {
    * @param minTokenA - Minimum amount of tokenA to receive (0 for no slippage protection)
    * @param minTokenB - Minimum amount of tokenB/ADA to receive (0 for no slippage protection)
    */
-  buildRemoveLiquidityDatum(returnAddress: string, minTokenA: number = 0, minTokenB: number = 0): string {
+  buildRemoveLiquidityDatum(
+    returnAddress: string,
+    minTokenA: number | bigint = 0,
+    minTokenB: number | bigint = 0
+  ): string {
     // Convert bech32 address to raw bytes
     const addressObj = Address.from_bech32(returnAddress);
     const addressBytesWithPrefix = addressObj.to_bytes();
@@ -398,35 +402,8 @@ export class VyfiService {
     // Nested constructor 0 for min amounts (this was missing!)
     datum += 'd8799f'; // Tag 121 (constructor 0) + 9f (indefinite array start)
 
-    // Add minTokenA as unsigned integer
-    if (minTokenA === 0) {
-      datum += '00';
-    } else if (minTokenA <= 23) {
-      datum += minTokenA.toString(16).padStart(2, '0');
-    } else if (minTokenA <= 255) {
-      datum += '18' + minTokenA.toString(16).padStart(2, '0');
-    } else if (minTokenA <= 65535) {
-      datum += '19' + minTokenA.toString(16).padStart(4, '0');
-    } else if (minTokenA <= 4294967295) {
-      datum += '1a' + minTokenA.toString(16).padStart(8, '0');
-    } else {
-      datum += '1b' + BigInt(minTokenA).toString(16).padStart(16, '0');
-    }
-
-    // Add minTokenB as unsigned integer
-    if (minTokenB === 0) {
-      datum += '00';
-    } else if (minTokenB <= 23) {
-      datum += minTokenB.toString(16).padStart(2, '0');
-    } else if (minTokenB <= 255) {
-      datum += '18' + minTokenB.toString(16).padStart(2, '0');
-    } else if (minTokenB <= 65535) {
-      datum += '19' + minTokenB.toString(16).padStart(4, '0');
-    } else if (minTokenB <= 4294967295) {
-      datum += '1a' + minTokenB.toString(16).padStart(8, '0');
-    } else {
-      datum += '1b' + BigInt(minTokenB).toString(16).padStart(16, '0');
-    }
+    datum += cborUint(BigInt(minTokenA));
+    datum += cborUint(BigInt(minTokenB));
 
     // Close nested constructor 0 (min amounts)
     datum += 'ff';
@@ -526,6 +503,50 @@ export class VyfiService {
     return {
       txHash: txHash,
     };
+  }
+
+  /**
+   * Remove-liquidity order paid and signed by any wallet (e.g. a vault treasury): inputs, change and
+   * the pool's payout all go to `walletAddress`, never to the admin wallet.
+   */
+  async removeLiquidityFromWallet(p: {
+    walletAddress: string;
+    signingKeyBech32: string;
+    lpTokenUnit: string;
+    lpAmount: bigint;
+    orderAddress: string;
+    minTokenA: bigint;
+    minTokenB: bigint;
+  }): Promise<{ txHash: string; outputIndex: number }> {
+    if (!p.orderAddress) throw new Error('Order address is required for removing liquidity');
+    if (p.lpAmount <= 0n) throw new Error('LP amount must be positive');
+
+    const datumHex = this.buildRemoveLiquidityDatum(p.walletAddress, p.minTokenA, p.minTokenB);
+    const network = this.networkId === 1 ? 'Mainnet' : 'Preprod';
+    const lucid = await Lucid(
+      new Blockfrost(
+        cardanoApiBaseUrl(network, this.configService.get<string>('CARDANO_API_URL')),
+        this.configService.get<string>('BLOCKFROST_API_KEY')
+      ),
+      network
+    );
+    lucid.selectWallet.fromAddress(p.walletAddress, await lucid.utxosAt(p.walletAddress));
+
+    const tx = await lucid
+      .newTx()
+      .pay.ToAddressWithData(
+        p.orderAddress,
+        { kind: 'asHash', value: datumHex },
+        { lovelace: BigInt(VYFI_CONSTANTS.MIN_REMOVAL_LP_ADA), [p.lpTokenUnit]: p.lpAmount }
+      )
+      .attachMetadata(674, { msg: ['VyFi: LP Remove Liquidity Order Request'] })
+      .complete({ changeAddress: p.walletAddress });
+
+    const signed = await tx.sign.withPrivateKey(p.signingKeyBech32).complete();
+    const txHash = await signed.submit();
+    this.logger.log(`VyFi remove-liquidity order from ${p.walletAddress}: ${txHash}`);
+    // The order is the first output (pay.* outputs come before change).
+    return { txHash, outputIndex: 0 };
   }
 
   /**
@@ -1743,4 +1764,15 @@ export class VyfiService {
   //     txHash: submitResponse.txHash,
   //   };
   // }
+}
+
+/** CBOR major type 0 (unsigned int), canonical length. */
+function cborUint(n: bigint): string {
+  if (n < 0n) throw new Error('Negative CBOR uint');
+  if (n <= 23n) return n.toString(16).padStart(2, '0');
+  if (n <= 0xffn) return '18' + n.toString(16).padStart(2, '0');
+  if (n <= 0xffffn) return '19' + n.toString(16).padStart(4, '0');
+  if (n <= 0xffffffffn) return '1a' + n.toString(16).padStart(8, '0');
+  if (n <= 0xffffffffffffffffn) return '1b' + n.toString(16).padStart(16, '0');
+  throw new Error('CBOR uint too large');
 }

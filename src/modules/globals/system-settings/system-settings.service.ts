@@ -688,6 +688,8 @@ export class SystemSettingsService implements OnModuleInit {
         return this.governanceFeeProposalExpansion;
       case 'cancel_expansion':
         return this.governanceFeeProposalExpansion;
+      case 'lp_migration':
+        return this.governanceFeeProposalMarketplaceAction;
       default:
         this.logger.warn(`Unknown proposal type: "${proposalType}" - returning 0`);
         return 0;

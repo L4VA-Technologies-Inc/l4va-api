@@ -32,6 +32,8 @@ export enum ProposalType {
   STOP_RECURRING_EXPANSION = 'stop_recurring_expansion',
   /** Cardano: close the vault's running (plain) expansion early. */
   CANCEL_EXPANSION = 'cancel_expansion',
+  /** Cardano: move the vault's liquidity from VyFi pools to Minswap V2 (via the treasury). */
+  LP_MIGRATION = 'lp_migration',
   /**
    * AI vaults (archetype ai_liquid), see AI_PROPOSAL_TYPES. Counted and executed by the pilot
    * engine (extra fields in ai_proposal), never by the regular governance jobs.

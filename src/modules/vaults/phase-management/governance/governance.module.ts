@@ -43,6 +43,7 @@ import { AlertsModule } from '@/modules/alerts/alerts.module';
 import { CatalystPilotModule } from '@/modules/catalyst-pilot/catalyst-pilot.module';
 import { DexHunterModule } from '@/modules/dexhunter/dexhunter.module';
 import { DistributionCalculationModule } from '@/modules/distribution/distribution-calculation.module';
+import { LpMigrationModule } from '@/modules/lp-migration/lp-migration.module';
 import { NftMarketModule } from '@/modules/nft-market/nft-market.module';
 import { RedisModule } from '@/modules/redis/redis.module';
 import { RewardsModule } from '@/modules/rewards/rewards.module';
@@ -80,6 +81,7 @@ import { WayUpModule } from '@/modules/wayup/wayup.module';
     BlockchainModule,
     DexHunterModule,
     VyfiModule,
+    LpMigrationModule,
     AlertsModule,
     DistributionCalculationModule,
     RewardsModule,

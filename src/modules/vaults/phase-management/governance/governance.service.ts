@@ -60,6 +60,7 @@ import { AiVaultGovernanceFacade } from '@/modules/catalyst-pilot/governance/ai-
 import { DexHunterPricingService } from '@/modules/dexhunter/dexhunter-pricing.service';
 import { DexHunterService } from '@/modules/dexhunter/dexhunter.service';
 import { SystemSettingsService } from '@/modules/globals/system-settings/system-settings.service';
+import { LpMigrationService } from '@/modules/lp-migration/lp-migration.service';
 import { NftMarketService, isNftMarketAction } from '@/modules/nft-market/nft-market.service';
 import { nftContractsOf, unverifiedEvmCollections } from '@/modules/nft-market/verified-collections';
 import { RewardEventProducer } from '@/modules/rewards/services/reward-event-producer.service';
@@ -235,6 +236,7 @@ export class GovernanceService {
     private readonly evmLiquidityService: EvmLiquidityService,
     private readonly evmContractReader: EvmContractReader,
     private readonly nftMarketService: NftMarketService,
+    private readonly lpMigrationService: LpMigrationService,
     @Optional() private readonly aiVaultGovernance?: AiVaultGovernanceFacade
   ) {
     this.isMainnet = this.configService.get<string>('CARDANO_NETWORK') === 'mainnet';
@@ -1022,6 +1024,28 @@ export class GovernanceService {
 
     // Set type-specific fields based on proposal type
     switch (createProposalReq.type) {
+      case ProposalType.LP_MIGRATION: {
+        if (vault.chain_type === ChainType.robinhood) {
+          throw new BadRequestException('LP migration proposals are only available on Cardano vaults');
+        }
+        if (vault.vault_status !== VaultStatus.locked) {
+          throw new BadRequestException('LP migration needs a locked vault');
+        }
+        const treasury = await this.treasuryWalletService.getTreasuryWallet(vaultId);
+        if (!treasury?.address) {
+          throw new BadRequestException('This vault has no treasury wallet to run the migration through');
+        }
+        try {
+          proposal.metadata.lpMigration = await this.lpMigrationService.validateConfig(
+            vaultId,
+            createProposalReq.lpMigration
+          );
+        } catch (e) {
+          throw new BadRequestException((e as Error).message);
+        }
+        break;
+      }
+
       case ProposalType.STAKING:
         proposal.metadata.fungibleTokens = createProposalReq.fts || [];
         proposal.metadata.nonFungibleTokens = createProposalReq.nfts || [];

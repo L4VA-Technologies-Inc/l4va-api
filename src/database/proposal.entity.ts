@@ -28,6 +28,8 @@ import { User } from './user.entity';
 import { Vault } from './vault.entity';
 import { Vote } from './vote.entity';
 
+import type { LpMigrationConfig, LpMigrationState } from '@/types/lp-migration.types';
+
 /** Only AI vault proposals (AI_PROPOSAL_TYPES) may have no creator: the AI or the vault admin opens them. */
 @Entity()
 @Check(
@@ -205,6 +207,9 @@ export class Proposal {
 
     /** CANCEL_EXPANSION (Cardano): the executed EXPANSION proposal whose window this proposal closes. */
     cancelExpansion?: { expansionProposalId: string };
+    /** LP_MIGRATION (Cardano): what to move; execution progress in lpMigrationState. */
+    lpMigration?: LpMigrationConfig;
+    lpMigrationState?: LpMigrationState;
 
     // Asset whitelist update data
     assetsWhitelist?: Array<{

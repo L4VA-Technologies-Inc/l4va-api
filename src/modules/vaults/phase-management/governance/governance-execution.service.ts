@@ -28,6 +28,7 @@ import { REGULAR_PROPOSALS } from '@/database/proposal.filters';
 import { Vault } from '@/database/vault.entity';
 import { AlertsService } from '@/modules/alerts/alerts.service';
 import { DexHunterService } from '@/modules/dexhunter/dexhunter.service';
+import { LpMigrationService } from '@/modules/lp-migration/lp-migration.service';
 import { RewardEventProducer } from '@/modules/rewards/services/reward-event-producer.service';
 import { AssetsService } from '@/modules/vaults/assets/assets.service';
 import { TransactionsService } from '@/modules/vaults/processing-tx/offchain-tx/transactions.service';
@@ -84,6 +85,7 @@ export class GovernanceExecutionService {
     private readonly snapshotService: SnapshotService,
     private readonly alertsService: AlertsService,
     private readonly evmGovernanceExecutionService: EvmGovernanceExecutionService,
+    private readonly lpMigrationService: LpMigrationService,
     private readonly dataSource: DataSource
   ) {
     this.isMainnet = this.configService.get<string>('CARDANO_NETWORK') === 'mainnet';
@@ -968,6 +970,7 @@ export class GovernanceExecutionService {
       ProposalType.BURNING,
       ProposalType.TERMINATION,
       ProposalType.ASSET_WHITELIST_UPDATE,
+      ProposalType.LP_MIGRATION,
     ];
 
     if (lockedOnlyProposalTypes.includes(proposal.proposalType)) {
@@ -1025,6 +1028,9 @@ export class GovernanceExecutionService {
 
         case ProposalType.CANCEL_EXPANSION:
           return await this.executeCancelExpansionProposal(proposal);
+
+        case ProposalType.LP_MIGRATION:
+          return await this.lpMigrationService.execute(proposal);
 
         default:
           this.logger.warn(`Unknown proposal type: ${proposal.proposalType}`);

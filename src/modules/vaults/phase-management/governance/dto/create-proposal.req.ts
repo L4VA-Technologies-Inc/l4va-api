@@ -812,6 +812,26 @@ export class CreateProposalReq {
   indexReweight?: IndexBasketReq;
 
   @ApiProperty({
+    description:
+      'LP_MIGRATION (Cardano): VyFi pools to leave and Minswap V2 pools to deposit into. ' +
+      'Units are policyId+assetName hex or "lovelace"; amounts are base units.',
+    required: false,
+    example: {
+      vyfiRemovals: [{ tokenAUnit: '<VLRM unit>', tokenBUnit: '<ORACLE unit>' }],
+      minswapDeposits: [{ tokenAUnit: '<VLRM unit>', tokenBUnit: '<ORACLE unit>' }],
+      slippageBps: 100,
+    },
+  })
+  @ValidateIf(o => o.type === ProposalType.LP_MIGRATION)
+  @IsObject()
+  @Expose()
+  lpMigration?: {
+    vyfiRemovals?: { tokenAUnit: string; tokenBUnit: string }[];
+    minswapDeposits?: { tokenAUnit: string; tokenBUnit: string; maxAmountA?: string; maxAmountB?: string }[];
+    slippageBps?: number;
+  };
+
+  @ApiProperty({
     description: 'Additional metadata for the proposal',
     required: false,
     example: { assetId: 'xyz-123', targetPrice: '1000' },
