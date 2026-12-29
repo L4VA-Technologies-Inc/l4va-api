@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import NodeCache from 'node-cache';
-import { Repository } from 'typeorm';
+import { IsNull, Repository } from 'typeorm';
 
 import {
   AnvilWalletAsset,
@@ -25,6 +25,11 @@ import { AssetOriginType, AssetStatus } from '@/types/asset.types';
  */
 @Injectable()
 export class WayUpPricingService {
+  private static readonly LISTINGS_PAGE_SIZE = 60;
+  private static readonly LISTINGS_MAX_PAGES = 100;
+  /** A fresh listing may not be indexed by WayUp yet, so its absence means nothing. */
+  private static readonly LISTING_INDEX_GRACE_MS = 30 * 60 * 1000;
+
   private readonly logger = new Logger(WayUpPricingService.name);
   private readonly baseUrl = 'https://prod.api.ada-anvil.app/marketplace/api/get-collection-assets';
   private readonly anvilMarketplaceApi: string;
@@ -91,6 +96,35 @@ export class WayUpPricingService {
       const errorMessage = error instanceof Error ? error.message : String(error);
       throw new Error(`Failed to fetch collection assets: ${errorMessage}`);
     }
+  }
+
+  /**
+   * Keys (see offerAssetKey) of every asset currently listed in a collection.
+   * Throws when the list cannot be read to the end: a partial list would make
+   * assets that are still listed look sold.
+   */
+  private async getListedAssetKeys(policyId: string): Promise<Set<string>> {
+    const keys = new Set<string>();
+    let cursor: string | undefined;
+
+    for (let page = 0; page < WayUpPricingService.LISTINGS_MAX_PAGES; page++) {
+      const { results, pageState } = await this.getCollectionAssets({
+        policyId,
+        saleType: 'listedOnly',
+        orderBy: 'priceAsc',
+        limit: WayUpPricingService.LISTINGS_PAGE_SIZE,
+        cursor,
+      });
+
+      for (const asset of results) {
+        if (asset.listing) keys.add(this.offerAssetKey(asset.policyId, asset.assetName));
+      }
+
+      if (!pageState) return keys;
+      cursor = typeof pageState === 'string' ? pageState : JSON.stringify(pageState);
+    }
+
+    throw new Error(`Listings of policy ${policyId} exceed ${WayUpPricingService.LISTINGS_MAX_PAGES} pages`);
   }
 
   /**
@@ -464,8 +498,9 @@ export class WayUpPricingService {
         where: {
           status: AssetStatus.LISTED,
           deleted: false,
+          chain_id: IsNull(), // WayUp only knows Cardano assets
         },
-        select: ['id', 'policy_id', 'asset_id', 'name'],
+        select: ['id', 'policy_id', 'asset_id', 'name', 'listed_at'],
       });
 
       if (listedAssets.length === 0) {
@@ -477,25 +512,40 @@ export class WayUpPricingService {
 
       const soldAssetIds: string[] = [];
 
-      // Check each asset individually
+      const assetsByPolicy = new Map<string, Asset[]>();
       for (const asset of listedAssets) {
-        try {
-          // Query for the specific asset by name
-          const response = await this.getCollectionAssets({
-            policyId: asset.policy_id,
-            term: asset.name,
-            limit: 1,
-          });
+        const group = assetsByPolicy.get(asset.policy_id);
+        if (group) group.push(asset);
+        else assetsByPolicy.set(asset.policy_id, [asset]);
+      }
 
-          // If the response is empty or has no listing, the asset was sold
-          if (response.results.length === 0 || !response.results[0].listing) {
+      const indexedBefore = Date.now() - WayUpPricingService.LISTING_INDEX_GRACE_MS;
+
+      // Compare with the collection's listings by exact asset id. Searching by name is not
+      // usable here: it is a fuzzy match and can return a different NFT.
+      for (const [policyId, assets] of assetsByPolicy) {
+        try {
+          const listedKeys = await this.getListedAssetKeys(policyId);
+          const missing = assets.filter(
+            asset =>
+              !listedKeys.has(this.offerAssetKey(asset.policy_id, asset.asset_id)) &&
+              (!asset.listed_at || asset.listed_at.getTime() < indexedBefore)
+          );
+          if (missing.length === 0) continue;
+
+          // Listings can shift between pages while we read them, so confirm on a second read
+          const confirmedKeys = await this.getListedAssetKeys(policyId);
+          for (const asset of missing) {
+            if (confirmedKeys.has(this.offerAssetKey(asset.policy_id, asset.asset_id))) continue;
             soldAssetIds.push(asset.id);
             this.logger.log(`Asset ${asset.name} (${asset.asset_id}) from policy ${asset.policy_id} has been sold`);
           }
         } catch (error) {
           const errorMessage = error instanceof Error ? error.message : String(error);
-          this.logger.error(`Failed to check sale status for asset ${asset.name} (${asset.asset_id}): ${errorMessage}`);
-          // Continue with next asset
+          this.logger.error(
+            `Failed to check sale status for ${assets.length} asset(s) of policy ${policyId}: ${errorMessage}`
+          );
+          // Statuses stay unchanged; continue with the next collection
         }
       }
 
