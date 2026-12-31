@@ -24,7 +24,7 @@ import { Vault } from '@/database/vault.entity';
 import { AlertsService } from '@/modules/alerts/alerts.service';
 import { BlockchainService } from '@/modules/vaults/processing-tx/onchain/blockchain.service';
 import { UtxoSpentException } from '@/modules/vaults/processing-tx/onchain/exceptions/utxo-spent.exception';
-import { getUtxosExtract } from '@/modules/vaults/processing-tx/onchain/utils/lib';
+import { getUtxosExtract, isWalletAddress, spendableLovelace } from '@/modules/vaults/processing-tx/onchain/utils/lib';
 import { TreasuryWalletService } from '@/modules/vaults/treasure/treasure-wallet.service';
 import { DistributionClaimMetadata } from '@/types/claim-metadata.types';
 import { ClaimStatus, ClaimType } from '@/types/claim.types';
@@ -142,7 +142,20 @@ export class DistributionService {
       };
     }
 
-    const vtHolderCount = Object.values(snapshot.addressBalances).length;
+    // Only wallet addresses are paid; VT on script addresses keeps its share in the treasury.
+    const holders = Object.entries(snapshot.addressBalances).filter(([, vt]) => BigInt(vt) > 0n);
+    const walletHolders = holders.filter(([address]) => isWalletAddress(address));
+    const vtHolderCount = walletHolders.length;
+
+    if (walletHolders.length < holders.length) {
+      const sumVt = (rows: [string, string][]): bigint => rows.reduce((sum, [, vt]) => sum + BigInt(vt), 0n);
+      const totalVt = sumVt(holders);
+      const scriptShare = Number(((totalVt - sumVt(walletHolders)) * 10_000n) / totalVt) / 100;
+      warnings.push(
+        `${holders.length - walletHolders.length} smart contract address(es) hold ${scriptShare}% of VT and cannot ` +
+          `receive ADA. Their share stays in the treasury.`
+      );
+    }
 
     if (vtHolderCount === 0) {
       warnings.push('No VT holders found in the latest snapshot');
@@ -155,7 +168,9 @@ export class DistributionService {
     // Calculate fee reserve based on estimated batch count
     const estimatedBatches = Math.ceil(vtHolderCount / this.MAX_RECIPIENTS_PER_BATCH);
     const totalFeeReserve = estimatedBatches * this.FEE_RESERVE_PER_BATCH;
-    const maxDistributableLovelace = Math.max(0, balance.lovelace - totalFeeReserve);
+    // Count only the UTxOs a payout tx would really use, less the ADA that must stay with their tokens.
+    const spendable = spendableLovelace(await this.getPayoutUtxos(treasuryWallet.address), treasuryWallet.address);
+    const maxDistributableLovelace = Math.max(0, Number(spendable) - totalFeeReserve);
     const maxDistributableAda = maxDistributableLovelace / 1_000_000;
 
     // Check if treasury has enough for minimum distribution
@@ -220,7 +235,8 @@ export class DistributionService {
     if (amount > maxDistributableLovelace) {
       errors.push(
         `Distribution amount (${Number(amount) / 1_000_000} ADA) exceeds max distributable (${info.maxDistributableAda.toFixed(6)} ADA). ` +
-          `Treasury balance is ${info.treasuryBalance.lovelaceFormatted} ADA minus fee reserve.`
+          `Treasury balance is ${info.treasuryBalance.lovelaceFormatted} ADA; fees, ADA locked with tokens ` +
+          `and UTxOs that do not fit in one transaction are not available.`
       );
     }
 
@@ -343,6 +359,9 @@ export class DistributionService {
       throw new Error('No valid recipients for distribution');
     }
 
+    // Less than the voted amount when script addresses or sub-minimum shares are skipped.
+    const paidLovelace = recipients.reduce((sum, r) => sum + r.lovelaceShare, 0n);
+
     // Claims and the batch plan are written together: a plan without its claims
     // (or claims without a plan) would make the next run start over.
     const distributionMetadata = await this.claimRepository.manager.transaction(async manager => {
@@ -353,7 +372,7 @@ export class DistributionService {
         planVersion: DISTRIBUTION_PLAN_VERSION,
         totalLovelaceToDistribute: totalLovelace.toString(),
         totalRecipients: recipients.length,
-        lovelacePerHolder: (totalLovelace / BigInt(recipients.length)).toString(),
+        lovelacePerHolder: (paidLovelace / BigInt(recipients.length)).toString(),
         minLovelacePerHolder: Math.min(...recipients.map(r => Number(r.lovelaceShare))).toString(),
         batches,
         completedBatches: 0,
@@ -370,7 +389,7 @@ export class DistributionService {
     this.eventEmitter.emit('proposal.distribution.executed', {
       proposalId: proposal.id,
       vaultId: vault.id,
-      totalDistributed: totalLovelace.toString(),
+      totalDistributed: paidLovelace.toString(),
       recipientCount: recipients.length,
       batchCount: distributionMetadata.batches.length,
       completedBatches: distributionMetadata.completedBatches,
@@ -430,7 +449,10 @@ export class DistributionService {
   }
 
   /**
-   * Calculate distribution amounts for each VT holder based on their holdings
+   * Calculate distribution amounts for each VT holder based on their holdings.
+   *
+   * Only wallet addresses are paid. VT on script addresses still counts in the total, so its share
+   * stays in the treasury and nobody else is paid more for it.
    */
   private async calculateDistributionAmounts(
     addressBalances: Record<string, string>,
@@ -451,6 +473,11 @@ export class DistributionService {
       const vtBalance = BigInt(balance);
 
       if (vtBalance === BigInt(0)) continue;
+
+      if (!isWalletAddress(address)) {
+        this.logger.warn(`Skipping address ${address} - not a wallet address, its share stays in the treasury`);
+        continue;
+      }
 
       const lovelaceShare = (totalLovelace * vtBalance) / totalVtSupply;
 
@@ -816,6 +843,14 @@ export class DistributionService {
     }
   }
 
+  /** Treasury UTxOs a payout tx is built from. The max distributable amount is computed from the same set. */
+  private async getPayoutUtxos(treasuryAddress: string): Promise<string[]> {
+    const { utxos } = await getUtxosExtract(Address.from_bech32(treasuryAddress), this.blockfrost, {
+      validateUtxos: false,
+    });
+    return utxos;
+  }
+
   /**
    * Build and sign the distribution transaction. Returns its hash and hex
    * without submitting, so the caller can persist both first.
@@ -830,9 +865,7 @@ export class DistributionService {
       await this.treasuryWalletService.getTreasuryWalletPrivateKey(vaultId);
     const treasuryPubKeyHash = treasuryPrivateKey.to_public().hash().to_hex();
 
-    const { utxos: treasuryUtxos } = await getUtxosExtract(Address.from_bech32(treasuryAddress), this.blockfrost, {
-      validateUtxos: false,
-    });
+    const treasuryUtxos = await this.getPayoutUtxos(treasuryAddress);
 
     const outputs = claims.map(claim => {
       // Get recipient address from metadata (supports addresses not in users table)
