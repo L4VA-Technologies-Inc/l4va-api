@@ -74,6 +74,7 @@ import {
   type V13DistributionTiming,
 } from '@/modules/vaults/processing-tx/onchain/evm-v13';
 import { UniswapQuoteService } from '@/modules/vaults/processing-tx/onchain/uniswap-quote.service';
+import { isWalletAddress } from '@/modules/vaults/processing-tx/onchain/utils/lib';
 import { TreasuryWalletService } from '@/modules/vaults/treasure/treasure-wallet.service';
 import { WayUpPricingService } from '@/modules/wayup/wayup-pricing.service';
 import { AssetOriginType, AssetStatus, AssetType, AssetValuationMethod } from '@/types/asset.types';
@@ -417,26 +418,28 @@ export class GovernanceService {
             page++;
           }
         } catch (error) {
-          if (error.message.includes('not been found') || error.status_code === 404) {
-            this.logger.warn(`Asset ${assetId} not found on blockchain. Verify policy ID and asset name are correct.`);
+          // Only complete holder lists are saved. On anything but "not found" (429, 5xx, timeout) the
+          // previous snapshot stays in use and the next run tries again.
+          if (error?.status_code !== 404 && !error?.message?.includes('not been found')) {
+            throw error;
+          }
 
-            if (Object.keys(addressBalances).length === 0) {
-              try {
-                await this.blockfrost.assetsById(assetId);
-              } catch (assetError) {
-                // Only a real 404 means the asset is missing; 429/5xx must not be reported as "not found".
-                if (assetError?.status_code !== 404 && !assetError?.message?.includes('not been found')) {
-                  throw assetError;
-                }
-                this.logger.error(`Asset ${assetId} does not exist on blockchain: ${assetError.message}`);
-                throw new NotFoundException(
-                  `Asset ${assetId} not found on blockchain. Check policy ID and asset name.`
-                );
+          this.logger.warn(`Asset ${assetId} not found on blockchain. Verify policy ID and asset name are correct.`);
+
+          if (Object.keys(addressBalances).length === 0) {
+            try {
+              await this.blockfrost.assetsById(assetId);
+            } catch (assetError) {
+              // Only a real 404 means the asset is missing; 429/5xx must not be reported as "not found".
+              if (assetError?.status_code !== 404 && !assetError?.message?.includes('not been found')) {
+                throw assetError;
               }
+              this.logger.error(`Asset ${assetId} does not exist on blockchain: ${assetError.message}`);
+              throw new NotFoundException(`Asset ${assetId} not found on blockchain. Check policy ID and asset name.`);
             }
           }
 
-          // Stop fetching more pages on any error
+          // 404: no more pages
           hasMorePages = false;
         }
       }
@@ -3102,8 +3105,12 @@ export class GovernanceService {
         );
 
         let eligibleHolders = 0;
+        let paidLovelace = BigInt(0);
 
-        for (const balance of Object.values(snapshot.addressBalances)) {
+        for (const [address, balance] of Object.entries(snapshot.addressBalances)) {
+          // Script addresses are never paid (see DistributionService.calculateDistributionAmounts)
+          if (!isWalletAddress(address)) continue;
+
           const vtBalance = BigInt(balance as string);
           if (vtBalance === BigInt(0)) continue;
 
@@ -3111,6 +3118,7 @@ export class GovernanceService {
           const share = (totalLovelace * vtBalance) / totalVtSupply;
           if (share >= minAdaPerRecipient) {
             eligibleHolders++;
+            paidLovelace += share;
           }
         }
 
@@ -3120,7 +3128,7 @@ export class GovernanceService {
         const skippedHolders = totalHolders - eligibleHolders;
 
         // Calculate average ADA per eligible holder
-        const avgLovelacePerHolder = eligibleHolders > 0 ? Number(totalLovelace) / eligibleHolders : 0;
+        const avgLovelacePerHolder = eligibleHolders > 0 ? Number(paidLovelace) / eligibleHolders : 0;
 
         distributionInfo = {
           totalAdaAmount: Number(totalLovelace) / 1_000_000,
