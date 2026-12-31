@@ -10,6 +10,7 @@ import {
   VerifyClaimsResponseDto,
 } from './dto/verify-claims.dto';
 
+import { acquireLovelace } from '@/common/cardano/acquire-lovelace';
 import { Claim } from '@/database/claim.entity';
 import { Transaction } from '@/database/transaction.entity';
 import { Vault } from '@/database/vault.entity';
@@ -83,7 +84,8 @@ export class ClaimsVerificationService {
     });
 
     // 4. Calculate totals
-    const totalAcquiredAda = acquisitionTransactions.reduce((sum, tx) => sum + (tx.amount || 0), 0);
+    const totalAcquiredLovelace = acquisitionTransactions.reduce((sum, tx) => sum + acquireLovelace(tx), 0);
+    const totalAcquiredAda = totalAcquiredLovelace / 1_000_000;
 
     // Calculate contributed value from assets
     let totalContributedValueAda = 0;
@@ -132,12 +134,12 @@ export class ClaimsVerificationService {
     // Calculate expected acquirer claims
     for (const tx of acquisitionTransactions) {
       if (!tx.user?.id) continue;
-      const adaSent = tx.amount || 0;
-      if (adaSent <= 0) continue;
+      const lovelaceSent = acquireLovelace(tx);
+      if (lovelaceSent <= 0) continue;
 
       const { vtReceived, multiplier } = this.distributionCalculationService.calculateAcquirerTokens({
-        adaSent,
-        totalAcquiredValueAda: totalAcquiredAda,
+        lovelaceSent,
+        totalAcquiredLovelace,
         lpAdaAmount,
         lpVtAmount,
         vtPrice,
@@ -149,7 +151,7 @@ export class ClaimsVerificationService {
         transactionId: tx.id,
         vtAmount: vtReceived,
         multiplier,
-        adaSent,
+        lovelaceSent,
       });
     }
 
@@ -157,7 +159,7 @@ export class ClaimsVerificationService {
     if (expectedClaimsByType.acquirer.length > 0) {
       const minMultiplier = Math.min(...expectedClaimsByType.acquirer.map(c => c.multiplier));
       for (const claim of expectedClaimsByType.acquirer) {
-        claim.vtAmount = minMultiplier * claim.adaSent;
+        claim.vtAmount = minMultiplier * claim.lovelaceSent;
         claim.multiplier = minMultiplier;
         expectedClaims.set(claim.transactionId, {
           vtAmount: claim.vtAmount,
@@ -256,7 +258,7 @@ export class ClaimsVerificationService {
             actualMultiplier: Number(claim.multiplier) || null,
             expectedMultiplier: expected.multiplier,
             details: {
-              adaSent: claim.transaction?.amount,
+              adaSent: acquireLovelace(claim.transaction ?? {}) / 1_000_000,
             },
           });
         }
@@ -471,7 +473,7 @@ export class ClaimsVerificationService {
           acquisitionTransactions.length > 0 && expectedClaimsByType.acquirer.length > 0
             ? {
                 input: {
-                  adaSent: acquisitionTransactions[0].amount || 0,
+                  adaSent: acquireLovelace(acquisitionTransactions[0]) / 1_000_000,
                   totalAcquiredAda,
                   lpVtAmount,
                   vtSupply,
@@ -609,7 +611,7 @@ export class ClaimsVerificationService {
         }
       } else if (claim.type === ClaimType.ACQUIRER) {
         userBreakdown.acquisitionTransactions++;
-        userBreakdown.totalAcquired += claim.transaction?.amount || 0;
+        userBreakdown.totalAcquired += acquireLovelace(claim.transaction ?? {}) / 1_000_000;
       }
 
       // Check for discrepancies

@@ -2,9 +2,10 @@ import { Injectable, Logger } from '@nestjs/common';
 import { SchedulerRegistry } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { CronJob } from 'cron';
-import { Repository, LessThanOrEqual } from 'typeorm';
+import { In, Repository, LessThanOrEqual } from 'typeorm';
 
 import { Proposal } from '@/database/proposal.entity';
+import { REGULAR_PROPOSALS } from '@/database/proposal.filters';
 import { ProposalStatus } from '@/types/proposal.types';
 
 @Injectable()
@@ -115,7 +116,7 @@ export class ProposalSchedulerService {
     try {
       // Single query to get both upcoming and active proposals
       const proposals = await this.proposalRepository.find({
-        where: [{ status: ProposalStatus.UPCOMING }, { status: ProposalStatus.ACTIVE }],
+        where: { ...REGULAR_PROPOSALS, status: In([ProposalStatus.UPCOMING, ProposalStatus.ACTIVE]) },
         select: ['id', 'status', 'startDate', 'endDate'],
       });
 
@@ -156,6 +157,7 @@ export class ProposalSchedulerService {
     try {
       const overdueProposals = await this.proposalRepository.find({
         where: {
+          ...REGULAR_PROPOSALS,
           status: ProposalStatus.UPCOMING,
           startDate: LessThanOrEqual(new Date()),
         },

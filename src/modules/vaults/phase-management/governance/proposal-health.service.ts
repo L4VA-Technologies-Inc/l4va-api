@@ -8,6 +8,7 @@ import type { GovernanceExecutionService } from './governance-execution.service'
 import { ProposalSchedulerService } from './proposal-scheduler.service';
 
 import { Proposal } from '@/database/proposal.entity';
+import { REGULAR_PROPOSALS } from '@/database/proposal.filters';
 import { ProposalStatus } from '@/types/proposal.types';
 
 /**
@@ -47,6 +48,7 @@ export class ProposalHealthService {
       // Handle overdue executions
       const expiredProposals = await this.proposalRepository.find({
         where: {
+          ...REGULAR_PROPOSALS,
           status: ProposalStatus.ACTIVE,
           endDate: LessThan(new Date()),
         },
@@ -76,11 +78,11 @@ export class ProposalHealthService {
   async monitorJobHealth(): Promise<void> {
     try {
       const upcomingProposals = await this.proposalRepository.count({
-        where: { status: ProposalStatus.UPCOMING },
+        where: { ...REGULAR_PROPOSALS, status: ProposalStatus.UPCOMING },
       });
 
       const activeProposals = await this.proposalRepository.count({
-        where: { status: ProposalStatus.ACTIVE },
+        where: { ...REGULAR_PROPOSALS, status: ProposalStatus.ACTIVE },
       });
 
       const jobHealth = this.schedulerService.getJobHealth();

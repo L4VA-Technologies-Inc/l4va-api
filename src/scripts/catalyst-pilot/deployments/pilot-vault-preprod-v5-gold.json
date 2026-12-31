@@ -1,0 +1,24 @@
+{
+  "network": "Preprod",
+  "admin": "addr_test1qq00mwhelhq3f32gfmawwmafycvxfsqzjd9ws7ppze8m6u8naz66v863459rh7kaqlvgrg09ypj79wn2ecr0kmzlgruq5hvtd6",
+  "mockPolicy": {
+    "policyId": "4406ca250abbf0871cc0af5e851d0dfd191f6df92847b10e3eb42c53",
+    "script": "8201818200581c1efdbaf9fdc114c5484efae76fa9261864c002934ae87821164fbd70"
+  },
+  "rwaPolicy": "4406ca250abbf0871cc0af5e851d0dfd191f6df92847b10e3eb42c53",
+  "usdcxPolicy": "7b5325ce24586df69a8c3d0393d027516860bc8c725a926fcd2c5784",
+  "usdcxName": "5553444378",
+  "seed": {
+    "txHash": "7281bca32888b081a285b2521c03ba39fb01d26cd4de29f8cf3881ce5cc72c4a",
+    "outputIndex": 14
+  },
+  "scriptHash": "3b33aa90a61719012ebe8123a9e9837cc6d9e5675cc62a5682a5570c",
+  "scriptAddress": "addr_test1wqan825s5ct3jqfwh6qj820fsd7vdk09vawvv2jks2j4wrq85j8p5",
+  "vtName": "54474f4c445254",
+  "rwaAsset": "gold",
+  "initialVt": "28000000",
+  "refScript": "df692007e6cd590ed35321370cfb81b277b838d456b347f3e329699b0e4a5965#0",
+  "initTx": "f22db6dbf1274b717681e42c45b9e605f718c9042f1e7ec8885947d19575c630",
+  "updatedAt": "2026-12-14T17:21:19.542Z",
+  "counterpartyTx": "03004272a995207f92481286c1e4a2200d328dcdea85e452328cf7732a7de2c8"
+}

@@ -24,6 +24,9 @@ import {
   BaseAddress,
   Bip32PrivateKey,
   Transaction as CardanoTransaction,
+  ByronAddress,
+  DataCost,
+  min_ada_for_output,
 } from '@emurgo/cardano-serialization-lib-nodejs';
 import * as bip39 from 'bip39';
 
@@ -505,6 +508,45 @@ export function getPaymentKeyHashFromAddress(addressBech32: string): string {
   } catch (error) {
     throw new Error(`Invalid Cardano address or cannot extract payment key hash: ${error.message}`);
   }
+}
+
+/**
+ * True when ADA sent to this address with no datum can be spent by a wallet key.
+ *
+ * Script addresses (DEX pools and orders, farms, marketplaces) return false: a
+ * payment there needs a datum. Native-script (multisig) wallets look the same from the
+ * address alone, so they are refused too. Unparseable addresses return false.
+ */
+export function isWalletAddress(address: string): boolean {
+  try {
+    if (ByronAddress.is_valid(address)) return true;
+    return !!Address.from_bech32(address).payment_cred()?.to_keyhash();
+  } catch {
+    return false;
+  }
+}
+
+/** Protocol parameter `coinsPerUTxOByte` (same on mainnet and preprod). */
+const COINS_PER_UTXO_BYTE = '4310';
+
+/**
+ * How much of these UTxOs (hex, as returned by `getUtxosExtract`) can leave `changeAddress`:
+ * their ADA minus the minimum ADA one change output needs to keep all their native tokens.
+ * Transaction fees are not included.
+ */
+export function spendableLovelace(utxos: string[], changeAddress: string): bigint {
+  if (utxos.length === 0) return 0n;
+
+  const total = utxos.reduce(
+    (sum, utxo) => sum.checked_add(TransactionUnspentOutput.from_hex(utxo).output().amount()),
+    Value.new(BigNum.zero())
+  );
+  const change = TransactionOutput.new(Address.from_bech32(changeAddress), total);
+  const minChange = min_ada_for_output(change, DataCost.new_coins_per_byte(BigNum.from_str(COINS_PER_UTXO_BYTE)));
+
+  // Global BigInt is shadowed by the CSL import in this file.
+  const spendable = globalThis.BigInt(total.coin().to_str()) - globalThis.BigInt(minChange.to_str());
+  return spendable > 0n ? spendable : 0n;
 }
 
 /**

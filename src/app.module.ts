@@ -14,6 +14,7 @@ import { AppService } from './app.service';
 import { SentryInterceptor } from './common/interceptors/sentry.interceptor';
 import { SentryMonitoringService } from './common/services/sentry-monitoring.service';
 import { AuthModule } from './modules/auth/auth.module';
+import { CatalystPilotModule } from './modules/catalyst-pilot/catalyst-pilot.module';
 import { ChatModule } from './modules/chat/chat.module';
 import { CompetitionModule } from './modules/competition/competition.module';
 import { DexHunterModule } from './modules/dexhunter/dexhunter.module';
@@ -102,6 +103,7 @@ import { AssetsModule } from '@/modules/vaults/assets/assets.module';
     JwtGlobalModule,
     SystemSettingsModule,
     PriceModule,
+    CatalystPilotModule,
     AuthModule,
     AiModule,
     AlertsModule,

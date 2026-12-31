@@ -7,6 +7,7 @@ import {
   InternalServerErrorException,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -41,11 +42,13 @@ import { totalVotingPower as snapshotVotingPower, votingBalances } from './votin
 
 import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { ipfsGatewayUrl } from '@/common/cardano/ipfs-gateway';
+import { toRawUnits, toWholeTokens } from '@/common/cardano/token-units';
 import { MIN_LP_LIQUIDITY_FOR_MARKET_EXPANSION } from '@/constants/expansion.constants';
 import { Asset } from '@/database/asset.entity';
 import { AssetsWhitelistEntity } from '@/database/assetsWhitelist.entity';
 import { Claim } from '@/database/claim.entity';
 import { Proposal } from '@/database/proposal.entity';
+import { REGULAR_PROPOSALS } from '@/database/proposal.filters';
 import { Snapshot } from '@/database/snapshot.entity';
 import { TokenVerification } from '@/database/token-verification.entity';
 import { Transaction } from '@/database/transaction.entity';
@@ -53,9 +56,11 @@ import { User } from '@/database/user.entity';
 import { ExpansionScheduleStatus, VaultExpansionSchedule } from '@/database/vault-expansion-schedule.entity';
 import { Vault } from '@/database/vault.entity';
 import { Vote } from '@/database/vote.entity';
+import { AiVaultGovernanceFacade } from '@/modules/catalyst-pilot/governance/ai-vault-governance.facade';
 import { DexHunterPricingService } from '@/modules/dexhunter/dexhunter-pricing.service';
 import { DexHunterService } from '@/modules/dexhunter/dexhunter.service';
 import { SystemSettingsService } from '@/modules/globals/system-settings/system-settings.service';
+import { LpMigrationService } from '@/modules/lp-migration/lp-migration.service';
 import { NftMarketService, isNftMarketAction } from '@/modules/nft-market/nft-market.service';
 import { nftContractsOf, unverifiedEvmCollections } from '@/modules/nft-market/verified-collections';
 import { RewardEventProducer } from '@/modules/rewards/services/reward-event-producer.service';
@@ -76,6 +81,7 @@ import {
   type V13DistributionTiming,
 } from '@/modules/vaults/processing-tx/onchain/evm-v13';
 import { UniswapQuoteService } from '@/modules/vaults/processing-tx/onchain/uniswap-quote.service';
+import { isWalletAddress } from '@/modules/vaults/processing-tx/onchain/utils/lib';
 import { TreasuryWalletService } from '@/modules/vaults/treasure/treasure-wallet.service';
 import { WayUpPricingService } from '@/modules/wayup/wayup-pricing.service';
 import { AssetOriginType, AssetStatus, AssetType, AssetValuationMethod } from '@/types/asset.types';
@@ -230,7 +236,9 @@ export class GovernanceService {
     private readonly indexVaultService: IndexVaultService,
     private readonly evmLiquidityService: EvmLiquidityService,
     private readonly evmContractReader: EvmContractReader,
-    private readonly nftMarketService: NftMarketService
+    private readonly nftMarketService: NftMarketService,
+    private readonly lpMigrationService: LpMigrationService,
+    @Optional() private readonly aiVaultGovernance?: AiVaultGovernanceFacade
   ) {
     this.isMainnet = this.configService.get<string>('CARDANO_NETWORK') === 'mainnet';
     this.poolAddress = this.configService.get<string>('POOL_ADDRESS');
@@ -428,26 +436,28 @@ export class GovernanceService {
             page++;
           }
         } catch (error) {
-          if (error.message.includes('not been found') || error.status_code === 404) {
-            this.logger.warn(`Asset ${assetId} not found on blockchain. Verify policy ID and asset name are correct.`);
+          // Only complete holder lists are saved. On anything but "not found" (429, 5xx, timeout) the
+          // previous snapshot stays in use and the next run tries again.
+          if (error?.status_code !== 404 && !error?.message?.includes('not been found')) {
+            throw error;
+          }
 
-            if (Object.keys(addressBalances).length === 0) {
-              try {
-                await this.blockfrost.assetsById(assetId);
-              } catch (assetError) {
-                // Only a real 404 means the asset is missing; 429/5xx must not be reported as "not found".
-                if (assetError?.status_code !== 404 && !assetError?.message?.includes('not been found')) {
-                  throw assetError;
-                }
-                this.logger.error(`Asset ${assetId} does not exist on blockchain: ${assetError.message}`);
-                throw new NotFoundException(
-                  `Asset ${assetId} not found on blockchain. Check policy ID and asset name.`
-                );
+          this.logger.warn(`Asset ${assetId} not found on blockchain. Verify policy ID and asset name are correct.`);
+
+          if (Object.keys(addressBalances).length === 0) {
+            try {
+              await this.blockfrost.assetsById(assetId);
+            } catch (assetError) {
+              // Only a real 404 means the asset is missing; 429/5xx must not be reported as "not found".
+              if (assetError?.status_code !== 404 && !assetError?.message?.includes('not been found')) {
+                throw assetError;
               }
+              this.logger.error(`Asset ${assetId} does not exist on blockchain: ${assetError.message}`);
+              throw new NotFoundException(`Asset ${assetId} not found on blockchain. Check policy ID and asset name.`);
             }
           }
 
-          // Stop fetching more pages on any error
+          // 404: no more pages
           hasMorePages = false;
         }
       }
@@ -1017,6 +1027,28 @@ export class GovernanceService {
 
     // Set type-specific fields based on proposal type
     switch (createProposalReq.type) {
+      case ProposalType.LP_MIGRATION: {
+        if (vault.chain_type === ChainType.robinhood) {
+          throw new BadRequestException('LP migration proposals are only available on Cardano vaults');
+        }
+        if (vault.vault_status !== VaultStatus.locked) {
+          throw new BadRequestException('LP migration needs a locked vault');
+        }
+        const treasury = await this.treasuryWalletService.getTreasuryWallet(vaultId);
+        if (!treasury?.address) {
+          throw new BadRequestException('This vault has no treasury wallet to run the migration through');
+        }
+        try {
+          proposal.metadata.lpMigration = await this.lpMigrationService.validateConfig(
+            vaultId,
+            createProposalReq.lpMigration
+          );
+        } catch (e) {
+          throw new BadRequestException((e as Error).message);
+        }
+        break;
+      }
+
       case ProposalType.STAKING:
         proposal.metadata.fungibleTokens = createProposalReq.fts || [];
         proposal.metadata.nonFungibleTokens = createProposalReq.nfts || [];
@@ -1349,7 +1381,7 @@ export class GovernanceService {
         // For DexHunter, fetch all assets and aggregate by token to allow multi-asset swaps
         const assetsByToken = new Map<
           string,
-          Array<Pick<Asset, 'id' | 'status' | 'type' | 'policy_id' | 'asset_id' | 'quantity' | 'name'>>
+          Array<Pick<Asset, 'id' | 'status' | 'type' | 'policy_id' | 'asset_id' | 'quantity' | 'decimals' | 'name'>>
         >();
 
         if (market?.toLowerCase() === 'dexhunter') {
@@ -1360,7 +1392,7 @@ export class GovernanceService {
               type: AssetType.FT,
               status: In([AssetStatus.LOCKED, AssetStatus.EXTRACTED]),
             },
-            select: ['id', 'status', 'type', 'policy_id', 'asset_id', 'quantity', 'name'],
+            select: ['id', 'status', 'type', 'policy_id', 'asset_id', 'quantity', 'decimals', 'name'],
           });
 
           // Group assets by token (policy_id + asset_id)
@@ -1619,10 +1651,20 @@ export class GovernanceService {
 
             const asset: Pick<
               Asset,
-              'id' | 'status' | 'type' | 'policy_id' | 'asset_id' | 'quantity' | 'name' | 'listing_tx_hash'
+              'id' | 'status' | 'type' | 'policy_id' | 'asset_id' | 'quantity' | 'decimals' | 'name' | 'listing_tx_hash'
             > = await this.assetRepository.findOne({
               where: { id: action.assetId },
-              select: ['id', 'status', 'type', 'policy_id', 'asset_id', 'quantity', 'name', 'listing_tx_hash'],
+              select: [
+                'id',
+                'status',
+                'type',
+                'policy_id',
+                'asset_id',
+                'quantity',
+                'decimals',
+                'name',
+                'listing_tx_hash',
+              ],
             });
 
             if (!asset) {
@@ -1639,27 +1681,29 @@ export class GovernanceService {
               }
 
               // Validate quantity against TOTAL available across all assets of this token
+              // The form and DexHunter use whole tokens; asset rows hold raw units
               const swapQuantity = parseFloat(action.quantity || '0');
+              const swapRaw = toRawUnits(swapQuantity, asset.decimals);
               const tokenKey = asset.policy_id + asset.asset_id;
               const allTokenAssets = assetsByToken.get(tokenKey) || [];
               const totalAvailable = allTokenAssets.reduce((sum, a) => sum + a.quantity, 0);
 
-              if (swapQuantity <= 0 || swapQuantity > totalAvailable) {
+              if (!(swapRaw > 0) || swapRaw > totalAvailable) {
                 throw new BadRequestException(
-                  `Invalid swap quantity for ${asset.name || 'token'}. Requested: ${swapQuantity}, Available across all assets: ${totalAvailable}.`
+                  `Invalid swap quantity for ${asset.name || 'token'}. Requested: ${swapQuantity}, Available across all assets: ${toWholeTokens(totalAvailable, asset.decimals)}.`
                 );
               }
 
               // Validate that swap quantity is a valid combination of individual asset quantities
               // This ensures we can swap complete asset entries (no partial swaps within an asset)
               const individualQuantities = allTokenAssets.map(a => a.quantity);
-              const isValidCombination = this.isValidQuantityCombination(swapQuantity, individualQuantities);
+              const isValidCombination = this.isValidQuantityCombination(swapRaw, individualQuantities);
 
               if (!isValidCombination) {
                 throw new BadRequestException(
                   `Invalid swap quantity for ${asset.name || 'token'}. ` +
                     `Amount ${swapQuantity} is not a valid combination of available asset quantities. ` +
-                    `Available individual amounts: [${individualQuantities.join(', ')}]. ` +
+                    `Available individual amounts: [${individualQuantities.map(q => toWholeTokens(q, asset.decimals)).join(', ')}]. ` +
                     `Please select a quantity that equals a sum of one or more of these amounts.`
                 );
               }
@@ -1687,7 +1731,7 @@ export class GovernanceService {
                   // This amount is high enough to exceed most minimums but reasonable for most pools
                   try {
                     const tokenId = asset.policy_id + asset.asset_id;
-                    const testAmount = Math.min(1_000_000, asset.quantity); // Use 1M or available quantity, whichever is smaller
+                    const testAmount = Math.min(1_000_000, toWholeTokens(asset.quantity, asset.decimals)); // Use 1M or available quantity, whichever is smaller
                     await this.dexHunterService.estimateSwap({
                       tokenIn: tokenId,
                       tokenOut: 'ADA',
@@ -1698,7 +1742,7 @@ export class GovernanceService {
                     throw new BadRequestException(
                       `Swap amount too low for token ${asset.policy_id.slice(0, 8)}...${asset.asset_id.slice(0, 8)}. ` +
                         `Quantity ${swapQuantity} is below the minimum liquidity threshold. ` +
-                        `Try using the maximum available amount (${asset.quantity}) or check DexHunter for minimum swap requirements.`
+                        `Try using the maximum available amount (${toWholeTokens(asset.quantity, asset.decimals)}) or check DexHunter for minimum swap requirements.`
                     );
                   } catch (maxError) {
                     // If higher amount also fails, pool genuinely doesn't exist
@@ -1792,7 +1836,7 @@ export class GovernanceService {
           for (const action of actions) {
             const asset = await this.assetRepository.findOne({
               where: { id: action.assetId },
-              select: ['id', 'policy_id', 'asset_id', 'quantity'],
+              select: ['id', 'policy_id', 'asset_id', 'quantity', 'decimals'],
             });
 
             // Get all assets for this token type
@@ -1802,8 +1846,8 @@ export class GovernanceService {
             // Sort by quantity descending (largest first) for greedy algorithm
             const sorted = [...allTokenAssets].sort((a, b) => b.quantity - a.quantity);
 
-            // Resolve which specific assets to use
-            const swapQuantity = parseFloat(action.quantity);
+            // Resolve which specific assets to use (raw units, like asset rows and wallet balances)
+            const swapQuantity = toRawUnits(parseFloat(action.quantity), asset.decimals);
             const resolvedAssets = [];
             let remaining = swapQuantity;
 
@@ -2743,6 +2787,10 @@ export class GovernanceService {
     limit: number = 10,
     userId?: string
   ): Promise<PaginatedResponseDto<GetProposalsResItem>> {
+    // AI vaults (Catalyst pilot): counted and executed by the pilot engine, by their own rules.
+    const aiVault = await this.aiVaultGovernance?.refByVaultId(vaultId);
+    if (aiVault) return this.aiVaultGovernance!.list(aiVault, page, limit, userId) as never;
+
     const vaultExists = await this.vaultRepository.exists({
       where: { id: vaultId },
     });
@@ -2754,6 +2802,7 @@ export class GovernanceService {
     // Exclude UNPAID proposals from public list (they're awaiting payment)
     const [proposals, total] = await this.proposalRepository.findAndCount({
       where: {
+        ...REGULAR_PROPOSALS,
         vaultId,
         status: Not(ProposalStatus.UNPAID),
       },
@@ -2995,8 +3044,11 @@ export class GovernanceService {
   }
 
   async getProposal(proposalId: string, userId: string): Promise<GetProposalDetailRes> {
+    const aiProposal = await this.aiVaultGovernance?.detail(proposalId, userId);
+    if (aiProposal) return aiProposal as never;
+
     const proposal = await this.proposalRepository.findOne({
-      where: { id: proposalId },
+      where: { ...REGULAR_PROPOSALS, id: proposalId },
       relations: ['vault', 'snapshot'],
       select: {
         vault: {
@@ -3141,8 +3193,12 @@ export class GovernanceService {
         );
 
         let eligibleHolders = 0;
+        let paidLovelace = BigInt(0);
 
-        for (const balance of Object.values(snapshot.addressBalances)) {
+        for (const [address, balance] of Object.entries(snapshot.addressBalances)) {
+          // Script addresses are never paid (see DistributionService.calculateDistributionAmounts)
+          if (!isWalletAddress(address)) continue;
+
           const vtBalance = BigInt(balance as string);
           if (vtBalance === BigInt(0)) continue;
 
@@ -3150,6 +3206,7 @@ export class GovernanceService {
           const share = (totalLovelace * vtBalance) / totalVtSupply;
           if (share >= minAdaPerRecipient) {
             eligibleHolders++;
+            paidLovelace += share;
           }
         }
 
@@ -3159,7 +3216,7 @@ export class GovernanceService {
         const skippedHolders = totalHolders - eligibleHolders;
 
         // Calculate average ADA per eligible holder
-        const avgLovelacePerHolder = eligibleHolders > 0 ? Number(totalLovelace) / eligibleHolders : 0;
+        const avgLovelacePerHolder = eligibleHolders > 0 ? Number(paidLovelace) / eligibleHolders : 0;
 
         distributionInfo = {
           totalAdaAmount: Number(totalLovelace) / 1_000_000,
@@ -3413,8 +3470,12 @@ export class GovernanceService {
   }
 
   async vote(proposalId: string, voteReq: VoteReq, userId: string): Promise<VoteRes> {
+    // AI vault proposals: no voting fee; weight = VT held at open (pilot rules).
+    const aiVote = await this.aiVaultGovernance?.vote(proposalId, voteReq.vote, userId);
+    if (aiVote) return aiVote as never;
+
     const proposal = await this.proposalRepository.findOne({
-      where: { id: proposalId },
+      where: { ...REGULAR_PROPOSALS, id: proposalId },
       relations: ['vault'],
     });
 
@@ -3615,7 +3676,7 @@ export class GovernanceService {
   ): Promise<{ success: boolean; message: string; txHash: string }> {
     // Fetch proposal to validate
     const proposal = await this.proposalRepository.findOne({
-      where: { id: proposalId },
+      where: { ...REGULAR_PROPOSALS, id: proposalId },
       relations: ['vault', 'creator'],
     });
 
@@ -3898,7 +3959,7 @@ export class GovernanceService {
     userId: string
   ): Promise<{ success: boolean; message: string; refundTxHash?: string }> {
     const proposal = await this.proposalRepository.findOne({
-      where: { id: proposalId },
+      where: { ...REGULAR_PROPOSALS, id: proposalId },
       relations: ['creator'],
     });
 
@@ -4057,6 +4118,9 @@ export class GovernanceService {
     action?: 'vote' | 'create_proposal',
     snapshotId?: string
   ): Promise<string> {
+    const aiVault = await this.aiVaultGovernance?.refByVaultId(vaultId);
+    if (aiVault) return this.aiVaultGovernance!.votingPower(aiVault, userId);
+
     // Check if distribution is processed - don't use cache during distribution
     const vault = await this.vaultRepository.findOne({
       where: { id: vaultId },
@@ -4974,7 +5038,7 @@ export class GovernanceService {
         type: AssetType.FT,
         status: In([AssetStatus.LOCKED, AssetStatus.EXTRACTED]),
       },
-      select: ['id', 'policy_id', 'asset_id', 'name', 'metadata', 'dex_price', 'quantity', 'status'],
+      select: ['id', 'policy_id', 'asset_id', 'name', 'metadata', 'dex_price', 'quantity', 'decimals', 'status'],
     });
 
     // Filter assets with available quantity
@@ -5037,6 +5101,7 @@ export class GovernanceService {
             name: asset.name,
             metadata: asset.metadata,
             dex_price: asset.dex_price,
+            decimals: asset.decimals,
             quantity: asset.quantity,
             lockedQuantity: lockedQty,
             extractedQuantity: extractedQty,
@@ -5062,6 +5127,7 @@ export class GovernanceService {
           name: string;
           metadata: any;
           dex_price: number;
+          decimals: number | null;
           quantity: number;
           lockedQuantity: number;
           extractedQuantity: number;
@@ -5082,7 +5148,9 @@ export class GovernanceService {
     return combinedAssetsList.map(asset => {
       const tokenId = asset.policy_id + asset.asset_id;
       const currentPriceAda = priceMap.get(tokenId) || asset.dex_price || null;
-      const totalQuantity = asset.quantity;
+      // Rows are summed in raw units; prices, the UI and DexHunter use whole tokens
+      const whole = (raw: number): number => toWholeTokens(raw, asset.decimals);
+      const totalQuantity = whole(asset.quantity);
       const estimatedAdaValue = currentPriceAda ? totalQuantity * currentPriceAda : null;
 
       // Sort records by quantity (smallest first) for greedy algorithm
@@ -5093,7 +5161,7 @@ export class GovernanceService {
       const swappableRecords = sortedRecords.filter(
         r => r.status === AssetStatus.LOCKED || r.status === AssetStatus.EXTRACTED
       );
-      const swappableAmounts = swappableRecords.map(r => r.quantity);
+      const rawAmounts = swappableRecords.map(r => r.quantity);
 
       return {
         id: asset.id, // First asset ID (for backwards compatibility)
@@ -5103,15 +5171,15 @@ export class GovernanceService {
         name: asset.name,
         image: asset.metadata?.image || null,
         quantity: totalQuantity, // Total across all statuses (locked + extracted + treasury)
-        lockedQuantity: asset.lockedQuantity, // In vault (needs extraction)
-        extractedQuantity: asset.extractedQuantity, // Already in treasury (ready to swap)
-        treasuryQuantity: asset.treasuryQuantity, // Currently in treasury wallet (from Blockfrost)
+        lockedQuantity: whole(asset.lockedQuantity), // In vault (needs extraction)
+        extractedQuantity: whole(asset.extractedQuantity), // Already in treasury (ready to swap)
+        treasuryQuantity: whole(asset.treasuryQuantity), // Currently in treasury wallet (from Blockfrost)
         currentPriceAda,
         estimatedAdaValue,
         lastPriceUpdate: new Date().toISOString(),
-        assetRecords: sortedRecords, // All individual asset records with IDs and status
-        availableAmounts: swappableAmounts, // LOCKED + EXTRACTED quantities (swappable)
-        validCombinations: this.calculateValidCombinations(swappableAmounts), // From LOCKED + EXTRACTED
+        assetRecords: sortedRecords.map(r => ({ ...r, quantity: whole(r.quantity) })), // All individual asset records with IDs and status
+        availableAmounts: rawAmounts.map(whole), // LOCKED + EXTRACTED quantities (swappable)
+        validCombinations: this.calculateValidCombinations(rawAmounts).map(whole), // From LOCKED + EXTRACTED
       };
     });
   }

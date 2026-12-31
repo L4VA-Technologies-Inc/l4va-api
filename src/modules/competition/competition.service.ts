@@ -230,8 +230,10 @@ export class CompetitionService implements OnApplicationBootstrap {
       .leftJoinAndSelect('v.vault_image', 'vimg')
       .where('e.season_id = :sid', { sid: season.id })
       .andWhere('e.status != :dq', { dq: CompetitionEntryStatus.disqualified })
-      // A vault that failed or was burned after entering drops off the board.
-      .andWhere('v.vault_status NOT IN (:...dead)', { dead: [VaultStatus.failed, VaultStatus.burned] })
+      // A vault that failed, is terminating or was burned after entering drops off the board.
+      .andWhere('v.vault_status NOT IN (:...dead)', {
+        dead: [VaultStatus.failed, VaultStatus.terminating, VaultStatus.burned],
+      })
       .getMany();
 
     const snapshots = entries.length

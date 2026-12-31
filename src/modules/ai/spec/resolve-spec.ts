@@ -34,6 +34,7 @@ export function resolveVaultCreationSpec(
 ): ResolvedVaultCreationSpec {
   const profile = VAULT_CREATION_SPEC.chainProfiles[chain];
   const networkOverrides = VAULT_CREATION_SPEC.networkOverrides[network];
+  if (archetype === VaultArchetype.ai_liquid) throw new Error('AI vaults are not created through this flow');
   const archetypeProfile = VAULT_CREATION_SPEC.archetypeProfiles[archetype];
 
   const fields: Record<string, VaultFieldSpec> = {};

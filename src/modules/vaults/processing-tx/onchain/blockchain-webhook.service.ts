@@ -11,6 +11,7 @@ import { BlockchainWebhookDto, BlockfrostTransaction, BlockfrostTransactionEvent
 import { EvmVaultSignerService } from './evm-vault-signer.service';
 import { OnchainTransactionStatus } from './types/transaction-status.enum';
 
+import { acquireLovelace } from '@/common/cardano/acquire-lovelace';
 import { Asset } from '@/database/asset.entity';
 import { Claim } from '@/database/claim.entity';
 import { Transaction } from '@/database/transaction.entity';
@@ -465,7 +466,7 @@ export class BlockchainWebhookService {
         // l4va-rewards turns USD into points. Raw lovelace here made one acquire outweigh every
         // other activity by orders of magnitude.
         const adaUsd = await this.priceService.getAdaPrice().catch(() => 0);
-        const usd = adaUsd > 0 ? Math.round(((Number(transaction.amount) || 0) / 1e6) * adaUsd * 1e6) / 1e6 : 0;
+        const usd = adaUsd > 0 ? Math.round((acquireLovelace(transaction) / 1e6) * adaUsd * 1e6) / 1e6 : 0;
         const units = usd > 0 ? usd : 1;
 
         await this.rewardEventProducer.indexEvent({
@@ -544,8 +545,7 @@ export class BlockchainWebhookService {
 
       // Handle acquisition returns (ADA)
       if (claim.transaction?.amount) {
-        // Amount is in lovelace, convert to ADA
-        deductionAda += claim.transaction.amount / 1_000_000;
+        deductionAda += acquireLovelace(claim.transaction) / 1_000_000;
       }
 
       if (deductionAda > 0) {

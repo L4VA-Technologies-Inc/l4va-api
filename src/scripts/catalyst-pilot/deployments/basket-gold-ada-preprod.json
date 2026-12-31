@@ -1,0 +1,41 @@
+{
+  "network": "Preprod",
+  "basket": "gold-ada",
+  "admin": "addr_test1qq00mwhelhq3f32gfmawwmafycvxfsqzjd9ws7ppze8m6u8naz66v863459rh7kaqlvgrg09ypj79wn2ecr0kmzlgruq5hvtd6",
+  "mocks": {
+    "gold": {
+      "policy": "4406ca250abbf0871cc0af5e851d0dfd191f6df92847b10e3eb42c53",
+      "name": "50696c6f74476f6c6447"
+    }
+  },
+  "mockTokenScript": "8201818200581c1efdbaf9fdc114c5484efae76fa9261864c002934ae87821164fbd70",
+  "mockUsdcxScript": "8202818200581c1efdbaf9fdc114c5484efae76fa9261864c002934ae87821164fbd70",
+  "usdcxPolicy": "7b5325ce24586df69a8c3d0393d027516860bc8c725a926fcd2c5784",
+  "usdcxName": "5553444378",
+  "seed": {
+    "txHash": "827060c9a9453262ba36c83a60e79d2ddbc0c14ce8f047529c5b78eafea148e6",
+    "outputIndex": 1
+  },
+  "mintPolicy": "d285fdbd321b9284029bac2bd58054a9ddadd03a4480d722afcea875",
+  "scripts": {
+    "mint": "d285fdbd321b9284029bac2bd58054a9ddadd03a4480d722afcea875",
+    "treasury": "aae744e7c5d5cc2ba5b36c3b4bf520a69d57e6c8e88eb034dcbe5de3",
+    "trade": "febd4c36f4e2aab6ceae9a49b9be5ada76ac84a337737ba58ce27db5",
+    "rebalance": "b276188170480e10d398c1f234fab3b660d63cc41f95a05ba9e11439",
+    "admin": "a7c853e1b61bafd6712d3f900a5c83ba1d2bfec9e4a9d9149dd923e3"
+  },
+  "treasuryAddress": "addr_test1wz4ww388ch2uc2a9kdkrkjl4yznf64lxer5gavp5mjl9mcccv9ns8",
+  "vtName": "5442534b54",
+  "refs": {
+    "mint": "49d2178927e4407c17be34238d22ae1578245e6e366b5931a9f02ac386b70519#0",
+    "treasury": "49d2178927e4407c17be34238d22ae1578245e6e366b5931a9f02ac386b70519#1",
+    "admin": "49d2178927e4407c17be34238d22ae1578245e6e366b5931a9f02ac386b70519#2",
+    "trade": "fd0279ffb22bb8354a4a1f7194098a01d00f61c49304f68b1dbacec9457cbb58#0",
+    "rebalance": "2ac2c383f14f997bb10f27d35a4d8a01ed8c515da23bf1fc34b33af680715584#0"
+  },
+  "registerTx": "cbca8b374176bd86d4de0de1c89a1c16f11addc86f09ab7c4ab38549ae9b289e",
+  "initTx": "09a74316e5cd7fbd05e5ade8ebf6e44b5dbc040cd4b8e409178e5ebee93c9ac6",
+  "initialVt": "1561086748",
+  "counterpartyTx": "e006840cce8b319d0a56dd16663416ed07fc1fc9d06a3b51079f69dbb9f360d1",
+  "updatedAt": "2026-12-21T23:18:59.272Z"
+}

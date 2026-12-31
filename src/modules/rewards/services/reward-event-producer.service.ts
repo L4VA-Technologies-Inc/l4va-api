@@ -1,8 +1,10 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
 import { RewardEventOutbox } from '@/database/rewardEventOutbox.entity';
+import { Vault } from '@/database/vault.entity';
+import { VaultArchetype } from '@/types/index-vault.types';
 import { RewardActivityType, RewardReversalType } from '@/types/rewards.types';
 
 interface IndexEventInput {
@@ -25,14 +27,38 @@ export class RewardEventProducer {
 
   constructor(
     @InjectRepository(RewardEventOutbox)
-    private readonly outboxRepository: Repository<RewardEventOutbox>
+    private readonly outboxRepository: Repository<RewardEventOutbox>,
+    @Optional() @InjectRepository(Vault) private readonly vaultRepository?: Repository<Vault>
   ) {}
+
+  /** Vault ids known to be AI vaults (archetype never changes, so the cache never expires). */
+  private readonly aiVaults = new Set<string>();
+  private readonly regularVaults = new Set<string>();
+
+  /**
+   * AI vaults (Catalyst pilot, archetype ai_liquid) never earn rewards: under the Catalyst
+   * Standard (A7.2) transactions on the pilot footprint do not count while a reward for
+   * transacting is live on it (until 2027-04-24). One guard here covers every caller.
+   */
+  private async isAiVault(vaultId?: string): Promise<boolean> {
+    if (!vaultId || !this.vaultRepository) return false;
+    if (this.aiVaults.has(vaultId)) return true;
+    if (this.regularVaults.has(vaultId)) return false;
+    const vault = await this.vaultRepository.findOne({ where: { id: vaultId }, select: ['id', 'vault_archetype'] });
+    const ai = vault?.vault_archetype === VaultArchetype.ai_liquid;
+    (ai ? this.aiVaults : this.regularVaults).add(vaultId);
+    return ai;
+  }
 
   /**
    * Write a reward event to the outbox for l4va-rewards to pick up.
    * Called by other services whenever a rewardable action occurs.
    */
   async indexEvent(input: IndexEventInput): Promise<RewardEventOutbox | null> {
+    if (await this.isAiVault(input.vaultId)) {
+      this.logger.debug(`Outbox: ${input.eventType} skipped, AI vault ${input.vaultId} earns no rewards`);
+      return null;
+    }
     try {
       const aggregateId = input.vaultId;
       const idempotencyKey = input.idempotencyKey ?? (input.txHash ? `${input.eventType}:${input.txHash}` : undefined);

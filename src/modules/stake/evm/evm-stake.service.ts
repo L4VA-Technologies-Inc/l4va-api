@@ -129,6 +129,8 @@ export class EvmStakeService implements OnModuleInit {
   private tokens = new Map<string, TokenInfo>();
   private lastScannedBlock: bigint | null = null;
   private scanning = false;
+  /** Scanned txs whose ingestion failed (RPC / DB hiccup); retried on every scan, oldest first. */
+  private readonly failedTxs = new Map<Hex, StakingLog[]>();
 
   constructor(
     private readonly configService: ConfigService,
@@ -370,6 +372,8 @@ export class EvmStakeService implements OnModuleInit {
     if (!this.configured || this.scanning) return;
     this.scanning = true;
     try {
+      for (const [hash, logs] of [...this.failedTxs]) await this.ingestScanned(hash, logs);
+
       const head: bigint = await this.client.getBlockNumber();
       let from = this.lastScannedBlock !== null ? this.lastScannedBlock + 1n : this.deployBlock;
       if (head - from > MAX_LOOKBACK_BLOCKS) from = head - MAX_LOOKBACK_BLOCKS;
@@ -384,9 +388,7 @@ export class EvmStakeService implements OnModuleInit {
           byTx.set(log.transactionHash as Hex, list);
         }
         for (const [hash, logs] of byTx) {
-          await this.ingestTx(hash, logs).catch(err =>
-            this.logger.error(`EVM staking ingest ${hash} failed: ${(err as Error).message}`)
-          );
+          await this.ingestScanned(hash, logs);
         }
         this.lastScannedBlock = to;
         from = to + 1n;
@@ -395,6 +397,16 @@ export class EvmStakeService implements OnModuleInit {
       this.logger.error(`EVM staking log scan failed: ${(err as Error).message}`);
     } finally {
       this.scanning = false;
+    }
+  }
+
+  private async ingestScanned(txHash: Hex, logs: StakingLog[]): Promise<void> {
+    try {
+      await this.ingestTx(txHash, logs);
+      this.failedTxs.delete(txHash);
+    } catch (err) {
+      this.failedTxs.set(txHash, logs);
+      this.logger.error(`EVM staking ingest ${txHash} failed, will retry: ${(err as Error).message}`);
     }
   }
 
@@ -459,7 +471,9 @@ export class EvmStakeService implements OnModuleInit {
       const txRepo = manager.getRepository(Transaction);
       const posRepo = manager.getRepository(TokenStakingPosition);
 
-      // Re-check inside the db transaction: confirm and the cron can race.
+      // confirm, the cron and other replicas can race on one tx: only one at a time gets past this
+      // lock (held until commit), and the next one finds the row below.
+      await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`evm-staking:${txHash}`]);
       const raced = await txRepo.findOne({ where: { tx_hash: txHash }, select: ['id'] });
       if (raced) return raced.id;
 
@@ -504,11 +518,13 @@ export class EvmStakeService implements OnModuleInit {
         });
 
         if (log.eventName === 'Staked') {
+          // A later event of this position was ingested first: its row is the current one.
+          const superseded = await posRepo.exists({ where: { chain_position_id: positionId } });
           await posRepo.save({
             user_id: user.id,
             token_type: token.type,
             amount: this.toDbAmount(log.args.amount!, token.decimals),
-            status: StakingStatus.ACTIVE,
+            status: superseded ? StakingStatus.CLOSED : StakingStatus.ACTIVE,
             stake_tx_id: saved.id,
             chain_position_id: positionId,
           });
@@ -519,6 +535,17 @@ export class EvmStakeService implements OnModuleInit {
           await posRepo.save({ ...active, status: StakingStatus.CLOSED, unstake_tx_id: saved.id });
         } else {
           this.logger.warn(`EVM staking tx ${txHash}: no ACTIVE row for position ${positionId}`);
+          // Exit seen before its stake: record it, so the late stake is not opened as active.
+          if (log.eventName === 'Unstaked' || log.eventName === 'EmergencyUnstaked') {
+            await posRepo.save({
+              user_id: user.id,
+              token_type: token.type,
+              amount: this.toDbAmount(log.args.principal!, token.decimals),
+              status: StakingStatus.CLOSED,
+              unstake_tx_id: saved.id,
+              chain_position_id: positionId,
+            });
+          }
         }
 
         // Harvest / compound keep the position open on-chain with a fresh

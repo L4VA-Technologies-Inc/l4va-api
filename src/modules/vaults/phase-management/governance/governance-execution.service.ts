@@ -20,12 +20,15 @@ import { VoteCountingService } from './vote-counting.service';
 import { totalVotingPower as snapshotVotingPower } from './voting-power.util';
 
 import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
+import { toWholeTokens } from '@/common/cardano/token-units';
 import { Asset } from '@/database/asset.entity';
 import { AssetsWhitelistEntity } from '@/database/assetsWhitelist.entity';
 import { Proposal } from '@/database/proposal.entity';
+import { REGULAR_PROPOSALS } from '@/database/proposal.filters';
 import { Vault } from '@/database/vault.entity';
 import { AlertsService } from '@/modules/alerts/alerts.service';
 import { DexHunterService } from '@/modules/dexhunter/dexhunter.service';
+import { LpMigrationService } from '@/modules/lp-migration/lp-migration.service';
 import { RewardEventProducer } from '@/modules/rewards/services/reward-event-producer.service';
 import { AssetsService } from '@/modules/vaults/assets/assets.service';
 import { TransactionsService } from '@/modules/vaults/processing-tx/offchain-tx/transactions.service';
@@ -82,6 +85,7 @@ export class GovernanceExecutionService {
     private readonly snapshotService: SnapshotService,
     private readonly alertsService: AlertsService,
     private readonly evmGovernanceExecutionService: EvmGovernanceExecutionService,
+    private readonly lpMigrationService: LpMigrationService,
     private readonly dataSource: DataSource
   ) {
     this.isMainnet = this.configService.get<string>('CARDANO_NETWORK') === 'mainnet';
@@ -108,7 +112,7 @@ export class GovernanceExecutionService {
     );
 
     const activeProposals = await this.proposalRepository.find({
-      where: { status: ProposalStatus.ACTIVE },
+      where: { ...REGULAR_PROPOSALS, status: ProposalStatus.ACTIVE },
       select: ['id', 'endDate', 'metadata'],
     });
     for (const proposal of activeProposals) {
@@ -218,6 +222,7 @@ export class GovernanceExecutionService {
 
     const proposals = await this.proposalRepository.find({
       where: {
+        ...REGULAR_PROPOSALS,
         status: ProposalStatus.ACTIVE,
         endDate: Between(now, windowEnd),
       },
@@ -286,7 +291,7 @@ export class GovernanceExecutionService {
 
   private async sendVoteReminderIfNeeded(proposalId: string): Promise<void> {
     const proposal = await this.proposalRepository.findOne({
-      where: { id: proposalId, status: ProposalStatus.ACTIVE },
+      where: { ...REGULAR_PROPOSALS, id: proposalId, status: ProposalStatus.ACTIVE },
       relations: ['vault', 'snapshot', 'votes'],
     });
 
@@ -307,7 +312,7 @@ export class GovernanceExecutionService {
   async retryPassedProposals(): Promise<void> {
     try {
       const passedProposals = await this.proposalRepository.find({
-        where: { status: ProposalStatus.PASSED },
+        where: { ...REGULAR_PROPOSALS, status: ProposalStatus.PASSED },
         select: ['id'],
       });
 
@@ -334,7 +339,7 @@ export class GovernanceExecutionService {
     // Re-read under the lock: the run that held it may have just finished the
     // proposal or written batch state that the cron's list query predates.
     const proposal = await this.proposalRepository.findOne({
-      where: { id: proposalId, status: ProposalStatus.PASSED },
+      where: { ...REGULAR_PROPOSALS, id: proposalId, status: ProposalStatus.PASSED },
       select: ['id', 'title', 'vaultId', 'metadata', 'proposalType'],
     });
     if (!proposal) return;
@@ -473,7 +478,7 @@ export class GovernanceExecutionService {
   async activateProposal(proposalId: string): Promise<void> {
     try {
       const proposal = await this.proposalRepository.findOne({
-        where: { id: proposalId, status: ProposalStatus.UPCOMING },
+        where: { ...REGULAR_PROPOSALS, id: proposalId, status: ProposalStatus.UPCOMING },
         relations: ['vault', 'creator', 'snapshot'],
       });
 
@@ -570,6 +575,7 @@ export class GovernanceExecutionService {
         .leftJoinAndSelect('proposal.snapshot', 'snapshot')
         .where('proposal.id = :proposalId', { proposalId })
         .andWhere('proposal.status = :status', { status: ProposalStatus.ACTIVE })
+        .andWhere(REGULAR_PROPOSALS)
         .select([
           'proposal.id',
           'proposal.vaultId',
@@ -797,6 +803,7 @@ export class GovernanceExecutionService {
         .leftJoinAndSelect('proposal.snapshot', 'snapshot')
         .where('proposal.id = :proposalId', { proposalId })
         .andWhere('proposal.status = :status', { status: ProposalStatus.PASSED })
+        .andWhere(REGULAR_PROPOSALS)
         .select([
           'proposal.id',
           'proposal.vaultId',
@@ -963,6 +970,7 @@ export class GovernanceExecutionService {
       ProposalType.BURNING,
       ProposalType.TERMINATION,
       ProposalType.ASSET_WHITELIST_UPDATE,
+      ProposalType.LP_MIGRATION,
     ];
 
     if (lockedOnlyProposalTypes.includes(proposal.proposalType)) {
@@ -1020,6 +1028,9 @@ export class GovernanceExecutionService {
 
         case ProposalType.CANCEL_EXPANSION:
           return await this.executeCancelExpansionProposal(proposal);
+
+        case ProposalType.LP_MIGRATION:
+          return await this.lpMigrationService.execute(proposal);
 
         default:
           this.logger.warn(`Unknown proposal type: ${proposal.proposalType}`);
@@ -1948,7 +1959,7 @@ export class GovernanceExecutionService {
       // Fetch all FT assets from database (including EXTRACTED ones for reference)
       const assets = await this.assetRepository.find({
         where: Array.from(allAssetIds).map(id => ({ id })),
-        select: ['id', 'policy_id', 'asset_id', 'name', 'quantity', 'type', 'status'],
+        select: ['id', 'policy_id', 'asset_id', 'name', 'quantity', 'decimals', 'type', 'status'],
       });
 
       const assetMap = new Map(assets.map(asset => [asset.id, asset]));
@@ -2252,7 +2263,8 @@ export class GovernanceExecutionService {
 
         const swapResult = await this.dexHunterService.executeSwap(proposal.vaultId, {
           tokenIn,
-          amountIn: requestedAmount,
+          // Quantities above are raw units; DexHunter takes whole tokens
+          amountIn: toWholeTokens(requestedAmount, assetMap.get(primaryAssetId)?.decimals),
           slippage,
         });
 

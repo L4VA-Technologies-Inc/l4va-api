@@ -10,6 +10,7 @@ import {
   ValueTransformer,
 } from 'typeorm';
 
+import { acquireLovelace } from '../common/cardano/acquire-lovelace';
 import { AssetType, AssetStatus, AssetOriginType } from '../types/asset.types';
 
 import { ColumnNumericTransformer } from './column-numeric.transformer';
@@ -74,7 +75,7 @@ export class Asset {
    * For NFTs, this is typically 1. The actual value in human-readable form should be calculated using the 'decimals' field when applicable.
    *
    * Native asset unit contract:
-   * - ADA rows store quantity in ADA units.
+   * - ADA rows store quantity in lovelace; older rows hold whole ADA. Read them through normalizedQuantity.
    * - ETH rows store quantity in wei (smallest unit, 1 ETH = 10^18 wei).
    */
   @Column({
@@ -261,9 +262,9 @@ export class Asset {
    * @returns Normalized quantity (e.g., 3.0 tokens instead of 3,000,000 raw units)
    */
   get normalizedQuantity(): number {
-    // ADA is already stored in ADA units (not lovelace)
+    // ADA rows hold ADA or lovelace, depending on when they were written
     if (this.type === AssetType.ADA) {
-      return this.quantity;
+      return acquireLovelace({ amount: this.quantity }) / 1_000_000;
     }
 
     // ETH is stored in wei; convert to ETH for API/display.

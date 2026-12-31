@@ -11,6 +11,7 @@ import { In, Repository } from 'typeorm';
 import { ClaimResponseDto, ClaimResponseItemsDto } from './dto/claim-response.dto';
 import { GetClaimsDto } from './dto/get-claims.dto';
 
+import { acquireLovelace } from '@/common/cardano/acquire-lovelace';
 import { createBlockfrostApi } from '@/common/cardano/blockfrost-api';
 import { Asset } from '@/database/asset.entity';
 import { Claim } from '@/database/claim.entity';
@@ -359,7 +360,7 @@ export class ClaimsService {
           user: { id: tx.user.id },
           vault: { id: vault.id },
           type: ClaimType.CANCELLATION,
-          lovelace_amount: String(tx.amount), // ADA amount to return
+          lovelace_amount: String(acquireLovelace(tx)), // ADA amount to return
           status: ClaimStatus.AVAILABLE,
           description: `Return ADA from failed vault acquisition: ${vault.name}`,
           metadata: {

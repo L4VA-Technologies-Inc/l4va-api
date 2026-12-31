@@ -265,8 +265,8 @@ export class AcquireTransitionTestController {
       if (adaSent <= 0) continue;
 
       const result = this.distributionCalculationService.calculateAcquirerTokens({
-        adaSent,
-        totalAcquiredValueAda: totalAcquiredAda,
+        lovelaceSent: Math.round(adaSent * 1_000_000),
+        totalAcquiredLovelace: Math.round(totalAcquiredAda * 1_000_000),
         lpAdaAmount: lpResult.lpAdaAmount,
         lpVtAmount: finalLpVtAmount,
         vtPrice: lpResult.vtPrice,

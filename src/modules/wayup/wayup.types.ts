@@ -225,7 +225,8 @@ export interface WayUpAssetResult {
  */
 export interface GetCollectionAssetsResponse {
   results: WayUpAssetResult[];
-  pageState: string | null;
+  /** Pagination token: send it back JSON-encoded as `cursor`. Null on the last page. */
+  pageState: Record<string, unknown> | string | null;
   count: number;
 }
 
